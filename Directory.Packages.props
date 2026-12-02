@@ -124,7 +124,7 @@
     <PackageVersion Include="Lucene.Net.QueryParser" Version="4.8.0-beta00018" />
 
     <!-- Multi-pattern string matching (Aho-Corasick) — backs the in-house YARA-lite scanner. -->
-    <PackageVersion Include="AhoCorasick" Version="2.0.279" />
+    <PackageVersion Include="AhoCorasick" Version="2.1.20" />
 
     <!-- General-purpose archive reader (TAR / GZIP / BZIP2 / ZIP / RAR / 7z) —
          primarily for Android adb backup (.ab) inside MobileTool. -->
