@@ -1,0 +1,250 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Cinder.App.Controls"
+             xmlns:vm="using:Cinder.App.ViewModels"
+             x:Class="Cinder.App.Views.AiDockView"
+             x:DataType="vm:AiCopilotToolViewModel">
+
+    <DockPanel Background="{DynamicResource CinderSurface0Brush}">
+
+        <!-- ==================== TOP STATUS BAR ==================== -->
+        <Border DockPanel.Dock="Top" Padding="10,8"
+                Background="{DynamicResource CinderSurface1Brush}"
+                BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <Button Grid.Column="0" Classes="ghost" Height="24" Padding="4,0" HorizontalAlignment="Left"
+                            Command="{Binding OpenAiSettingsCommand}"
+                            ToolTip.Tip="Configure AI provider, API key, and MCP server in Settings">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Classes="status-dot ok" VerticalAlignment="Center" IsVisible="{Binding IsConfigured}" />
+                            <Ellipse Classes="status-dot muted" VerticalAlignment="Center" IsVisible="{Binding !IsConfigured}" />
+                            <TextBlock Text="{Binding ModelSummary}" FontSize="12.5" FontWeight="500"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="170" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Grid.Column="1" Classes="badge" Margin="4,0"
+                            ToolTip.Tip="Local models keep data on this PC. Cloud models send prompts and tool outputs to the configured provider.">
+                        <TextBlock Text="{Binding PrivacyBadge}" />
+                    </Border>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+                        <Button Classes="ghost" Height="24" Padding="6,0" FontSize="11.5"
+                                Command="{Binding ToggleTraceCommand}"
+                                ToolTip.Tip="Show or hide the live debug trace sent to the AI">
+                            <TextBlock Text="Trace" />
+                        </Button>
+                        <Button Classes="ghost icon" Width="24" Height="24"
+                                Command="{Binding ClearCommand}"
+                                ToolTip.Tip="Clear conversation">
+                            <c:CinderIcon Data="{x:Static c:Icons.Trash}" Width="13" Height="13" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Context + MCP strip -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <Border Grid.Column="0" Classes="chip" HorizontalAlignment="Left" Height="22" Padding="7,0">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <c:CinderIcon Data="{x:Static c:Icons.Pulse}" Width="12" Height="12"
+                                          Foreground="{DynamicResource CinderAccentBrush}" />
+                            <TextBlock Text="{Binding ContextBadge}" FontSize="11.5" Classes="muted"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="200" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Classes="chip" Height="22" Padding="7,0" Margin="6,0,0,0"
+                            IsVisible="{Binding IsMcpRunning}"
+                            ToolTip.Tip="External MCP clients (Claude Desktop, Cursor, Codex) can attach to this window">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <Ellipse Classes="status-dot ok" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding McpStatusText}" FontSize="11" Classes="mono muted" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== COLLAPSIBLE DEBUG TRACE ==================== -->
+        <Border DockPanel.Dock="Top" MaxHeight="150"
+                Background="{DynamicResource CinderSurface0Brush}"
+                BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1"
+                IsVisible="{Binding IsTraceVisible}">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Padding="10,5" Background="{DynamicResource CinderSurface1Brush}">
+                    <TextBlock Text="LIVE DEBUG TRACE" Classes="section" />
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,6">
+                    <ItemsControl ItemsSource="{Binding TraceLines}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" Margin="0,1" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- ==================== COMPOSER (BOTTOM) ==================== -->
+        <Border DockPanel.Dock="Bottom" Padding="10,8"
+                Background="{DynamicResource CinderSurface1Brush}"
+                BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,1,0,0">
+            <StackPanel Spacing="6">
+                <!-- Pending approval cards sit right above the composer so they are impossible to miss -->
+                <ItemsControl ItemsSource="{Binding PendingApprovals}" IsVisible="{Binding HasPendingApprovals}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:PendingApprovalVm">
+                            <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="6"
+                                    Background="{DynamicResource CinderWarnSoftBrush}"
+                                    BorderBrush="{DynamicResource CinderWarnBrush}" BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <Border Grid.Column="0" Classes="badge" Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding BadgeText}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding ToolName}" Classes="mono" FontSize="12" FontWeight="600"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding HumanSummary}" FontSize="12.5" TextWrapping="Wrap" />
+                                    <Border Background="{DynamicResource CinderSurface0Brush}" CornerRadius="4" Padding="6,4">
+                                        <TextBlock Text="{Binding ArgumentsJson}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" MaxHeight="64" />
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button Classes="accent" Height="26" Padding="10,0" Content="Approve" Command="{Binding ApproveCommand}" />
+                                        <Button Classes="tb" Height="26" Padding="8,0" Content="Allow reads"
+                                                IsVisible="{Binding IsReadOnly}"
+                                                Command="{Binding ApproveReadOnlySessionCommand}"
+                                                ToolTip.Tip="Approve this and auto-allow read-only inspections for this session" />
+                                        <Button Classes="ghost" Height="26" Padding="8,0" Content="Reject" Command="{Binding RejectCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Grid ColumnDefinitions="*,Auto">
+                    <Border Grid.Column="0" Classes="field" Height="34" Padding="9,0,6,0"
+                            BorderBrush="{DynamicResource CinderBorderStrongBrush}" BorderThickness="1">
+                        <TextBox Classes="bare" FontSize="12.5" Text="{Binding Input, Mode=TwoWay}"
+                                 AcceptsReturn="False"
+                                 Watermark="Ask AI or request an action…">
+                            <TextBox.KeyBindings>
+                                <KeyBinding Gesture="Return" Command="{Binding SendCommand}" />
+                            </TextBox.KeyBindings>
+                        </TextBox>
+                    </Border>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <Button Classes="tb" Height="34" Padding="10,0" Content="Stop"
+                                Command="{Binding SendCancelCommand}" IsVisible="{Binding IsStreaming}" />
+                        <Button Classes="accent" Height="34" Padding="12,0" Content="Send"
+                                Command="{Binding SendCommand}" IsEnabled="{Binding !IsStreaming}" />
+                    </StackPanel>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <TextBlock Grid.Column="0" Text="{Binding StatusLine}" Classes="muted" FontSize="11.5"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusLine}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== CONVERSATION / EMPTY STATE ==================== -->
+        <Panel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,10" IsVisible="{Binding Messages.Count}">
+                <ItemsControl ItemsSource="{Binding Messages}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:ChatMessageVm">
+                            <Border Margin="0,0,0,8" Padding="10,8" CornerRadius="6"
+                                    Background="{DynamicResource CinderSurface2Brush}"
+                                    BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="{Binding RoleLabel}" Classes="section" />
+
+                                    <!-- Collapsible tool steps executed during this turn -->
+                                    <ItemsControl ItemsSource="{Binding ToolSteps}" IsVisible="{Binding HasToolSteps}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:ToolStepVm">
+                                                <Border Margin="0,2" CornerRadius="5"
+                                                        Background="{DynamicResource CinderSurface1Brush}"
+                                                        BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                                Padding="8,4" MinHeight="24" Command="{Binding ToggleExpandedCommand}">
+                                                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                                                <TextBlock Grid.Column="0" Text="{Binding ToolName}" Classes="mono" FontSize="11.5"
+                                                                           Foreground="{DynamicResource CinderAccentBrush}" Margin="0,0,6,0" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding DebugSummary}" Classes="muted" FontSize="11.5"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <Border Grid.Column="2" Classes="badge" Margin="6,0,0,0">
+                                                                    <TextBlock Text="{Binding Status}" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </Button>
+                                                        <StackPanel Margin="8,0,8,6" Spacing="4" IsVisible="{Binding IsExpanded}">
+                                                            <TextBlock Text="ARGS" Classes="section" />
+                                                            <SelectableTextBlock Text="{Binding ArgumentsJson}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" />
+                                                            <TextBlock Text="OUTPUT" Classes="section" Margin="0,4,0,0" />
+                                                            <SelectableTextBlock Text="{Binding OutputPreview}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" MaxHeight="160" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <SelectableTextBlock Text="{Binding Content}" TextWrapping="Wrap" FontSize="12.5" LineHeight="18.5"
+                                                         IsVisible="{Binding Content, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Empty state with starter prompts & one-click Settings link when unconfigured -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" IsVisible="{Binding !Messages.Count}">
+                <StackPanel Margin="14,18" Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <c:CinderIcon Data="{x:Static c:Icons.Spark}" Width="18" Height="18"
+                                      Foreground="{DynamicResource CinderAccentBrush}" />
+                        <TextBlock Text="Cinder AI Assistant" FontSize="14" FontWeight="600" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <TextBlock Classes="muted" FontSize="12.5" LineHeight="18" TextWrapping="Wrap"
+                               Text="Ask about the tool in front of you, filter rows, inspect hex offsets, or bookmark findings. Every action shows an approval card before running." />
+
+                    <Border Padding="10,9" CornerRadius="6"
+                            Background="{DynamicResource CinderSurface2Brush}"
+                            BorderBrush="{DynamicResource CinderBorderStrongBrush}" BorderThickness="1"
+                            IsVisible="{Binding !IsConfigured}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Set up a local model (Ollama / LM Studio) or paste an API key (Anthropic, OpenAI, OpenRouter) to start."
+                                       FontSize="12.5" TextWrapping="Wrap" Classes="muted" />
+                            <Button Classes="accent" Height="28" Padding="12,0" HorizontalAlignment="Left"
+                                    Content="Configure AI in Settings" Command="{Binding OpenAiSettingsCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Spacing="6" IsVisible="{Binding IsConfigured}">
+                        <TextBlock Text="TRY ASKING" Classes="section" />
+                        <ItemsControl ItemsSource="{Binding QuickPrompts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Classes="tb" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Height="30" Margin="0,0,0,5" Padding="10,0"
+                                            Command="{Binding $parent[UserControl].((vm:AiCopilotToolViewModel)DataContext).SendQuickPromptCommand}"
+                                            CommandParameter="{Binding}">
+                                        <TextBlock Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Panel>
+    </DockPanel>
+</UserControl>

@@ -32,11 +32,65 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
     [ObservableProperty]
     private string? _parsersDirectory;
 
-    // BYOM AI
+    // BYOM AI & MCP
     [ObservableProperty] private string _aiProviderId = "disabled";
     [ObservableProperty] private string? _aiEndpoint;
     [ObservableProperty] private string? _aiModel;
     [ObservableProperty] private string? _aiApiKey;
+    [ObservableProperty] private bool _aiLocalOnly;
+    [ObservableProperty] private string? _aiTestStatus;
+    [ObservableProperty] private bool _mcpEnabled;
+    [ObservableProperty] private int _mcpPort = 47821;
+
+    private bool _hydrating;
+
+    public string McpClientConfigJson => McpHostService.BuildClientConfigSnippet();
+
+    partial void OnAiProviderIdChanged(string value)
+    {
+        if (_hydrating)
+        {
+            return;
+        }
+        var preset = Cinder.AI.AiProviderPresets.Find(value);
+        AiEndpoint = preset.DefaultEndpoint;
+        AiModel = preset.DefaultModel;
+        AiTestStatus = null;
+    }
+
+    [RelayCommand]
+    private async Task TestAiConnectionAsync(CancellationToken ct)
+    {
+        if (string.Equals(AiProviderId, "disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            AiTestStatus = "Choose a provider first.";
+            return;
+        }
+        if (!AiCopilotToolViewModel.TryParseEndpoint(AiEndpoint, out var uri, out var problem))
+        {
+            AiTestStatus = problem;
+            return;
+        }
+        if (AiLocalOnly && !uri.IsLoopback)
+        {
+            AiTestStatus = "Blocked by Local-only AI lock (endpoint is not localhost).";
+            return;
+        }
+        AiTestStatus = "Testing...";
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var provider = Cinder.AI.AiProviderPresets.CreateProvider(http, AiProviderId, uri, AiModel ?? "", () => AiApiKey);
+            var ok = await provider.HealthCheckAsync(ct);
+            AiTestStatus = ok
+                ? $"Connected to {provider.DisplayName}."
+                : $"No valid response from {AiEndpoint}. Check server status and API key.";
+        }
+        catch (Exception ex)
+        {
+            AiTestStatus = $"Connection failed: {ex.Message}";
+        }
+    }
 
     // Hash sets (NSRL) — shared by the Hash sets tool and the Filesystem walk.
     [ObservableProperty] private string? _hashSetDatabase;
@@ -66,7 +120,7 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
     public IReadOnlyList<string> ThemeOptions { get; } = ["Dark", "Light", "System"];
     public IReadOnlyList<string> DensityOptions { get; } = ["Comfortable", "Compact"];
     public IReadOnlyList<string> AiProviderOptions { get; } =
-        ["disabled", "ollama", "lm-studio", "openai-compatible", "openai", "mistral"];
+        Cinder.AI.AiProviderPresets.All.Select(p => p.Id).ToArray();
 
     public SettingsFormViewModel(SettingsStore store)
     {
@@ -76,6 +130,7 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
             // Shown as defaults, but Save will refuse to write them over the unreadable file.
             SaveError = $"The settings file could not be read ({error}). It will not be overwritten.";
         }
+        _hydrating = true;
         Theme = s.Theme;
         Density = s.Density;
         VimModeInHex = s.VimModeInHex;
@@ -88,6 +143,10 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
         AiModel = s.AiProvider.GetValueOrDefault("model");
         // The store presents the key under one spelling whichever one the file used.
         AiApiKey = s.AiProvider.GetValueOrDefault(SettingsStore.ApiKeyName);
+        AiLocalOnly = s.AiLocalOnly;
+        McpEnabled = s.McpEnabled;
+        McpPort = Math.Clamp(s.McpPort, 1024, 65535);
+        _hydrating = false;
         GoogleDriveClientId = s.CloudClientIds.GetValueOrDefault("google-drive");
         OneDriveClientId = s.CloudClientIds.GetValueOrDefault("onedrive");
         DropboxAppKey = s.CloudClientIds.GetValueOrDefault("dropbox");
@@ -136,6 +195,9 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
                 PythonExecutable = PythonExecutable,
                 ParsersDirectory = ParsersDirectory,
                 AiProvider = ai,
+                AiLocalOnly = AiLocalOnly,
+                McpEnabled = McpEnabled,
+                McpPort = Math.Clamp(McpPort, 1024, 65535),
                 CloudClientIds = cloud,
                 HashSetDatabase = string.IsNullOrWhiteSpace(HashSetDatabase) ? null : HashSetDatabase,
                 HashFilesOnEnumerate = HashFilesOnEnumerate,

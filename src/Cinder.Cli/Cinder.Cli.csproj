@@ -12,5 +12,6 @@
     <ProjectReference Include="..\Cinder.Search\Cinder.Search.csproj" />
     <ProjectReference Include="..\Cinder.Reports\Cinder.Reports.csproj" />
     <ProjectReference Include="..\Cinder.Workflow\Cinder.Workflow.csproj" />
+    <ProjectReference Include="..\Cinder.AI\Cinder.AI.csproj" />
   </ItemGroup>
 </Project>

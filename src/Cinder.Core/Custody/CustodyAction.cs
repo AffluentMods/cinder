@@ -16,4 +16,5 @@ public static class CustodyAction
     public const string ReportExported = "report.exported";
     public const string DataExported = "data.exported";
     public const string Annotation = "annotation";
+    public const string AiAction = "ai.action";
 }

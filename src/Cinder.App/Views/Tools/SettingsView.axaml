@@ -84,27 +84,57 @@
                         <StackPanel Spacing="12">
                             <TextBlock Text="AI ASSISTANT" Classes="section" />
                             <TextBlock Classes="muted" FontSize="12.5" LineHeight="18" TextWrapping="Wrap"
-                                       Text="The model the AI Copilot tool starts with. Cinder ships no model: point it at one running on this computer (Ollama, LM Studio) or at a hosted service. Anything typed into the assistant is sent to that address." />
+                                       Text="Connect a local model (Ollama, LM Studio) or a hosted API key (Anthropic, OpenAI, OpenRouter). Choosing a provider fills in its default address and model." />
                             <StackPanel>
-                                <TextBlock Classes="field-label" Text="Where the model runs" />
-                                <ComboBox ItemsSource="{Binding AiProviderOptions}" SelectedItem="{Binding AiProviderId}" MinWidth="200" />
+                                <TextBlock Classes="field-label" Text="Provider" />
+                                <ComboBox ItemsSource="{Binding AiProviderOptions}" SelectedItem="{Binding AiProviderId}" MinWidth="220" />
                             </StackPanel>
                             <StackPanel>
-                                <TextBlock Classes="field-label" Text="Address" />
+                                <TextBlock Classes="field-label" Text="Endpoint address" />
                                 <TextBox Text="{Binding AiEndpoint}" Watermark="http://localhost:11434"
                                          FontFamily="{DynamicResource CinderFontFamilyMono}" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Classes="field-label" Text="Model name" />
-                                <TextBox Text="{Binding AiModel}" Watermark="llama3"
+                                <TextBox Text="{Binding AiModel}" Watermark="llama3.1"
                                          FontFamily="{DynamicResource CinderFontFamilyMono}" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Classes="field-label" Text="API key" />
-                                <TextBox Text="{Binding AiApiKey}" PasswordChar="•" Watermark="Only for a hosted service" />
+                                <TextBox Text="{Binding AiApiKey}" PasswordChar="•" Watermark="Only needed for hosted providers" />
+                            </StackPanel>
+                            <CheckBox IsChecked="{Binding AiLocalOnly}"
+                                      Content="Local models only (block non-localhost AI endpoints)" />
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button Classes="tb" Height="28" Padding="12,0" Content="Test connection"
+                                        Command="{Binding TestAiConnectionCommand}" />
+                                <TextBlock Text="{Binding AiTestStatus}" Classes="muted" FontSize="12"
+                                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360"
+                                           IsVisible="{Binding AiTestStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             </StackPanel>
                             <TextBlock Classes="dim" FontSize="12" LineHeight="17" TextWrapping="Wrap"
-                                       Text="The key is saved in your settings file, encrypted for your Windows account. On Linux and macOS it is only obscured, not securely encrypted." />
+                                       Text="Keys are stored in your user settings file, DPAPI-encrypted on Windows and 0600-scoped on Unix." />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="note" Padding="18,16">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="MCP SERVER (EXTERNAL AI)" Classes="section" />
+                            <TextBlock Classes="muted" FontSize="12.5" LineHeight="18" TextWrapping="Wrap"
+                                       Text="Let external MCP clients (Claude Desktop, Cursor, Codex) inspect this window and propose actions. Listens on 127.0.0.1 only with a per-session bearer token, and every action still requires your approval in the right-hand AI dock." />
+                            <CheckBox IsChecked="{Binding McpEnabled}"
+                                      Content="Enable local MCP server while Cinder is running" />
+                            <StackPanel>
+                                <TextBlock Classes="field-label" Text="Loopback port (127.0.0.1)" />
+                                <NumericUpDown Value="{Binding McpPort}" Minimum="1024" Maximum="65535" Increment="1" FormatString="0" Width="150" HorizontalAlignment="Left" />
+                            </StackPanel>
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="field-label" Text="MCP client config (Claude Desktop / Cursor)" />
+                                <Border Background="{DynamicResource CinderSurface0Brush}" CornerRadius="6" Padding="10,8"
+                                        BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="1">
+                                    <SelectableTextBlock Text="{Binding McpClientConfigJson}" Classes="mono muted" FontSize="11.5" TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

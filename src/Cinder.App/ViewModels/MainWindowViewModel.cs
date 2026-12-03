@@ -17,6 +17,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public TimelineToolViewModel Timeline { get; } = new();
     public SearchToolViewModel Search { get; } = new();
     public AiCopilotToolViewModel Ai { get; } = new();
+    public Cinder.AI.WorkspaceTelemetryBus TelemetryBus { get; } = new();
+    public Cinder.AI.CinderToolRegistry ToolRegistry { get; }
+    public WorkspaceAiBridge AiBridge { get; }
+    public McpHostService McpHost { get; }
 
     /// <summary>One <see cref="HexViewModel"/> per open file. <see cref="Hex"/> is the active one.</summary>
     public ObservableCollection<HexViewModel> OpenBuffers { get; } = new();
@@ -101,11 +105,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isRailOpen = true;
 
-    /// <summary>Inspector pane requested (Ctrl+Shift+B). It only ever shows for the hex viewer.</summary>
+    /// <summary>Right dock pane visible (Ctrl+Shift+B). Hosts the Hex Inspector and AI Assistant.</summary>
     [ObservableProperty]
     private bool _isInspectorOpen = true;
 
-    public bool ShowInspector => IsInspectorOpen && Workspace.IsHexSelected;
+    /// <summary>Active tab in the right dock when Hex is selected: "inspector" or "ai".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHexInspectorTab))]
+    [NotifyPropertyChangedFor(nameof(IsAiDockTab))]
+    [NotifyPropertyChangedFor(nameof(ShowHexInspectorInDock))]
+    [NotifyPropertyChangedFor(nameof(ShowAiInDock))]
+    private string _rightDockTab = "ai";
+
+    public bool ShowInspector => IsInspectorOpen;
+
+    public bool IsHexInspectorTab => RightDockTab == "inspector";
+    public bool IsAiDockTab => RightDockTab != "inspector";
+    public bool ShowHexInspectorInDock => Workspace.IsHexSelected && IsHexInspectorTab;
+    public bool ShowAiInDock => !ShowHexInspectorInDock;
 
     partial void OnIsInspectorOpenChanged(bool value) => OnPropertyChanged(nameof(ShowInspector));
 
@@ -114,6 +131,32 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     [RelayCommand]
     private void ToggleInspector() => IsInspectorOpen = !IsInspectorOpen;
+
+    [RelayCommand]
+    private void ShowInspectorTab()
+    {
+        RightDockTab = "inspector";
+        IsInspectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void SelectAiTab()
+    {
+        RightDockTab = "ai";
+        IsInspectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void ShowAiDock()
+    {
+        if (IsInspectorOpen && ShowAiInDock)
+        {
+            IsInspectorOpen = false;
+            return;
+        }
+        RightDockTab = "ai";
+        IsInspectorOpen = true;
+    }
 
     /// <summary>The case tab strip only earns its row when there is more than one case to switch between.</summary>
     public bool HasMultipleCases => OpenCases.Count > 1;
@@ -154,12 +197,37 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         };
         Reports = new ReportsToolViewModel(() => ActiveCaseName ?? "Untitled case");
 
+        ToolRegistry = new Cinder.AI.CinderToolRegistry(TelemetryBus, (req, ct) => Ai.RequestApprovalAsync(req, ct));
+        AiBridge = new WorkspaceAiBridge(this, TelemetryBus);
+        AiBridge.RegisterAll(ToolRegistry);
+        AiBridge.AttachShellTelemetry();
+        McpHost = new McpHostService(ToolRegistry, TelemetryBus);
+        Ai.AttachWorkspace(AiBridge, TelemetryBus, ToolRegistry, McpHost);
+        Ai.ApprovalRequested += () =>
+        {
+            RightDockTab = "ai";
+            IsInspectorOpen = true;
+        };
+        SettingsStore.SettingsSaved += s => _ = McpHost.ApplySettingsAsync(s);
+        try
+        {
+            var initialSettings = new SettingsStore().Load();
+            if (initialSettings.McpEnabled)
+            {
+                _ = McpHost.ApplySettingsAsync(initialSettings);
+            }
+        }
+        catch { /* settings load failure handled elsewhere */ }
+
         OpenCases.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasMultipleCases));
         Workspace.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(WorkspaceViewModel.SelectedTool))
             {
                 OnPropertyChanged(nameof(ShowInspector));
+                OnPropertyChanged(nameof(ShowHexInspectorInDock));
+                OnPropertyChanged(nameof(ShowAiInDock));
+                Ai.RefreshContextBadge();
             }
         };
 

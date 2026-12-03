@@ -44,7 +44,7 @@
                 Background="{DynamicResource CinderSurface0Brush}"
                 BorderBrush="{DynamicResource CinderBorderBrush}"
                 BorderThickness="0,0,0,1">
-            <Grid x:Name="TitleGrid" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="14,0,0,0">
+            <Grid x:Name="TitleGrid" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" Margin="14,0,0,0">
 
                 <!-- Brand -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,10,0">
@@ -105,17 +105,29 @@
                 </Border>
 
                 <!-- Command palette trigger: the shortcut is always on screen so people learn it. -->
-                <Button Grid.Column="7" Width="250" Height="28" Padding="10,0,6,0" Margin="0,0,8,0"
+                <Button Grid.Column="7" Width="220" Height="28" Padding="10,0,6,0" Margin="0,0,6,0"
                         Background="{DynamicResource CinderSurface2Brush}" BorderThickness="0"
                         HorizontalContentAlignment="Stretch"
                         Command="{Binding OpenPaletteCommand}">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <c:CinderIcon Data="{x:Static c:Icons.Search}" Width="14" Height="14"
                                       Foreground="{DynamicResource CinderForegroundDisabledBrush}" />
-                        <TextBlock Grid.Column="1" Text="Search commands and tools" Margin="8,0" Classes="dim"
+                        <TextBlock Grid.Column="1" Text="Search tools…" Margin="8,0" Classes="dim"
                                    VerticalAlignment="Center" FontSize="12" />
                         <Border Grid.Column="2" Classes="kbd"><TextBlock Text="Ctrl K" /></Border>
                     </Grid>
+                </Button>
+
+                <!-- AI Assistant dock toggle -->
+                <Button Grid.Column="8" Classes="tb" Height="28" Padding="9,0" Margin="0,0,8,0"
+                        Command="{Binding ShowAiDockCommand}"
+                        ToolTip.Tip="Toggle AI Assistant dock (Ctrl+Shift+B)">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <c:CinderIcon Data="{x:Static c:Icons.Spark}" Width="14" Height="14"
+                                      Foreground="{DynamicResource CinderAccentBrush}" />
+                        <TextBlock Text="AI" FontSize="12" FontWeight="500" VerticalAlignment="Center" />
+                        <Ellipse Classes="status-dot accent" VerticalAlignment="Center" IsVisible="{Binding Ai.HasPendingApprovals}" />
+                    </StackPanel>
                 </Button>
             </Grid>
         </Border>
@@ -316,11 +328,33 @@
 
             <GridSplitter Grid.Column="3" x:Name="InspectorSplitter" ResizeDirection="Columns" />
 
-            <!-- ===== Inspector (hex only) ===== -->
+            <!-- ===== Right Dock (Hex Inspector + AI Assistant) ===== -->
             <Border Grid.Column="4" x:Name="Inspector"
                     Background="{DynamicResource CinderSurface0Brush}"
                     BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="1,0,0,0">
-                <views:HexInspectorView DataContext="{Binding Hex}" />
+                <DockPanel>
+                    <!-- When Hex is active, let the user switch cleanly between Inspector and AI -->
+                    <Border DockPanel.Dock="Top" Padding="8,6"
+                            Background="{DynamicResource CinderSurface0Brush}"
+                            BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1"
+                            IsVisible="{Binding Workspace.IsHexSelected}">
+                        <Border Classes="seg" HorizontalAlignment="Stretch">
+                            <Grid ColumnDefinitions="*,*">
+                                <Button Grid.Column="0" Classes="seg" Classes.on="{Binding IsHexInspectorTab}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        Content="Inspector" Command="{Binding ShowInspectorTabCommand}" />
+                                <Button Grid.Column="1" Classes="seg" Classes.on="{Binding IsAiDockTab}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        Content="AI Assistant" Command="{Binding SelectAiTabCommand}" />
+                            </Grid>
+                        </Border>
+                    </Border>
+
+                    <Panel>
+                        <views:HexInspectorView DataContext="{Binding Hex}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowHexInspectorInDock}" />
+                        <views:AiDockView DataContext="{Binding Ai}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowAiInDock}" />
+                    </Panel>
+                </DockPanel>
             </Border>
         </Grid>
 

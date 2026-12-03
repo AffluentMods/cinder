@@ -9,7 +9,7 @@ public sealed class LmStudioProvider : OpenAiCompatibleProvider
                endpoint ?? new Uri("http://localhost:1234/v1/"), model,
                apiKeyAccessor: () => null,
                capabilities: new AiProviderCapabilities(
-                    SupportsStreaming: true, SupportsToolCalling: false, SupportsVision: false,
+                    SupportsStreaming: true, SupportsToolCalling: true, SupportsVision: false,
                     MaxContextTokens: 8_192,
                     // LM Studio can serve the LAN; only a loopback endpoint keeps prompts on this machine.
                     LocalOnly: endpoint is null || endpoint.IsLoopback))

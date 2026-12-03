@@ -19,6 +19,9 @@ public sealed record CinderSettings
     public string? PythonExecutable { get; init; }
     public string? ParsersDirectory { get; init; }
     public Dictionary<string, string> AiProvider { get; init; } = new();   // id, model, endpoint, …
+    public bool AiLocalOnly { get; init; }
+    public bool McpEnabled { get; init; }
+    public int McpPort { get; init; } = 47821;
     public Dictionary<string, string> CloudClientIds { get; init; } = new(); // provider → OAuth client id
     public List<string> EnabledPlugins { get; init; } = new();
 
@@ -108,6 +111,9 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>Raised after settings are saved to disk so live services (AI, MCP) reload without restart.</summary>
+    public static event Action<CinderSettings>? SettingsSaved;
+
     /// <summary>
     /// Writes the settings, atomically. Throws <see cref="SettingsUnreadableException"/> —
     /// without touching the file — when a settings file exists but cannot be read: saving then
@@ -119,7 +125,7 @@ public sealed class SettingsStore
         ArgumentNullException.ThrowIfNull(settings);
         if (!TryLoad(out _, out var error))
         {
-            throw new SettingsUnreadableException(_path, error ?? "unknown error");
+            throw new SettingsUnreadableException(_storePathOrDefault(), error ?? "unknown error");
         }
 
         // Round-trip through a copy so we don't mutate the caller's dictionary when we encrypt.
@@ -132,7 +138,10 @@ public sealed class SettingsStore
         // The file holds the AI provider API key, so on Unix it is created owner-only. On
         // Windows it already sits under %LOCALAPPDATA%, which is user-scoped by ACL.
         AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(safe, Json), ownerOnly: true);
+        SettingsSaved?.Invoke(settings);
     }
+
+    private string _storePathOrDefault() => _path;
 
     /// <summary>
     /// Earlier builds saved the key as "api_key" while the AI tool read "apiKey", so a saved key

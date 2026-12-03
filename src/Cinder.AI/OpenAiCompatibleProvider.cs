@@ -43,7 +43,7 @@ public class OpenAiCompatibleProvider : IAiProvider
         Model = model;
         _apiKeyAccessor = apiKeyAccessor ?? (() => null);
         Capabilities = capabilities ?? new AiProviderCapabilities(
-            SupportsStreaming: true, SupportsToolCalling: false, SupportsVision: false,
+            SupportsStreaming: true, SupportsToolCalling: true, SupportsVision: false,
             MaxContextTokens: 32_000, LocalOnly: _endpoint.IsLoopback);
     }
 
@@ -64,13 +64,27 @@ public class OpenAiCompatibleProvider : IAiProvider
 
     public async Task<string> CompleteAsync(AiPrompt prompt, CancellationToken ct)
     {
+        var turn = await CompleteTurnAsync(prompt, ct).ConfigureAwait(false);
+        return turn.Text;
+    }
+
+    public async Task<AiTurnResult> CompleteTurnAsync(AiPrompt prompt, CancellationToken ct)
+    {
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(_endpoint, "chat/completions"));
         ApplyAuth(req);
         req.Content = JsonContent.Create(BuildBody(prompt, stream: false));
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         var body = await resp.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken: ct).ConfigureAwait(false);
-        return body?.Choices?.FirstOrDefault()?.Message?.Content ?? "";
+        var choice = body?.Choices?.FirstOrDefault();
+        var text = choice?.Message?.Content ?? "";
+        var calls = choice?.Message?.ToolCalls is { Count: > 0 } rawCalls
+            ? rawCalls.Select(c => new AiToolCall(
+                string.IsNullOrEmpty(c.Id) ? Guid.NewGuid().ToString("N")[..12] : c.Id,
+                c.Function?.Name ?? "",
+                string.IsNullOrEmpty(c.Function?.Arguments) ? "{}" : c.Function.Arguments)).ToArray()
+            : Array.Empty<AiToolCall>();
+        return new AiTurnResult(text, calls, choice?.FinishReason);
     }
 
     public async IAsyncEnumerable<string> StreamCompletionAsync(AiPrompt prompt, [EnumeratorCancellation] CancellationToken ct)
@@ -114,7 +128,7 @@ public class OpenAiCompatibleProvider : IAiProvider
         }
     }
 
-    private object BuildBody(AiPrompt prompt, bool stream)
+    private Dictionary<string, object?> BuildBody(AiPrompt prompt, bool stream)
     {
         var msgs = new List<object>(prompt.Messages.Count + 1);
         if (!string.IsNullOrEmpty(prompt.SystemMessage))
@@ -123,21 +137,79 @@ public class OpenAiCompatibleProvider : IAiProvider
         }
         foreach (var m in prompt.Messages)
         {
-            msgs.Add(new { role = m.Role, content = m.Content });
+            if (m.Role == "tool" && !string.IsNullOrEmpty(m.ToolCallId))
+            {
+                msgs.Add(new { role = "tool", tool_call_id = m.ToolCallId, content = m.Content });
+            }
+            else if (m.Role == "assistant" && m.ToolCalls is { Count: > 0 })
+            {
+                var toolCalls = m.ToolCalls.Select(tc => new
+                {
+                    id = tc.Id,
+                    type = "function",
+                    function = new { name = tc.Name, arguments = tc.ArgumentsJson },
+                }).ToArray();
+                msgs.Add(new
+                {
+                    role = "assistant",
+                    content = string.IsNullOrEmpty(m.Content) ? null : m.Content,
+                    tool_calls = toolCalls,
+                });
+            }
+            else
+            {
+                msgs.Add(new { role = m.Role, content = m.Content });
+            }
         }
-        return new
+
+        var payload = new Dictionary<string, object?>
         {
-            model = Model,
-            messages = msgs,
-            temperature = prompt.Options.Temperature,
-            max_tokens = prompt.Options.MaxTokens,
-            stream,
+            ["model"] = Model,
+            ["messages"] = msgs,
+            ["temperature"] = prompt.Options.Temperature,
+            ["max_tokens"] = prompt.Options.MaxTokens,
+            ["stream"] = stream,
         };
+
+        if (prompt.Tools is { Count: > 0 } && !stream)
+        {
+            payload["tools"] = prompt.Tools.Select(t => new
+            {
+                type = "function",
+                function = new
+                {
+                    name = t.Name,
+                    description = t.Description,
+                    parameters = ParseSchema(t.ParametersJsonSchema),
+                },
+            }).ToArray();
+            payload["tool_choice"] = "auto";
+        }
+
+        return payload;
+    }
+
+    private static JsonElement ParseSchema(string json)
+    {
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? """{"type":"object","properties":{}}""" : json);
+        return doc.RootElement.Clone();
     }
 
     private sealed record ChatResponse([property: JsonPropertyName("choices")] List<Choice>? Choices);
-    private sealed record Choice([property: JsonPropertyName("message")] ChatMessage? Message);
-    private sealed record ChatMessage([property: JsonPropertyName("role")] string Role, [property: JsonPropertyName("content")] string Content);
+    private sealed record Choice(
+        [property: JsonPropertyName("message")] ChatMessage? Message,
+        [property: JsonPropertyName("finish_reason")] string? FinishReason);
+    private sealed record ChatMessage(
+        [property: JsonPropertyName("role")] string? Role,
+        [property: JsonPropertyName("content")] string? Content,
+        [property: JsonPropertyName("tool_calls")] List<RawToolCall>? ToolCalls);
+    private sealed record RawToolCall(
+        [property: JsonPropertyName("id")] string? Id,
+        [property: JsonPropertyName("type")] string? Type,
+        [property: JsonPropertyName("function")] RawToolFunction? Function);
+    private sealed record RawToolFunction(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("arguments")] string? Arguments);
     private sealed record ChatChunk([property: JsonPropertyName("choices")] List<ChunkChoice>? Choices);
     private sealed record ChunkChoice([property: JsonPropertyName("delta")] ChunkDelta? Delta);
     private sealed record ChunkDelta([property: JsonPropertyName("content")] string? Content);

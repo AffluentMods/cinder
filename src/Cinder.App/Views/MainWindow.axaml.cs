@@ -38,7 +38,14 @@ public partial class MainWindow : Window
         };
 
         Opened += (_, _) => RestoreLayout();
-        Closing += (_, _) => SaveLayout();
+        Closing += (_, _) =>
+        {
+            SaveLayout();
+            if (_vm is not null)
+            {
+                _ = _vm.McpHost.DisposeAsync();
+            }
+        };
 
         // Leave room for the OS caption buttons drawn over the extended title area.
         var grid = this.FindControl<Grid>("TitleGrid")!;

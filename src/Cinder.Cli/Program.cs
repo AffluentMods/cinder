@@ -48,6 +48,7 @@ public static class Program
                 "hash" => await RunHashAsync(args[1..]),
                 "sig" => RunSig(args[1..]),
                 "report" => RunReport(args[1..]),
+                "mcp" => await McpCommand.RunAsync(args[1..], Console.In, Console.Out, Console.Error),
                 _ => RunUnknown(args[0]),
             };
         }
@@ -73,6 +74,8 @@ public static class Program
           hash <file> [--md5] [--sha1] [--sha256] [--blake3]
           sig identify <file>
           report build <case-path> --template expert-witness --out <md>
+          mcp --attach                   connect MCP stdio client to a running Cinder desktop window
+          mcp [--case <case-path>]       run headless MCP server over stdio
 
         See docs/plan.md §8.17 for the full surface.
         """);

@@ -51,11 +51,26 @@ public sealed class OllamaProvider : IAiProvider
 
     public async Task<string> CompleteAsync(AiPrompt prompt, CancellationToken ct)
     {
+        var turn = await CompleteTurnAsync(prompt, ct).ConfigureAwait(false);
+        return turn.Text;
+    }
+
+    public async Task<AiTurnResult> CompleteTurnAsync(AiPrompt prompt, CancellationToken ct)
+    {
         var body = BuildBody(prompt, stream: false);
         using var resp = await _http.PostAsJsonAsync(new Uri(_endpoint, "api/chat"), body, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         var parsed = await resp.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken: ct).ConfigureAwait(false);
-        return parsed?.Message?.Content ?? "";
+        var text = parsed?.Message?.Content ?? "";
+        var calls = parsed?.Message?.ToolCalls is { Count: > 0 } rawCalls
+            ? rawCalls.Select((c, i) => new AiToolCall(
+                $"ollama_{i}_{Guid.NewGuid().ToString("N")[..8]}",
+                c.Function?.Name ?? "",
+                c.Function?.Arguments.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                    ? c.Function.Arguments.GetRawText()
+                    : "{}")).ToArray()
+            : Array.Empty<AiToolCall>();
+        return new AiTurnResult(text, calls, calls.Length > 0 ? "tool_calls" : "stop");
     }
 
     public async IAsyncEnumerable<string> StreamCompletionAsync(AiPrompt prompt, [EnumeratorCancellation] CancellationToken ct)
@@ -88,7 +103,7 @@ public sealed class OllamaProvider : IAiProvider
         }
     }
 
-    private object BuildBody(AiPrompt prompt, bool stream)
+    private Dictionary<string, object?> BuildBody(AiPrompt prompt, bool stream)
     {
         var msgs = new List<object>();
         if (!string.IsNullOrEmpty(prompt.SystemMessage))
@@ -97,21 +112,70 @@ public sealed class OllamaProvider : IAiProvider
         }
         foreach (var m in prompt.Messages)
         {
-            msgs.Add(new { role = m.Role, content = m.Content });
+            if (m.Role == "tool")
+            {
+                msgs.Add(new { role = "tool", content = m.Content });
+            }
+            else if (m.Role == "assistant" && m.ToolCalls is { Count: > 0 })
+            {
+                msgs.Add(new
+                {
+                    role = "assistant",
+                    content = m.Content,
+                    tool_calls = m.ToolCalls.Select(tc => new
+                    {
+                        function = new
+                        {
+                            name = tc.Name,
+                            arguments = ParseJsonOrEmpty(tc.ArgumentsJson),
+                        },
+                    }).ToArray(),
+                });
+            }
+            else
+            {
+                msgs.Add(new { role = m.Role, content = m.Content });
+            }
         }
-        return new
+        var payload = new Dictionary<string, object?>
         {
-            model = Model,
-            messages = msgs,
-            stream,
-            options = new { temperature = prompt.Options.Temperature, num_predict = prompt.Options.MaxTokens },
+            ["model"] = Model,
+            ["messages"] = msgs,
+            ["stream"] = stream,
+            ["options"] = new { temperature = prompt.Options.Temperature, num_predict = prompt.Options.MaxTokens },
         };
+        if (prompt.Tools is { Count: > 0 } && !stream)
+        {
+            payload["tools"] = prompt.Tools.Select(t => new
+            {
+                type = "function",
+                function = new
+                {
+                    name = t.Name,
+                    description = t.Description,
+                    parameters = ParseJsonOrEmpty(t.ParametersJsonSchema),
+                },
+            }).ToArray();
+        }
+        return payload;
+    }
+
+    private static JsonElement ParseJsonOrEmpty(string json)
+    {
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        return doc.RootElement.Clone();
     }
 
     private sealed record ChatResponse(
         [property: JsonPropertyName("message")] ChatMessage? Message,
         [property: JsonPropertyName("done")] bool Done);
     private sealed record ChatMessage(
-        [property: JsonPropertyName("role")] string Role,
-        [property: JsonPropertyName("content")] string Content);
+        [property: JsonPropertyName("role")] string? Role,
+        [property: JsonPropertyName("content")] string? Content,
+        [property: JsonPropertyName("tool_calls")] List<OllamaToolCall>? ToolCalls);
+    private sealed record OllamaToolCall(
+        [property: JsonPropertyName("function")] OllamaToolFunction? Function);
+    private sealed record OllamaToolFunction(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("arguments")] JsonElement Arguments);
 }
