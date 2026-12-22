@@ -130,12 +130,13 @@ public sealed class AcquisitionToolFlowTests : IDisposable
     [Fact]
     public async Task Carving_recovers_an_embedded_png_and_counts_only_files_it_saved()
     {
-        // A minimal valid PNG between runs of zeros.
+        // A minimal valid PNG between runs of zeros. (Its IDAT chunk used to claim 13 bytes and
+        // hold 10; the carver only looked for the end marker then, and called it valid.)
         byte[] png =
         [
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
             0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
             0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
             0x42, 0x60, 0x82,
         ];
@@ -153,6 +154,93 @@ public sealed class AcquisitionToolFlowTests : IDisposable
         hit.Offset.Should().Be(4096);
         hit.Extension.Should().Be("png");
         File.ReadAllBytes(hit.OutputPath!).Should().Equal(png);
+    }
+
+    /// <summary>A 1x1 BMP: 58 bytes, sized by its own header.</summary>
+    private static byte[] Bmp(byte colour) =>
+    [
+        0x42, 0x4D, 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0,
+        0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, colour, colour, colour, 0,
+    ];
+
+    [Fact]
+    public async Task Every_file_the_carver_wrote_is_in_its_list_when_the_limit_stops_it()
+    {
+        var image = new byte[64 * 1024];
+        for (byte i = 0; i < 8; i++)
+        {
+            Bmp(i).CopyTo(image, 1024 * (i + 1));
+        }
+        var source = Path.Combine(_dir, "many.bin");
+        File.WriteAllBytes(source, image);
+        var outDir = Path.Combine(_dir, "limited");
+
+        var tool = new CarverTool { Source = source, OutputDir = outDir, MaxHits = 3 };
+        await tool.RunCommand.ExecuteAsync(null);
+
+        tool.StatusLine.Should().Contain("not carved to the end");
+        Directory.GetFiles(outDir).Should().BeEquivalentTo(tool.Hits.Select(h => h.OutputPath));
+    }
+
+    [Fact]
+    public async Task Carving_free_space_leaves_out_files_that_are_still_there()
+    {
+        // A FAT floppy with two pictures, one of them deleted.
+        var source = Path.Combine(_dir, "floppy.img");
+        using (var file = File.Create(source))
+        using (var fat = DiscUtils.Fat.FatFileSystem.FormatFloppy(file, DiscUtils.FloppyDiskType.HighDensity, "X"))
+        {
+            foreach (var (name, colour) in new[] { ("kept.bmp", (byte)1), ("gone.bmp", (byte)2) })
+            {
+                using var s = fat.OpenFile(name, FileMode.Create);
+                s.Write(Bmp(colour));
+            }
+            fat.DeleteFile("gone.bmp");
+        }
+
+        var all = new CarverTool { Source = source, OutputDir = Path.Combine(_dir, "all") };
+        await all.RunCommand.ExecuteAsync(null);
+        all.Hits.Should().HaveCount(2);
+
+        var free = new CarverTool { Source = source, OutputDir = Path.Combine(_dir, "free"), FreeSpaceOnly = true };
+        await free.RunCommand.ExecuteAsync(null);
+
+        var hit = free.Hits.Should().ContainSingle().Subject;
+        File.ReadAllBytes(hit.OutputPath!)[54].Should().Be(2);
+        free.StatusLine.Should().Contain("Only free space was searched");
+    }
+
+    [Fact]
+    public async Task Carving_free_space_of_something_with_no_file_system_says_why_it_cannot()
+    {
+        var tool = new CarverTool { Source = Source(), OutputDir = Path.Combine(_dir, "none"), FreeSpaceOnly = true };
+        await tool.RunCommand.ExecuteAsync(null);
+        tool.StatusLine.Should().StartWith("Could not carve").And.Contain("no NTFS, FAT or ext file system");
+    }
+
+    [Fact]
+    public async Task The_carve_step_of_a_workflow_reads_inside_an_E01_and_counts_only_saved_files()
+    {
+        // One whole picture and one whose header promises more than there is.
+        var image = new byte[256 * 1024];
+        Bmp(7).CopyTo(image, 4096);
+        var cut = Bmp(8);
+        cut[4] = 0x20;                          // now claims 2 MiB
+        cut.CopyTo(image, 8192);
+        var raw = Path.Combine(_dir, "disk.dd");
+        File.WriteAllBytes(raw, image);
+        var e01 = Path.Combine(_dir, "disk.E01");
+        await new ImagerTool { Source = raw, Output = e01, Format = "E01" }.StartCommand.ExecuteAsync(null);
+
+        var outDir = Path.Combine(_dir, "step");
+        var node = new Cinder.Workflow.WorkflowNode { Id = "c", Kind = "carve" };
+        node.Parameters["path"] = System.Text.Json.JsonSerializer.SerializeToElement(e01);
+        node.Parameters["output"] = System.Text.Json.JsonSerializer.SerializeToElement(outDir);
+        var rows = new List<WorkflowExecutionRow>();
+        await WorkflowHandlers.BuildRunner(rows.Add).RunAsync(new Cinder.Workflow.Workflow { Nodes = [node] });
+
+        Directory.GetFiles(outDir).Should().ContainSingle();
+        rows.Should().ContainSingle().Which.Result.Should().StartWith("Recovered 1 file into").And.Contain("1 more looked like a file header");
     }
 
     [Fact]

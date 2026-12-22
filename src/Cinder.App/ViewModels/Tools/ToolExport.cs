@@ -48,7 +48,8 @@ internal static class ToolExport
     }
 
     public static async Task<string?> SaveRowsAsync(
-        string toolId, string baseName, string format, IReadOnlyList<object> rows, CancellationToken ct)
+        string toolId, string baseName, string format, IReadOnlyList<object> rows, CancellationToken ct,
+        string? title = null, string? evidence = null, Cinder.Core.Evidence.ScanCompleteness? completeness = null)
     {
         // Log to the case this work started under, even if the examiner switches case before it ends.
         var custodyCase = ActiveCaseContext.Current;
@@ -75,7 +76,10 @@ internal static class ToolExport
                 return TabularExporter.WriteCsv(rows, w);
             }, ct);
             await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.DataExported, new { Tool = toolId, Format = ext, Path = path, Rows = n }, ct);
-            return $"Exported {n:N0} row{(n == 1 ? "" : "s")} to {path}";
+            var notes = completeness is null ? null
+                : await WriteCoverageNotesAsync(path, title ?? toolId, evidence, null, completeness, ct);
+            return $"Exported {n:N0} row{(n == 1 ? "" : "s")} to {path}"
+                + (notes is null ? "" : $". What they do not cover is in {Path.GetFileName(notes)}.");
         }
         catch (OperationCanceledException)
         {

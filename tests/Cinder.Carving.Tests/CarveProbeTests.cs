@@ -20,7 +20,7 @@ public sealed class CarveProbeTests
         var image = new byte[imageSize];
         Array.Fill(image, after, At + obj.Length, Math.Min(256, imageSize - At - obj.Length));
         obj.CopyTo(image, At);
-        var carver = new FileCarver([CarveSignatures.Defaults.Single(s => s.Extension == extension)]);
+        var carver = new FileCarver([.. CarveSignatures.Defaults.Where(s => s.Extension == extension)]);
         var hits = new List<CarveHit>();
         await foreach (var h in carver.CarveAsync(new MemoryStream(image)))
         {

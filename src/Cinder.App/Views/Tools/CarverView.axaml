@@ -21,6 +21,8 @@
                              FontFamily="{DynamicResource CinderFontFamilyMono}" />
                     <Button Grid.Column="2" Classes="tb" Margin="6,0,0,0" Height="28" Content="Pick…" Command="{Binding PickOutputDirCommand}" />
                 </Grid>
+                <CheckBox Margin="120,0,0,0" IsChecked="{Binding FreeSpaceOnly}" Content="Free space only"
+                          ToolTip.Tip="Search only space that no file uses: free clusters of NTFS, FAT and ext volumes, and what lies outside the partitions" />
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="120,2,0,0">
                     <Button Classes="accent" Height="30" Padding="14,0" Command="{Binding RunCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -59,7 +61,7 @@
 
         <Border Grid.Row="2" Classes="footer">
             <Grid ColumnDefinitions="Auto,*,Auto">
-                <TextBlock Text="{Binding Hits.Count, StringFormat='{}{0:N0} files'}" Classes="mono" IsVisible="{Binding Hits.Count}" />
+                <TextBlock Text="{Binding Hits.Count, StringFormat='{}{0:N0} results'}" Classes="mono" IsVisible="{Binding Hits.Count}" />
                 <TextBlock Grid.Column="1" Text="{Binding StatusLine}" Margin="16,0,0,0" />
                 <TextBlock Grid.Column="2" Text="Double-click a file to open it in the Hex Viewer" IsVisible="{Binding Hits.Count}"
                            Foreground="{DynamicResource CinderForegroundDisabledBrush}" />

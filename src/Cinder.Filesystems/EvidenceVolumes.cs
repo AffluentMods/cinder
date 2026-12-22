@@ -90,7 +90,7 @@ public static class EvidenceVolumes
         }
     }
 
-    private static string LabelOf(LogicalVolumeInfo v) =>
+    internal static string LabelOf(LogicalVolumeInfo v) =>
         v.PhysicalVolume is null
             ? $"[{v.Identity}]"   // spans partitions (a dynamic disk), so no single start sector names it
             : string.Create(CultureInfo.InvariantCulture, $"[part {v.PhysicalStartSector:N0}]");

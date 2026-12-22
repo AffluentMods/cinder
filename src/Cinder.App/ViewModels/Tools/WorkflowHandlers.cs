@@ -22,7 +22,7 @@ namespace Cinder.App.ViewModels.Tools;
 
 internal static class WorkflowHandlers
 {
-    /// <summary>Most files one carve step recovers. Reaching it is stated in the step's result.</summary>
+    /// <summary>Most results one carve step looks at. Reaching it is stated in the step's result.</summary>
     private const int MaxCarved = 10_000;
 
     /// <summary>The runner the Workflows tool uses: results are added to its list on the UI thread.</summary>
@@ -117,18 +117,40 @@ internal static class WorkflowHandlers
             var outDir = GetParam(node, "output") ?? Path.Combine(Path.GetTempPath(), "cinder-carve-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(outDir);
             var carver = new Cinder.Carving.FileCarver();
-            int n = 0;
+            int recognised = 0, saved = 0, partial = 0;
             var capped = false;
-            await using var fs = File.OpenRead(path);
-            await foreach (var _ in carver.CarveAsync(fs, outDir, ct: ct))
+            // Through the opener: the bytes of an E01 or AFF4 are compressed, so carving the
+            // container itself finds nothing that is in the image.
+            Stream fs;
+            try
             {
-                if (++n >= MaxCarved)
+                fs = EvidenceOpener.Open(path);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw Fail(node, $"the input could not be opened: {ex.Message}");
+            }
+            await using (fs)
+            {
+                await foreach (var hit in carver.CarveAsync(fs, outDir, ct: ct))
                 {
-                    capped = true;
-                    break;
+                    recognised++;
+                    saved += hit is { OutputPath: not null, Validated: true } ? 1 : 0;
+                    partial += hit is { OutputPath: not null, Validated: false } ? 1 : 0;
+                    if (recognised > MaxCarved)
+                    {
+                        capped = true;
+                        break;
+                    }
                 }
             }
-            Ok(node, $"Recovered {n:N0} file{(n == 1 ? "" : "s")} into {outDir}." + (capped ? " Carving stopped at its limit; the input may hold more." : ""));
+            var damaged = fs is IEvidenceDamageSource d ? d.DamagedChunks.Count : 0;
+            var rejected = recognised - saved - partial;
+            Ok(node, $"Recovered {saved:N0} file{(saved == 1 ? "" : "s")} into {outDir}."
+                + (partial > 0 ? $" {partial:N0} damaged file{(partial == 1 ? " was" : "s were")} saved in part." : "")
+                + (rejected > 0 ? $" {rejected:N0} more looked like a file header but {(rejected == 1 ? "was" : "were")} not saved." : "")
+                + (damaged > 0 ? $" {damaged:N0} damaged chunk{(damaged == 1 ? "" : "s")} of the image read as zeros." : "")
+                + (capped ? $" Carving stopped at its limit of {MaxCarved:N0} results; the input may hold more." : ""));
             return outDir;
         });
 

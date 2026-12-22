@@ -49,6 +49,28 @@ public sealed class CarveSource
     /// </summary>
     public CancellationToken CancellationToken { get; internal set; }
 
+    /// <summary>
+    /// Set by a probe that returns <see cref="CarveProbeResult.Damaged"/> when this many leading
+    /// bytes are useful on their own (the top of a picture, the first entries of an archive).
+    /// The carver saves them as a partial file instead of nothing.
+    /// </summary>
+    public long SoundBytes { get; set; }
+
+    /// <summary>
+    /// How many of <see cref="SoundBytes"/> are certain to be this object's own, when that is
+    /// fewer: headers after them are still looked at. Zero means all of them.
+    /// </summary>
+    public long SettledBytes { get; set; }
+
+    /// <summary>Set by a probe that has something to tell the examiner about the object it measured.</summary>
+    public string? Remark { get; set; }
+
+    /// <summary>
+    /// Set by a probe that returns a length it could not verify. The object is still carved, but
+    /// headers inside it are looked at too: it may have swallowed the next file.
+    /// </summary>
+    public bool LengthIsUnverified { get; set; }
+
     /// <summary>The object's leading bytes, already in memory.</summary>
     public ReadOnlySpan<byte> Head => _window.AsSpan(_windowStart, _inWindow);
 

@@ -44,9 +44,14 @@ public sealed record CarveHit(
 /// reported as not extracted until the scan has advanced enough to refill it.</para>
 ///
 /// <para><b>Extracting.</b> Objects are streamed to the output file through a fixed buffer,
-/// not assembled in memory. Once an object's extent is known, further headers of the same type
-/// inside it are skipped: they are that object's own content (the entries of a ZIP, the
-/// thumbnail of a JPEG), not separate files.</para>
+/// not assembled in memory. Once an object's extent has been verified against its own
+/// structure, further headers of the same type inside it are skipped: they are that object's
+/// own content (the entries of a ZIP, the thumbnail of a JPEG), not separate files. An extent
+/// that was only guessed, from the first footer after the header, does not hide anything: when
+/// the end of a file has been overwritten, that footer belongs to the next one.</para>
+///
+/// <para><b>Damaged objects.</b> Where a probe can say how much of an object is sound, that
+/// much is saved as <c>offset.partial.ext</c>, never marked validated.</para>
 /// </summary>
 public sealed class FileCarver
 {
@@ -151,7 +156,9 @@ public sealed class FileCarver
 
         // Per rule: the end of the last object whose extent is known. Headers of the same
         // rule before that point are inside an object already carved.
-        var carvedUntil = new Dictionary<CarveSignature, long>(ReferenceEqualityComparer.Instance);
+        // Rules in the same group share the entry.
+        var carvedUntil = new Dictionary<object, long>();
+        static object KeyOf(CarveSignature sig) => sig.Group is { } group ? group : new RuleKey(sig);
         var budget = new ScanBudget { Remaining = InitialScanWork };
 
         try
@@ -178,7 +185,7 @@ public sealed class FileCarver
                     ct.ThrowIfCancellationRequested();
 
                     var relative = windowStart + raw.ObjectStart;
-                    if (carvedUntil.TryGetValue(raw.Signature, out var until) && relative < until)
+                    if (carvedUntil.TryGetValue(KeyOf(raw.Signature), out var until) && relative < until)
                     {
                         continue;
                     }
@@ -189,9 +196,9 @@ public sealed class FileCarver
                     {
                         continue;
                     }
-                    if (extracted.ExtentKnown)
+                    if (extracted.Settled > 0)
                     {
-                        carvedUntil[raw.Signature] = relative + extracted.Hit.Length;
+                        carvedUntil[KeyOf(raw.Signature)] = relative + extracted.Settled;
                     }
                     yield return extracted.Hit;
                 }
@@ -263,7 +270,7 @@ public sealed class FileCarver
     /// Decides what one header hit is, how long it is, and — when it is worth keeping and an
     /// output directory was given — writes it. Returns null for a hit that is not an object.
     /// </summary>
-    private async Task<(CarveHit Hit, bool ExtentKnown)?> ExtractAsync(
+    private async Task<(CarveHit Hit, long Settled)?> ExtractAsync(
         Stream input,
         bool seekable,
         long origin,
@@ -315,7 +322,7 @@ public sealed class FileCarver
             {
                 // A probe that trips over the bytes it was given has not recognised anything.
                 // The carve goes on; the hit is reported so the failure is visible.
-                return (NotWritten(0, "the rule's structure check failed on these bytes: " + ex.GetType().Name), false);
+                return (NotWritten(0, "the rule's structure check failed on these bytes: " + ex.GetType().Name), 0);
             }
             if (probed == CarveProbeResult.NotThisFormat)
             {
@@ -323,11 +330,15 @@ public sealed class FileCarver
             }
             if (source.BudgetExhausted)
             {
-                return (NotWritten(0, OutOfBudget), false);
+                return (NotWritten(0, OutOfBudget), 0);
+            }
+            if (probed < 0 && source.SoundBytes > 0)
+            {
+                return await SavePartialAsync(source, sig, absolute, Math.Min(source.SoundBytes, limit), outputDirectory, ct).ConfigureAwait(false);
             }
             if (probed < 0)
             {
-                return (NotWritten(0, "header recognised, but the structure after it is damaged or incomplete"), false);
+                return (NotWritten(0, "header recognised, but the structure after it is damaged or incomplete"), 0);
             }
 
             if (probed > 0)
@@ -335,16 +346,16 @@ public sealed class FileCarver
                 if (probed > sig.MaxLengthBytes)
                 {
                     return (NotWritten(0, string.Create(CultureInfo.InvariantCulture,
-                        $"header declares {probed:N0} bytes, over the {sig.MaxLengthBytes:N0}-byte limit for this type")), false);
+                        $"header declares {probed:N0} bytes, over the {sig.MaxLengthBytes:N0}-byte limit for this type")), 0);
                 }
                 if (probed > available)
                 {
                     return (NotWritten(available, string.Create(CultureInfo.InvariantCulture,
-                        $"truncated: header declares {probed:N0} bytes, the source ends after {available:N0}")), false);
+                        $"truncated: header declares {probed:N0} bytes, the source ends after {available:N0}")), 0);
                 }
                 length = probed;
-                extentKnown = true;
-                note = "length from the format header";
+                extentKnown = !source.LengthIsUnverified;
+                note = source.Remark ?? "length from the format header";
             }
             else
             {
@@ -357,17 +368,17 @@ public sealed class FileCarver
 
                 if (footerAt >= 0)
                 {
+                    // Not a verified extent: see "Extracting" above.
                     length = Math.Min(footerAt + sig.Footer!.Length + sig.FooterTrailerBytes, available);
-                    extentKnown = true;
                 }
                 else if (source.BudgetExhausted)
                 {
-                    return (NotWritten(0, OutOfBudget), false);
+                    return (NotWritten(0, OutOfBudget), 0);
                 }
                 else if (sig.Footer is { Length: > 0 } && sig.FooterRequired)
                 {
                     return (NotWritten(0, string.Create(CultureInfo.InvariantCulture,
-                        $"no end marker within {limit:N0} bytes")), false);
+                        $"no end marker within {limit:N0} bytes")), 0);
                 }
                 else
                 {
@@ -379,7 +390,7 @@ public sealed class FileCarver
                     {
                         // Without the search there is no telling where this object ends, and
                         // writing the ceiling for every such header is the flood being avoided.
-                        return (NotWritten(0, OutOfBudget), false);
+                        return (NotWritten(0, OutOfBudget), 0);
                     }
                     if (next >= 0 && next - sig.HeaderOffset < cap)
                     {
@@ -411,7 +422,7 @@ public sealed class FileCarver
                 if (length > MaxValidatorBlobBytes)
                 {
                     return (NotWritten(length, string.Create(CultureInfo.InvariantCulture,
-                        $"too large to validate in memory ({length:N0} bytes)")), false);
+                        $"too large to validate in memory ({length:N0} bytes)")), 0);
                 }
 
                 var blob = new byte[length];
@@ -448,7 +459,7 @@ public sealed class FileCarver
                 }
             }
 
-            return (new CarveHit(sig.Label, sig.Extension, absolute, length, validated, outPath, note), extentKnown && validated);
+            return (new CarveHit(sig.Label, sig.Extension, absolute, length, validated, outPath, note), extentKnown && validated ? length : 0);
         }
         finally
         {
@@ -457,6 +468,29 @@ public sealed class FileCarver
                 input.Position = savedPosition;
             }
         }
+    }
+
+    /// <summary>
+    /// Writes the sound part of a damaged object. Headers inside the part that is certainly this
+    /// object's own are not reported again; the search goes on right after it.
+    /// </summary>
+    private static async Task<(CarveHit Hit, long Settled)?> SavePartialAsync(
+        CarveSource source, CarveSignature sig, long absolute, long length, string? outputDirectory, CancellationToken ct)
+    {
+        string? path = null;
+        if (outputDirectory is not null)
+        {
+            path = OutputPathFor(outputDirectory, absolute, "partial." + sig.Extension);
+            length = await CopyExtentAsync(source, path, length, ct).ConfigureAwait(false);
+            if (length <= 0)
+            {
+                TryDelete(path);
+                return null;
+            }
+        }
+        var note = string.Create(CultureInfo.InvariantCulture, $"partial: damaged or overwritten after about {length:N0} bytes, which were kept");
+        var settled = source.SettledBytes > 0 ? Math.Min(source.SettledBytes, length) : length;
+        return (new CarveHit(sig.Label, sig.Extension, absolute, length, false, path, note), settled);
     }
 
     private static string OutputPathFor(string directory, long absoluteOffset, string extension)
@@ -564,6 +598,15 @@ public sealed class FileCarver
             filled += n;
         }
         return filled;
+    }
+
+    /// <summary>Compares rules by reference: two rules with equal members are still two rules.</summary>
+    private readonly struct RuleKey(CarveSignature rule) : IEquatable<RuleKey>
+    {
+        private readonly CarveSignature _rule = rule;
+        public bool Equals(RuleKey other) => ReferenceEquals(_rule, other._rule);
+        public override bool Equals(object? obj) => obj is RuleKey other && Equals(other);
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_rule);
     }
 
     private sealed record RawHit(CarveSignature Signature, int ObjectStart, int Order);

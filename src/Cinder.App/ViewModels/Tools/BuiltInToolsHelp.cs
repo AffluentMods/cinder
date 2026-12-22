@@ -1235,14 +1235,21 @@ dump or any other file.
 ## How to use it in Cinder
 1. Pick what to carve from, and an empty folder to save recovered files in. Do not
    save onto the evidence drive.
-2. Click "Carve". Each recovered file is listed with its type, where in the source
+2. Tick "Free space only" to leave out files that are still on the disk. Cinder then
+   searches the free clusters of NTFS, FAT and ext volumes and whatever lies outside
+   the partitions. The unused end of a file's last cluster is not free space and is
+   not searched.
+3. Click "Carve". Each recovered file is listed with its type, where in the source
    it was found, its size and the name it was saved under.
+
+A picture or archive whose end was overwritten is saved as far as it is intact, with
+".partial" in its name. The Note column says how much was kept.
 
 ## Limits
 - All built-in file types are searched for; there is no way to choose a subset.
 - A file stored in separate pieces on the disk is recovered only up to the end of
   its first piece, and may not open.
-- A run stops after a fixed number of recovered files and says so.
+- A run stops after 10,000 results and says so.
 - Recovered files have no original names, folders or timestamps.
 """;
 }
