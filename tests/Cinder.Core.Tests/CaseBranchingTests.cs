@@ -286,4 +286,34 @@ public sealed class CaseBranchingTests : IDisposable
         repo.Merge("alice", "main", "lead", _ => MergeResolution.Manual).Ok.Should().BeTrue();
         repo.GetPayload("main").Should().ContainKey("note");
     }
+
+    [Fact]
+    public void Commit_ids_can_be_checked_and_an_edit_shows()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cinder-branch-{Guid.NewGuid():N}.db");
+        try
+        {
+            var branching = new CaseBranching(path);
+            branching.Commit("main", "Ada", "first", new { a = 1 });
+            var second = branching.Commit("main", "Ada", "second", new { a = 2 });
+            branching.Verify().Should().BeEmpty();
+
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=false"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "UPDATE commits SET examiner = 'Eve' WHERE message = 'second'; DELETE FROM commits WHERE message = 'first';";
+                cmd.ExecuteNonQuery();
+            }
+
+            branching.Verify().Should().HaveCount(2)
+                .And.Contain($"Commit {second} was changed after it was made.")
+                .And.Contain(p => p.Contains("is missing"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
 }

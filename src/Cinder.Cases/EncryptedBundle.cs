@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Cinder.Core.Cases;
 
 namespace Cinder.Cases;
 
@@ -59,7 +61,7 @@ public static class EncryptedBundle
     /// zip bombs (a 50 KB ZIP can decompress to petabytes). 32 GB matches the largest expected
     /// case bundle today.
     /// </summary>
-    private const long MaxExtractedBytes = 32L * 1024 * 1024 * 1024;
+    internal const long MaxExtractedBytes = 32L * 1024 * 1024 * 1024;
 
     // ------------------------------------------------------------------------------------
     // Pack
@@ -72,7 +74,8 @@ public static class EncryptedBundle
     /// <see cref="PackAsync"/> with an explicit chunk size, so tests can make a small directory
     /// span many chunks.
     /// </summary>
-    internal static async Task PackWithChunkSizeAsync(string sourceDir, string outputBundlePath, string passphrase, int chunkSize, CancellationToken ct = default)
+    internal static async Task PackWithChunkSizeAsync(string sourceDir, string outputBundlePath, string passphrase, int chunkSize,
+        CancellationToken ct = default, long maxBytes = MaxExtractedBytes)
     {
         ArgumentException.ThrowIfNullOrEmpty(passphrase);
         ArgumentException.ThrowIfNullOrEmpty(outputBundlePath);
@@ -86,8 +89,40 @@ public static class EncryptedBundle
         {
             // The archive is written straight into the encrypting stream: no plaintext copy of
             // the case is staged on disk, in %TEMP% or anywhere else.
+            var (files, emptyDirectories) = PlanDirectory(sourceFull, [partialPath, finalPath], maxBytes, ct);
             using var zip = new ZipArchive(sealedStream, ZipArchiveMode.Create, leaveOpen: true);
-            AddDirectory(zip, sourceFull, [partialPath, finalPath], ct);
+            foreach (var name in emptyDirectories)
+            {
+                zip.CreateEntry(name + "/");
+            }
+            foreach (var (name, path) in files)
+            {
+                AddFile(zip, name, path, ct);
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Packs one case file. The case may be open in Cinder: a read lock is held on it while it
+    /// is copied, so the bundle holds one consistent state of it.
+    /// </summary>
+    public static async Task PackCaseAsync(string casePath, string outputBundlePath, string passphrase, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passphrase);
+        ArgumentException.ThrowIfNullOrEmpty(outputBundlePath);
+        var caseFull = Path.GetFullPath(casePath);
+        if (string.Equals(caseFull, Path.GetFullPath(outputBundlePath), PathComparison))
+        {
+            throw new ArgumentException("The bundle cannot replace the case file it is made from.", nameof(outputBundlePath));
+        }
+        CaseStore.OpenReadOnly(caseFull).EnsureIsCase();
+        CheckTotal(new FileInfo(caseFull).Length, MaxExtractedBytes);
+        CheckName(Path.GetFileName(caseFull));
+
+        await SealAsync(outputBundlePath, passphrase, DefaultChunkSize, (sealedStream, _, _) =>
+        {
+            using var zip = new ZipArchive(sealedStream, ZipArchiveMode.Create, leaveOpen: true);
+            AddFile(zip, Path.GetFileName(caseFull), caseFull, ct, isCase: true);
         }, ct).ConfigureAwait(false);
     }
 
@@ -195,6 +230,9 @@ public static class EncryptedBundle
                     using var sealedStream = new ChunkWriter(output, key, noncePrefix, chunkSize, preamble, ct);
                     writePlaintext(sealedStream, partialPath, finalPath);
                     sealedStream.Complete();
+                    // On the disk before the rename, so a power cut cannot leave a complete
+                    // looking name on an incomplete file.
+                    output.Flush(flushToDisk: true);
                 }
                 File.Move(partialPath, finalPath, overwrite: true);
             }
@@ -212,35 +250,150 @@ public static class EncryptedBundle
         }, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Adds every file under <paramref name="sourceFull"/> (and every empty directory) to the
-    /// archive, with forward-slash relative names. The bundle being written is skipped, so
-    /// packing a directory into a file inside that same directory works.
-    /// </summary>
-    private static void AddDirectory(ZipArchive zip, string sourceFull, string[] exclude, CancellationToken ct)
-    {
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        foreach (var info in new DirectoryInfo(sourceFull).EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+    /// <summary>
+    /// Lists what will be packed, with forward-slash relative names, and refuses up front
+    /// anything a reader would refuse or lose later: too much data, a name that cannot be
+    /// extracted, two names that are one file on Windows, or a link (its target would be
+    /// packed, or silently left out). The bundle being written is skipped, so packing a
+    /// directory into a file inside that same directory works.
+    /// </summary>
+    private static (List<(string Name, string Path)> Files, List<string> EmptyDirectories) PlanDirectory(
+        string sourceFull, string[] exclude, long maxBytes, CancellationToken ct)
+    {
+        var files = new List<(string, string)>();
+        var emptyDirectories = new List<string>();
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var total = 0L;
+
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new DirectoryInfo(sourceFull));
+        while (pending.Count > 0)
+        {
+            var any = false;
+            var directory = pending.Pop();
+            foreach (var info in directory.EnumerateFileSystemInfos().OrderBy(i => i.Name, StringComparer.Ordinal))
+            {
+                ct.ThrowIfCancellationRequested();
+                any = true;
+                if (exclude.Any(x => string.Equals(x, info.FullName, PathComparison)))
+                {
+                    continue;
+                }
+                var relative = Path.GetRelativePath(sourceFull, info.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                CheckName(relative);
+                if (info.LinkTarget is not null)
+                {
+                    throw new InvalidOperationException($"'{relative}' is a link to another place, and a bundle cannot hold one. Replace it with the file itself, or remove it, and pack again.");
+                }
+                if (!names.TryAdd(relative, relative))
+                {
+                    throw new InvalidOperationException($"'{names[relative]}' and '{relative}' differ only in upper and lower case, so one would replace the other when the bundle is opened on Windows. Rename one and pack again.");
+                }
+                if (info is DirectoryInfo sub)
+                {
+                    pending.Push(sub);
+                    continue;
+                }
+                if (IsJournalOfCase(info.FullName))
+                {
+                    // The case itself is read under a lock that no half-finished write can
+                    // hold, so a journal seen here says nothing the case file does not.
+                    continue;
+                }
+                total += ((FileInfo)info).Length;
+                CheckTotal(total, maxBytes);
+                files.Add((relative, info.FullName));
+            }
+            if (!any && directory.FullName != sourceFull)
+            {
+                emptyDirectories.Add(Path.GetRelativePath(sourceFull, directory.FullName).Replace(Path.DirectorySeparatorChar, '/'));
+            }
+        }
+        return (files, emptyDirectories);
+    }
+
+    private static bool IsJournalOfCase(string path) =>
+        path.EndsWith(".cinder-journal", StringComparison.OrdinalIgnoreCase) && File.Exists(path[..^"-journal".Length]);
+
+    private static void CheckTotal(long total, long maxBytes)
+    {
+        if (total > maxBytes)
+        {
+            throw new InvalidOperationException($"There are more than {maxBytes:N0} bytes to pack, and a bundle that large could not be opened again. Pack less at a time.");
+        }
+    }
+
+    /// <summary>The same rule <see cref="ExtractArchive"/> applies, so nothing is packed that will not come out.</summary>
+    private static void CheckName(string relative)
+    {
+        if (IsUnsafeName(relative) || (!OperatingSystem.IsWindows() && relative.Contains('\\', StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"The name '{relative}' cannot be used in a bundle because it would not open on every computer. Rename the file and pack again.");
+        }
+    }
+
+    private static bool IsUnsafeName(string name) =>
+        name.Contains('\0', StringComparison.Ordinal) || name.Contains(':', StringComparison.Ordinal);
+
+    private const string TimeCommentPrefix = "mtime=";
+    private static readonly DateTimeOffset OldestZipTime = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset NewestZipTime = new(2107, 12, 31, 23, 59, 58, TimeSpan.Zero);
+
+    private static void AddFile(ZipArchive zip, string name, string path, CancellationToken ct, bool isCase = false)
+    {
+        // A case can be open in Cinder while it is packed. A read transaction keeps writers out
+        // of the file until the copy is done; without it the copy could mix two states.
+        using var hold = isCase || path.EndsWith(".cinder", StringComparison.OrdinalIgnoreCase) ? HoldCase(path) : null;
+        using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
+            hold is null ? FileShare.Read : FileShare.ReadWrite, 1 << 16, FileOptions.SequentialScan);
+
+        var entry = zip.CreateEntry(name, CompressionLevel.SmallestSize);
+        var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(path));
+        // The ZIP field is local time to two seconds with no zone; the comment carries it exactly.
+        entry.LastWriteTime = modified < OldestZipTime ? OldestZipTime : modified > NewestZipTime ? NewestZipTime : modified;
+        entry.Comment = TimeCommentPrefix + modified.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+        using var target = entry.Open();
+        var buffer = new byte[1 << 16];
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var relative = Path.GetRelativePath(sourceFull, info.FullName).Replace(Path.DirectorySeparatorChar, '/');
+            target.Write(buffer, 0, read);
+        }
+    }
 
-            if (info is DirectoryInfo dir)
+    /// <summary>
+    /// Keeps a case file from changing until the result is disposed. Null when the file is not
+    /// a case (a stray file with that extension is packed as it is). A case in write-ahead mode
+    /// is refused: part of it lives in another file, and a plain copy would lose that part.
+    /// </summary>
+    private static IDisposable? HoldCase(string path)
+    {
+        if (CaseStore.Inspect(path) is CaseFileState.Empty or CaseFileState.NotACase)
+        {
+            return null;
+        }
+        var conn = CaseStore.OpenReadOnly(path).Open();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode;";
+            if (string.Equals(cmd.ExecuteScalar() as string, "wal", StringComparison.OrdinalIgnoreCase))
             {
-                if (!dir.EnumerateFileSystemInfos().Any())
-                {
-                    zip.CreateEntry(relative + "/");
-                }
-                continue;
+                throw new InvalidOperationException($"{Path.GetFileName(path)} is in SQLite's write-ahead mode, which Cinder does not use, so it cannot be copied safely.");
             }
-            if (exclude.Any(x => string.Equals(x, info.FullName, comparison)))
-            {
-                continue;
-            }
-            zip.CreateEntryFromFile(info.FullName, relative, CompressionLevel.SmallestSize);
+            cmd.CommandText = "BEGIN; SELECT COUNT(*) FROM cases;";
+            cmd.ExecuteScalar();
+            return conn;
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
         }
     }
 
@@ -405,7 +558,11 @@ public static class EncryptedBundle
             ? outputDirFull                                   // a root such as "C:\" or "/"
             : outputDirFull + Path.DirectorySeparatorChar;
 
-        long extractedTotal = 0;
+        // Every entry is judged before the first is written, so a bundle that cannot be
+        // extracted whole, or would replace something already there, changes nothing.
+        var plan = new List<(ZipArchiveEntry Entry, string Destination, bool IsDirectory)>();
+        var taken = new HashSet<string>(PathComparison == StringComparison.OrdinalIgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        long declaredTotal = 0;
         foreach (var entry in archive.Entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -413,8 +570,7 @@ public static class EncryptedBundle
             {
                 continue;
             }
-            if (entry.FullName.Contains('\0') ||
-                entry.FullName.Contains(':', StringComparison.Ordinal))
+            if (IsUnsafeName(entry.FullName))
             {
                 throw new InvalidDataException($"Bundle contains an entry with invalid path: {entry.FullName}");
             }
@@ -430,66 +586,104 @@ public static class EncryptedBundle
                 throw new InvalidDataException($"Bundle entry escapes destination directory: {entry.FullName}");
             }
 
-            // Directory entry?
             if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
             {
-                Directory.CreateDirectory(destination);
+                plan.Add((entry, destination, true));
                 continue;
             }
 
             // SECURITY: the cap has to be enforced on bytes actually written, not on
             // entry.Length. That field is the uncompressed size the archive *declares*, and
-            // an attacker writes it — a bomb can claim a few hundred bytes per entry and
+            // an attacker writes it: a bomb can claim a few hundred bytes per entry and
             // still inflate without limit. Checking the declared value first is a cheap
             // early reject; the real enforcement is the counting copy below.
-            if (extractedTotal + entry.Length > MaxExtractedBytes)
+            if (entry.Length > MaxExtractedBytes - declaredTotal)
             {
                 throw new InvalidDataException(
-                    $"Bundle declares over the {MaxExtractedBytes:N0}-byte extraction cap — possible zip bomb.");
+                    $"Bundle declares over the {MaxExtractedBytes:N0}-byte extraction cap, a possible zip bomb.");
             }
+            declaredTotal += entry.Length;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            extractedTotal += ExtractEntryBounded(entry, destination, MaxExtractedBytes - extractedTotal);
+            if (!taken.Add(destination))
+            {
+                throw new InvalidDataException($"Bundle holds two files that would both be written to '{entry.FullName}'.");
+            }
+            if (File.Exists(destination) || Directory.Exists(destination))
+            {
+                throw new IOException($"'{entry.FullName}' already exists in {outputDirFull}. Nothing was unpacked; choose an empty folder.");
+            }
+            plan.Add((entry, destination, false));
         }
-    }
 
-    /// <summary>
-    /// Copies one archive entry to <paramref name="destination"/>, aborting if it produces more
-    /// than <paramref name="remainingBudget"/> bytes, and returns how many were written.
-    ///
-    /// <para>A partially written file is deleted on abort so a failed extraction doesn't leave
-    /// a truncated artifact behind that could be mistaken for evidence.</para>
-    /// </summary>
-    private static long ExtractEntryBounded(ZipArchiveEntry entry, string destination, long remainingBudget)
-    {
-        var written = 0L;
+        var written = new List<string>();
         try
         {
-            using var source = entry.Open();
-            using var target = File.Create(destination);
-            var buffer = new byte[81920];
-            while (true)
+            long extractedTotal = 0;
+            foreach (var (entry, destination, isDirectory) in plan)
             {
-                var read = source.Read(buffer, 0, buffer.Length);
-                if (read == 0)
+                ct.ThrowIfCancellationRequested();
+                if (isDirectory)
                 {
-                    break;
+                    Directory.CreateDirectory(destination);
+                    continue;
                 }
-                written += read;
-                if (written > remainingBudget)
-                {
-                    throw new InvalidDataException(
-                        $"Bundle entry '{entry.FullName}' exceeds the extraction cap — possible zip bomb.");
-                }
-                target.Write(buffer, 0, read);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                extractedTotal += ExtractEntryBounded(entry, destination, MaxExtractedBytes - extractedTotal, written, ct);
             }
         }
         catch
         {
-            try { File.Delete(destination); } catch { }
+            // Half a case must not be left looking like a whole one. Only files this call
+            // created are in the list.
+            foreach (var path in written)
+            {
+                try { File.Delete(path); } catch { }
+            }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Copies one archive entry to <paramref name="destination"/>, which must not exist yet,
+    /// aborting if it produces more than <paramref name="remainingBudget"/> bytes. Returns how
+    /// many were written, and notes the file in <paramref name="created"/> as soon as it exists.
+    /// </summary>
+    private static long ExtractEntryBounded(ZipArchiveEntry entry, string destination, long remainingBudget, List<string> created, CancellationToken ct)
+    {
+        var written = 0L;
+        using (var source = entry.Open())
+        using (var target = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
+        {
+            created.Add(destination);
+            var buffer = new byte[81920];
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                written += read;
+                if (written > remainingBudget)
+                {
+                    throw new InvalidDataException(
+                        $"Bundle entry '{entry.FullName}' exceeds the extraction cap, a possible zip bomb.");
+                }
+                target.Write(buffer, 0, read);
+            }
+            target.Flush(flushToDisk: true);
+        }
+        File.SetLastWriteTimeUtc(destination, ModifiedTime(entry));
         return written;
+    }
+
+    /// <summary>The file's own time: exact from the comment, or the ZIP field for older bundles.</summary>
+    private static DateTime ModifiedTime(ZipArchiveEntry entry)
+    {
+        if (entry.Comment.StartsWith(TimeCommentPrefix, StringComparison.Ordinal)
+            && DateTimeOffset.TryParse(entry.Comment.AsSpan(TimeCommentPrefix.Length), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var exact)
+            && exact.Year >= 1601)
+        {
+            return exact.UtcDateTime;
+        }
+        return entry.LastWriteTime.UtcDateTime;
     }
 
     // ------------------------------------------------------------------------------------
