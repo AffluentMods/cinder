@@ -225,8 +225,13 @@ public sealed record ParseResult(
     long? AvailableRows = null,
     string? Note = null,
     string? TruncationReason = null,
-    object? CustodyDetail = null)
+    object? CustodyDetail = null,
+    Cinder.Core.Evidence.ScanCompleteness? Completeness = null)
 {
+    // Completeness: what the run passed over (unread folders and files, damage, limits). The
+    // base class shows it in the banner, writes it beside every export and logs it to custody,
+    // so a parser only has to fill it in.
+
     // CustodyDetail: anything about the run that weakens or qualifies its result and so
     // belongs in the custody log beside the row count: files that could not be read, damaged
     // chunks read as zeros.
@@ -270,6 +275,11 @@ internal sealed class RowCollection : ObservableCollection<object>
 /// prefetch, …) inherit this. Subclasses implement <see cref="ParseAsync"/>; this class owns the
 /// grid, the row filter, export, bookmarking, the truncation and error banners, and the rule
 /// that only the most recent run may touch any of them.
+///
+/// <para>Two rules every parser follows. A wrong input (the SOFTWARE hive handed to USB history)
+/// or a failed parse is thrown, so the examiner sees an error banner: it must never look like an
+/// artifact with nothing in it. And cancellation propagates: no catch-all may swallow
+/// <see cref="OperationCanceledException"/>.</para>
 /// </summary>
 public abstract partial class SidecarToolViewModel : ToolViewModel
 {
@@ -551,6 +561,9 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [ObservableProperty]
     private string? _truncationNotice;
 
+    /// <summary>What the last run did not cover, or null when the parser does not record it.</summary>
+    public Cinder.Core.Evidence.ScanCompleteness? Completeness { get; private set; }
+
     /// <summary>Total rows the parser would have produced, when it knows. Null if unknown.</summary>
     [ObservableProperty]
     private long? _availableRowCount;
@@ -588,6 +601,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         Rows = rows,
         Truncated = truncated,
         Detail = detail,
+        Coverage = Completeness is { HasNotes: true } c ? c.ToDetail() : null,
     };
 
     /// <summary>The heading of the error banner when a run fails.</summary>
@@ -616,6 +630,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         IsLoading = false;
         IsTruncated = false;
         TruncationNotice = null;
+        Completeness = null;
         AvailableRowCount = null;
         SelectedRow = null;
         _rows.ReplaceAll([]);
@@ -698,9 +713,12 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 using var w = new StreamWriter(path, append: false, System.Text.Encoding.UTF8);
                 return Cinder.Core.Export.TabularExporter.WriteCsv(snapshot, w);
             }, ct);
+            var notes = await ToolExport.WriteCoverageNotesAsync(path, Title, CustodyEvidence, IsTruncated ? TruncationNotice : null, Completeness, ct);
 
             StatusLine = $"Exported {written:N0} row{(written == 1 ? "" : "s")} to {path}" +
-                         (IsTruncated ? ". The grid was cut short, so the export holds only the rows shown, not the whole artifact." : "");
+                         (notes is not null
+                             ? $". The export is not the whole artifact; what is missing is written in {System.IO.Path.GetFileName(notes)} beside it."
+                             : "");
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.DataExported, new
             {
                 Tool = Id,
@@ -710,6 +728,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 Evidence = CustodyEvidence,
                 Input = CustodyInput,
                 Truncated = IsTruncated,
+                CoverageNotes = notes,
             }, ct);
         }
         catch (OperationCanceledException)
@@ -749,6 +768,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         IsLoading = true;
         IsTruncated = false;
         TruncationNotice = null;
+        Completeness = null;
         AvailableRowCount = null;
         SelectedRow = null;
         _searchText = null;
@@ -793,14 +813,21 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             _searchText = text;
             _rows.ReplaceAll(rows);
             _visibleRows.ReplaceAll(visible);
-            IsTruncated = result.Truncated;
+            // A gap in coverage gets the same banner as a row limit: either way the grid is not
+            // the whole artifact, and the examiner has to be told so on screen.
+            Completeness = result.Completeness;
+            var gaps = result.Completeness is { IsComplete: false } c ? c.Describe() : null;
+            IsTruncated = result.Truncated || gaps is not null;
             AvailableRowCount = result.AvailableRows;
             OnPropertyChanged(nameof(RowCountDisplay));
             OnPropertyChanged(nameof(ShowNoRows));
 
-            if (result.Truncated)
+            if (IsTruncated)
             {
-                TruncationNotice = result.TruncationReason ?? DescribeTruncation(rows.Count, result.AvailableRows);
+                var cut = result.Truncated
+                    ? result.TruncationReason ?? DescribeTruncation(rows.Count, result.AvailableRows)
+                    : null;
+                TruncationNotice = string.Join(" ", new[] { cut, gaps }.Where(s => s is not null));
                 StatusLine = result.Note ?? TruncationNotice;
             }
             else
@@ -811,7 +838,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             // Every parser run against evidence is an evidential act — it goes in the custody
             // log with what was parsed and how much of it the examiner actually saw.
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.ParserRan,
-                DescribeRunForCustody(rows.Count, result.Truncated, result.CustodyDetail), CancellationToken.None);
+                DescribeRunForCustody(rows.Count, IsTruncated, result.CustodyDetail), CancellationToken.None);
         }
         catch (OperationCanceledException)
         {

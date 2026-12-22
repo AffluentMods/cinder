@@ -127,7 +127,10 @@ public sealed class CustodySigner
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _keyPath = keyPath ?? DefaultKeyPath();
-        _store.Migrate();
+        if (!_store.IsReadOnly)
+        {
+            _store.Migrate();
+        }
     }
 
     public static string DefaultKeyPath() => Path.Combine(

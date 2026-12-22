@@ -2,11 +2,11 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Cinder.Core.Evidence;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using MetadataExtractor;
 using MetadataExtractor.Formats.Exif;
-using MetadataExtractor.Formats.Exif.Makernotes;
+using MetadataExtractor;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -83,7 +83,7 @@ public sealed partial class GalleryTool : ToolViewModel
         SelectedItem = null;
         try
         {
-            var skips = new FolderScan.Skips();
+            var skips = new ScanCompleteness();
             var (paths, more) = await Task.Run(() => FindImages(folder, MaxImages, ct, skips), ct);
 
             // Decoding is the slow part and runs on the thread pool, a few images at a time, so
@@ -100,7 +100,7 @@ public sealed partial class GalleryTool : ToolViewModel
                 }
                 StatusLine = $"Loading thumbnails… {Items.Count:N0} of {paths.Count:N0}";
             }
-            StatusLine = DescribeLoad(Items.Count, more, skips.Folders);
+            StatusLine = DescribeLoad(Items.Count, more, (int)skips.Count(ScanGapKind.UnreadFolder));
         }
         catch (OperationCanceledException)
         {
@@ -122,10 +122,10 @@ public sealed partial class GalleryTool : ToolViewModel
     /// counted in <paramref name="skips"/> rather than ending the search.
     /// </summary>
     internal static (List<string> Paths, bool More) FindImages(
-        string folder, int max, CancellationToken ct, FolderScan.Skips? skips = null)
+        string folder, int max, CancellationToken ct, ScanCompleteness? skips = null)
     {
         var found = new List<string>();
-        foreach (var f in FolderScan.FilesUnder(folder, skips ?? new FolderScan.Skips(), ct))
+        foreach (var f in EvidenceFolder.Files(folder, skips ?? new ScanCompleteness(), ct))
         {
             ct.ThrowIfCancellationRequested();
             if (!Extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))

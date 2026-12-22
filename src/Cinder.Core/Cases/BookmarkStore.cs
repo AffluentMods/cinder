@@ -28,7 +28,11 @@ public sealed class BookmarkStore
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         // Idempotent; guarantees the bookmarks table exists for a case created before it did.
-        _store.Migrate();
+        // A read-only store cannot gain one, so ListAsync answers "none" for such a case.
+        if (!_store.IsReadOnly)
+        {
+            _store.Migrate();
+        }
     }
 
     public async Task<Bookmark> AddAsync(
@@ -67,6 +71,11 @@ public sealed class BookmarkStore
     public async Task<IReadOnlyList<Bookmark>> ListAsync(Guid caseId, CancellationToken ct = default)
     {
         await using var conn = _store.Open();
+        if (_store.IsReadOnly && conn.ExecuteScalar<long>(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bookmarks';") == 0)
+        {
+            return [];
+        }
         var rows = await conn.QueryAsync<Row>(new CommandDefinition(
             """
             SELECT id AS Id, case_id AS CaseId, created_utc AS CreatedUtc, examiner AS Examiner,

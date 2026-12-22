@@ -603,6 +603,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             var store = new Cinder.Core.Cases.CaseStore(casePath);
             var custody = new Cinder.Core.Custody.CustodyLog(store);
             var svc = new Cinder.Core.Cases.CaseService(store, custody);
+            // Opening a case to work in upgrades an older one. Anything that is not a Cinder case
+            // is refused by this call before it is written to.
+            store.EnsureIsCase();
+            store.Migrate();
             var c = await svc.GetFirstAsync();
             if (c is null)
             {

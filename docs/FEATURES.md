@@ -88,29 +88,29 @@ unkeyed and stored beside the data; SECURITY.md explains.
 | Tool | Status | What it does | Where |
 |---|---|---|---|
 | **Hex Viewer** | works | Memory-mapped viewer opens any size instantly; 14-type inspector at caret (ints LE/BE, floats, GUID, epoch, FILETIME); selection, copy-as-hex, bookmarks, nav history, goto, multi-tab; **Find** (ASCII/UTF-16/hex/regex, streaming with window overlap); signature badge + extension-mismatch flag; one-click route to the right tool | `Cinder.Hex`, `HexViewModel`, `Inspector` |
-| **Strings** | works | ASCII + UTF-16LE extraction with min-length; live filter with **modes**: substring, regex, or a **feature preset** (email, URL, IPv4/6, domain, Luhn-checked card numbers, phone, BTC/ETH, MD5/SHA-1/SHA-256, Windows/UNC paths, MAC, JWT, AWS key, private key, Base64); gibberish suppression; container-format banner; double-click → hex offset; CSV/JSON export | `ToolImplementations.cs` (StringsTool), `Core/Analysis/FeatureExtractor` |
+| **Strings** | works | ASCII + UTF-16LE extraction with min-length; live filter with **modes**: substring, regex, or a **feature preset** (email, URL, IPv4/6, domain, Luhn-checked card numbers, phone, BTC/ETH, MD5/SHA-1/SHA-256, Windows/UNC paths, MAC, JWT, AWS key, private key, Base64); gibberish suppression; container-format banner; double-click → hex offset; CSV/JSON export | `StringsTool.cs`, `Core/Analysis/FeatureExtractor` |
 | **Gallery** | works | Image viewer with EXIF panel (MetadataExtractor); GPS → Map | `GalleryTool.cs` |
 | **Documents** | works | Text extraction for DOCX/DOCM, XLSX/XLSM, PPTX, ODT/ODS/ODP, EPUB, RTF, PDF (PdfPig), HTML/XML, 20+ text/code formats; 50 MB in / 2 MB out caps; XXE closed | `Services/DocumentReader` |
-| **Filesystem** | works | `DiscUtilsWalker` (in `Cinder.Filesystems`, tested against a checked-in NTFS image on Windows and Linux): NTFS / FAT / ext2-4 / ISO9660, whole-disk images per partition, VHD/VHDX, E01 via `EwfReader`; all timestamps; **deleted-file recovery** from the NTFS $MFT (`IsDeleted = true`); **optional hashing + hash-set verdict** per file (Settings ▸ Hash sets) so `Unknown` in the row filter is the known-good filter; metadata row shows recorded E01 hashes labelled UNVERIFIED | `Cinder.Filesystems/DiscUtilsWalker.cs`, `Phase3To10ParserTools.cs` |
+| **Filesystem** | works | `DiscUtilsWalker` (in `Cinder.Filesystems`, tested against a checked-in NTFS image on Windows and Linux): NTFS / FAT / ext2-4 / ISO9660, whole-disk images per partition, VHD/VHDX, E01 via `EwfReader`; all timestamps; **deleted-file recovery** from the NTFS $MFT (`IsDeleted = true`); **optional hashing + hash-set verdict** per file (Settings ▸ Hash sets) so `Unknown` in the row filter is the known-good filter; metadata row shows recorded E01 hashes labelled UNVERIFIED | `Cinder.Filesystems/DiscUtilsWalker.cs`, `ViewModels/Tools/` |
 | **$LogFile** | works | `NtfsLogFile` parses the NTFS transaction log from any NTFS volume in an image or an extracted file: fixups, multi-page records, LSN ↔ offset validation, stale slack flagged, names / parent / `$FILE_NAME` timestamps from InitializeFileRecordSegment, Add/DeleteIndexEntry and Create/DeleteAttribute payloads; Microsoft's operation names | `Cinder.Filesystems/NtfsLogFile.cs`, `LogFileTool.cs` |
 | **USN journal** | works | `UsnJournal` parses `$UsnJrnl:$J` (V2/V3) from any NTFS volume in an image or an extracted `$J`; reason flags in MFTECmd/Plaso naming, MFT + parent references; 200k-row budget with banner. Also ingested into the timeline from triage folders | `Cinder.Filesystems/UsnJournal.cs`, `UsnJournalTool.cs` |
-| **Registry** | works | Eric Zimmerman `Registry` lib walk of any hive (NTUSER/SYSTEM/SOFTWARE/SAM/Amcache) with transaction-log replay; row and depth budgets with truncation banner | `WindowsParserTools.cs` |
+| **Registry** | works | Eric Zimmerman `Registry` lib walk of any hive (NTUSER/SYSTEM/SOFTWARE/SAM/Amcache) with transaction-log replay; row and depth budgets with truncation banner | `ViewModels/Tools/` |
 | **Event Log** | works | `evtx` lib; every record with time, channel, provider, id, level, user, computer, mapped description | " |
 | **Prefetch** | works | `Prefetch` lib; all 8 run times, run count, loaded files/dirs; folder or single file | " |
-| **Shellbags** | works | BagMRU walk via `Lnk.ShellItems` decoders, reconstructed paths | `Phase3To10ParserTools.cs` |
-| **Jumplists** | works | Automatic + custom destinations, AppId resolution | `WindowsParserTools.cs` |
+| **Shellbags** | works | BagMRU walk via `Lnk.ShellItems` decoders, reconstructed paths | `ViewModels/Tools/` |
+| **Jumplists** | works | Automatic + custom destinations, AppId resolution | `ViewModels/Tools/` |
 | **LNK** | works | `Lnk` lib; target, args, working dir, MAC times, volume serial, machine id | " |
 | **Browser history** | works | Chromium family + Firefox SQLite read (staged copy so locked DBs parse) | " |
 | **USB history** | works | Registry-driven USBSTOR across ControlSets | " |
 | **Wi-Fi history** | works | `NetworkList\Profiles` SSIDs + timestamps | " |
-| **SRUM** | works | ESE via `Microsoft.Database.Isam`; app resource usage, network usage, energy; SID + AppId resolution | `Phase3To10ParserTools.cs` |
-| **Amcache** | works | `InventoryApplicationFile` / legacy `File` | `WindowsParserTools.cs` |
+| **SRUM** | works | ESE via `Microsoft.Database.Isam`; app resource usage, network usage, energy; SID + AppId resolution | `ViewModels/Tools/` |
+| **Amcache** | works | `InventoryApplicationFile` / legacy `File` | `ViewModels/Tools/` |
 | **ShimCache** | works | Win8/10/11 AppCompatCache decoder | " |
-| **Recycle Bin** | works | `$I` decode: original path, size, deletion time, owning SID | `Phase3To10ParserTools.cs` |
-| **Email** | works / partial | `.msg` (MsgReader), `.eml`, `.mbox` in-process; `.pst`/`.ost` via inline pypff script (needs Python + libpff-python) | `WindowsParserTools.cs` |
-| **Linux artifacts** | works | shell history, auth.log, syslog, cron, passwd/shadow, SSH known_hosts from a mounted root or triage folder; binary journal pending | `Phase3To10ParserTools.cs` |
+| **Recycle Bin** | works | `$I` decode: original path, size, deletion time, owning SID | `ViewModels/Tools/` |
+| **Email** | works / partial | `.msg` (MsgReader), `.eml`, `.mbox` in-process; `.pst`/`.ost` via inline pypff script (needs Python + libpff-python) | `ViewModels/Tools/` |
+| **Linux artifacts** | works | shell history, auth.log, syslog, cron, passwd/shadow, SSH known_hosts from a mounted root or triage folder; binary journal pending | `ViewModels/Tools/` |
 | **Memory** | works (external) | `Vol3Runner` shells to `python -m volatility3 … -r json`; pstree/psscan/netscan/dlllist/malfind/hashdump/lsadump | `Services/Vol3Runner` |
-| **Network (PCAP)** | works | SharpPcap + PacketDotNet; per-packet time/proto/endpoints/flags; 50k cap; terminates on corrupt captures | `Phase3To10ParserTools.cs` |
+| **Network (PCAP)** | works | SharpPcap + PacketDotNet; per-packet time/proto/endpoints/flags; 50k cap; terminates on corrupt captures | `ViewModels/Tools/` |
 | **Mobile backup** | works | iOS `Manifest.db` enumeration; Android `.ab` header + TAR walk; encrypted backups surfaced, not decrypted | " |
 
 Every grid tool inherits `SidecarToolViewModel`: pick evidence → `LoadAsync` → `Rows`;
@@ -216,8 +216,8 @@ publish unless the suite passes on both platforms; Windows binary is currently u
 1. **Parser parity is unverified for the Windows-artifact parsers.** None is diffed against a
    reference tool; needs the CFReDS/tsk corpora. README marks Phase 4 "shipped, unverified".
    The filesystem walker is the exception — it has a real NTFS fixture image.
-2. **Most parsing still lives in view-models.** `WindowsParserTools.cs`,
-   `Phase3To10ParserTools.cs`, `ToolImplementations.cs` hold the real parsers; the
+2. **Most parsing still lives in view-models.** The files under
+   `src/Cinder.App/ViewModels/Tools/` hold the real parsers; the
    `Cinder.Artifacts.*` projects are thin. The filesystem walker has been moved down to
    `Cinder.Filesystems`; the same move for registry/EVTX/etc. is what would make them testable.
 3. **Custody attestations need a configured TSA to bind time**; without one the examiner's

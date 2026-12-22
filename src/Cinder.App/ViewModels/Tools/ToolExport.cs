@@ -12,6 +12,41 @@ namespace Cinder.App.ViewModels.Tools;
 /// </summary>
 internal static class ToolExport
 {
+    /// <summary>
+    /// Writes what the exported rows do not cover to <c>&lt;export&gt;.coverage.txt</c>, so the
+    /// warning travels with the file instead of staying on the screen it was exported from. The
+    /// rows themselves stay plain CSV or JSON for other programs to read. Returns the path, or
+    /// null when the result was complete; a notes file left by an earlier export to the same
+    /// name is then removed, because it would describe rows that are no longer there.
+    /// </summary>
+    public static async Task<string?> WriteCoverageNotesAsync(
+        string exportPath, string title, string? evidence, string? notice,
+        Cinder.Core.Evidence.ScanCompleteness? completeness, CancellationToken ct)
+    {
+        var notesPath = exportPath + ".coverage.txt";
+        if (notice is null && completeness is not { IsComplete: false })
+        {
+            File.Delete(notesPath);
+            return null;
+        }
+        var text = new System.Text.StringBuilder()
+            .AppendLine($"{title}: this export does not cover all of the evidence.")
+            .AppendLine($"Export: {Path.GetFileName(exportPath)}")
+            .AppendLine($"Evidence: {evidence}")
+            .AppendLine()
+            .AppendLine(notice ?? completeness!.Describe());
+        if (completeness?.Examples is { Count: > 0 } examples)
+        {
+            text.AppendLine().AppendLine("Named examples (the counts above are exact, this list is capped):");
+            foreach (var gap in examples)
+            {
+                text.AppendLine($"  {gap.Kind}: {gap.What} ({gap.Reason})");
+            }
+        }
+        await File.WriteAllTextAsync(notesPath, text.ToString(), ct).ConfigureAwait(false);
+        return notesPath;
+    }
+
     public static async Task<string?> SaveRowsAsync(
         string toolId, string baseName, string format, IReadOnlyList<object> rows, CancellationToken ct)
     {

@@ -211,7 +211,7 @@ public static class McpCommand
                 {
                     return new CinderToolExecution(false, "Provide case_path to an existing .cinder file.", "read_case_summary: missing case");
                 }
-                var store = new CaseStore(path);
+                var store = CaseStore.OpenReadOnly(path);
                 var c = await new CaseService(store, new CustodyLog(store)).GetFirstAsync(ct).ConfigureAwait(false);
                 if (c is null)
                 {

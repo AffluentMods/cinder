@@ -41,6 +41,12 @@
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <PackageVersion Include="SQLitePCLRaw.provider.e_sqlite3" Version="2.1.12" />
 
+    <!--
+      evtx transitively pulls YamlDotNet 16.3.0, which has GHSA-r5w3-c3gf-w53h (stack
+      exhaustion on nested input). Pin the patched version.
+    -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
+
     <!-- MVVM -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 

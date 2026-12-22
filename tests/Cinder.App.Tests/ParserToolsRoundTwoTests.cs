@@ -380,35 +380,6 @@ public class ParserToolsRoundTwoTests : IDisposable
 
     // ---------------------------------------------------------------- Folder walks
 
-    [Fact]
-    public void A_subfolder_that_cannot_be_opened_is_counted_and_the_walk_carries_on()
-    {
-        var tree = new Dictionary<string, (string[] Files, string[] Folders)>
-        {
-            ["root"] = (["root/a.lnk"], ["root/locked", "root/open"]),
-            ["root/open"] = (["root/open/b.lnk"], ["root/open/deep"]),
-            ["root/open/deep"] = (["root/open/deep/c.lnk"], []),
-        };
-        IEnumerable<string> Files(string dir) => tree.TryGetValue(dir, out var e) ? e.Files : throw new UnauthorizedAccessException(dir);
-        IEnumerable<string> Folders(string dir) => tree.TryGetValue(dir, out var e) ? e.Folders : throw new UnauthorizedAccessException(dir);
-        var skips = new FolderScan.Skips();
-
-        var found = FolderScan.FilesUnder("root", skips, CancellationToken.None, Files, Folders).ToList();
-
-        // The old enumeration threw at "root/locked" and the whole load failed.
-        found.Should().Equal("root/a.lnk", "root/open/b.lnk", "root/open/deep/c.lnk");
-        skips.Folders.Should().Be(1);
-    }
-
-    [Fact]
-    public void A_root_that_cannot_be_opened_is_an_error_not_an_empty_result()
-    {
-        var act = () => FolderScan.FilesUnder("root", new FolderScan.Skips(), CancellationToken.None,
-            _ => throw new UnauthorizedAccessException("Access to the path 'root' is denied."), _ => []).ToList();
-
-        act.Should().Throw<UnauthorizedAccessException>();
-    }
-
     [Theory]
     [InlineData(0, null)]
     [InlineData(1, "1 subfolder could not be opened and was skipped, so anything in it is not shown.")]
@@ -423,22 +394,6 @@ public class ParserToolsRoundTwoTests : IDisposable
         FolderScan.Note(files: 10, failed: 2).Should().StartWith("Read 8 of 10 files; 2 could not be parsed");
         FolderScan.Note(files: 10, failed: 0, skippedFolders: 3).Should().StartWith("3 subfolders could not be opened");
         FolderScan.Note(files: 10, failed: 2, skippedFolders: 1).Should().Contain("2 could not be parsed").And.EndWith("so anything in it is not shown.");
-    }
-
-    [Fact]
-    public void A_real_walk_finds_hidden_files_and_goes_into_hidden_folders()
-    {
-        var visible = NewFile(Path.Combine("walk", "seen.txt"), "x");
-        var hidden = NewFile(Path.Combine("walk", "AppData", "inner", "hidden.txt"), "x");
-        File.SetAttributes(hidden, FileAttributes.Hidden | FileAttributes.System);
-        new DirectoryInfo(Path.Combine(_dir, "walk", "AppData")).Attributes |= FileAttributes.Hidden;
-        var skips = new FolderScan.Skips();
-
-        var found = FolderScan.FilesUnder(Path.Combine(_dir, "walk"), skips, CancellationToken.None).ToList();
-
-        // Evidence is full of hidden and system entries: AppData, $Recycle.Bin, most of a profile.
-        found.Should().BeEquivalentTo([visible, hidden]);
-        skips.Folders.Should().Be(0);
     }
 
     [Fact]

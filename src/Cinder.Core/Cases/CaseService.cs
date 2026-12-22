@@ -83,11 +83,13 @@ public sealed class CaseService
     /// <summary>
     /// Loads the (single) case row from an already-existing .cinder file. Each .cinder file
     /// holds exactly one case, so this is the canonical "open an existing case by path" path.
-    /// Returns null if the file has no cases row.
+    /// Returns null if the file has no cases row. Reading never upgrades the file: a caller that
+    /// is opening the case to work in calls <see cref="CaseStore.Migrate"/> itself. A file that
+    /// is not a Cinder case is refused with a <see cref="CaseFileException"/>.
     /// </summary>
     public async Task<Case?> GetFirstAsync(CancellationToken ct = default)
     {
-        _store.Migrate();
+        _store.EnsureIsCase();
         await using var conn = _store.Open();
         const string sql = """
             SELECT id            AS Id,
