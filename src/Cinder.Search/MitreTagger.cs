@@ -12,7 +12,7 @@ namespace Cinder.Search;
 /// because the technique <em>is</em> the use of a valid account; a generic process-creation
 /// event is not tagged, because on its own it does not indicate any technique. Tactic
 /// identifiers (<c>TA0002</c> Execution) are used where the evidence proves the tactic but not
-/// a specific technique — Prefetch proves something ran, not how it came to run.</para>
+/// a specific technique - Prefetch proves something ran, not how it came to run.</para>
 /// </summary>
 public static partial class MitreTagger
 {
@@ -79,6 +79,23 @@ public static partial class MitreTagger
         return tags;
     }
 
+    /// <summary>
+    /// True when LSASS is the process that was opened. LSASS opening other processes is
+    /// ordinary, so when the event names its target only the target counts.
+    /// </summary>
+    private static bool OpensLsass(string summary)
+    {
+        const string Target = "TargetImage=";
+        var at = summary.IndexOf(Target, StringComparison.OrdinalIgnoreCase);
+        if (at < 0)
+        {
+            return summary.Contains("lsass", StringComparison.OrdinalIgnoreCase);
+        }
+        var value = summary.AsSpan(at + Target.Length);
+        var end = value.IndexOf(';');
+        return (end < 0 ? value : value[..end]).Contains("lsass", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void TagWindowsEvent(string summary, List<string> tags)
     {
         int eventId;
@@ -115,7 +132,7 @@ public static partial class MitreTagger
             {
                 case 8: tags.Add("T1055"); break;
                 case 12 or 13 or 14: tags.Add("T1112"); break;
-                case 10 when summary.Contains("lsass", StringComparison.OrdinalIgnoreCase): tags.Add("T1003.001"); break;
+                case 10 when OpensLsass(summary): tags.Add("T1003.001"); break;
             }
             return;
         }

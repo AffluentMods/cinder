@@ -23,25 +23,31 @@ public sealed record RegistryKeyArtifact(
 
 public sealed record RegistryValue(string Name, string ValueType, string DataPreview);
 
+// Counters, ids and flags are null where the evidence (or the worker) held no usable value.
+// Zero runs, zero bytes and "not executed" are findings, so they are never used to mean "unknown".
+
 public sealed record UserAssistEntry(
     string User,
     string ProgramName,
-    int RunCount,
+    int? RunCount,
     TimeSpan? FocusTime,
     DateTimeOffset? LastExecuted) : ArtifactBase(
         Source: "registry.userassist",
         User: User,
         Timestamp: LastExecuted,
-        Summary: $"{ProgramName} (run {RunCount}×)");
+        Summary: $"{ProgramName} ({(RunCount is { } n ? $"run {n}×" : "run count not recorded")})");
 
+/// <param name="Path">The program.</param>
+/// <param name="Modified">The file's own modification time, as recorded.</param>
+/// <param name="Executed">Whether it ran; null when Windows did not record that (version 8 and later).</param>
 public sealed record ShimCacheEntry(
     string Path,
     DateTimeOffset? Modified,
-    bool Executed) : ArtifactBase(
+    bool? Executed) : ArtifactBase(
         Source: "registry.shimcache",
         User: null,
         Timestamp: Modified,
-        Summary: $"{Path}{(Executed ? " (executed)" : "")}");
+        Summary: $"{Path}{(Executed == true ? " (executed)" : "")}");
 
 public sealed record AmcacheEntry(
     string Path,
@@ -68,23 +74,25 @@ public sealed record WifiNetworkArtifact(
     string Ssid,
     DateTimeOffset? FirstSeen,
     DateTimeOffset? LastSeen,
-    string? Authentication) : ArtifactBase(
+    string? Authentication,
+    IReadOnlyDictionary<string, string>? Extras = null) : ArtifactBase(
         Source: "registry.wifi",
         User: null,
         Timestamp: LastSeen,
-        Summary: Ssid);
+        Summary: Ssid,
+        Extras: Extras);
 
 public sealed record SrumApplicationUsage(
     string User,
     string Application,
     DateTimeOffset? Timestamp,
-    long ForegroundCpuMs,
-    long BytesRead,
-    long BytesWritten) : ArtifactBase(
+    long? ForegroundCpuMs,
+    long? BytesRead,
+    long? BytesWritten) : ArtifactBase(
         Source: "srum.application",
         User: User,
         Timestamp: Timestamp,
-        Summary: $"{Application} ({ForegroundCpuMs} ms fg)");
+        Summary: $"{Application} ({(ForegroundCpuMs is { } ms ? $"{ms} ms fg" : "foreground time not recorded")})");
 
 public sealed record SrumNetworkUsage(
     string User,
@@ -102,7 +110,7 @@ public sealed record SrumNetworkUsage(
 
 /// <param name="ExecutableName">Executable name from the file header.</param>
 /// <param name="Hash">Path hash from the file header.</param>
-/// <param name="RunCount">Run counter from the file header.</param>
+/// <param name="RunCount">Run counter from the file header; null when it could not be read.</param>
 /// <param name="LastRun">Most recent run; null when the stored value is unset or not a representable time.</param>
 /// <param name="AllRunTimes">Every run time the file records (up to eight), newest first.</param>
 /// <param name="LoadedFiles">Files the executable loaded (not parsed yet: always empty).</param>
@@ -111,7 +119,7 @@ public sealed record SrumNetworkUsage(
 public sealed record PrefetchEntry(
     string ExecutableName,
     string Hash,
-    int RunCount,
+    int? RunCount,
     DateTimeOffset? LastRun,
     IReadOnlyList<DateTimeOffset> AllRunTimes,
     IReadOnlyList<string> LoadedFiles,
@@ -120,7 +128,7 @@ public sealed record PrefetchEntry(
         Source: "prefetch",
         User: null,
         Timestamp: LastRun,
-        Summary: $"{ExecutableName} (run {RunCount}×)");
+        Summary: $"{ExecutableName} ({(RunCount is { } n ? $"run {n}×" : "run count not recorded")})");
 
 /// <summary>A .pf file that produced no row, and why.</summary>
 public sealed record SkippedPrefetchFile(string File, string Reason);
@@ -146,7 +154,7 @@ public sealed record ShellbagEntry(
     string Path,
     DateTimeOffset? FirstAccessed,
     DateTimeOffset? LastAccessed,
-    int AccessCount) : ArtifactBase(
+    int? AccessCount) : ArtifactBase(
         Source: "shellbags",
         User: User,
         Timestamp: LastAccessed,
@@ -157,12 +165,13 @@ public sealed record ShellbagEntry(
 public sealed record JumplistEntry(
     string User,
     string ApplicationId,
-    string TargetPath,
-    DateTimeOffset? AccessTime) : ArtifactBase(
+    string? TargetPath,
+    DateTimeOffset? AccessTime,
+    string? SourceFile = null) : ArtifactBase(
         Source: "jumplists",
         User: User,
         Timestamp: AccessTime,
-        Summary: TargetPath);
+        Summary: TargetPath ?? $"{SourceFile} (not decoded)");
 
 public sealed record LnkEntry(
     string Path,
@@ -183,8 +192,8 @@ public sealed record LnkEntry(
 // ============== Event Log ==============
 
 public sealed record EventLogRecord(
-    long EventRecordId,
-    int EventId,
+    long? EventRecordId,
+    int? EventId,
     string Provider,
     string Channel,
     string Computer,

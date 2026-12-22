@@ -12,7 +12,7 @@ namespace Cinder.Network;
 /// <summary>
 /// PCAP / pcapng analysis via <c>parsers/network/pcap_worker.py</c>. The sidecar wraps
 /// dpkt + scapy for parsing and emits flow records, HTTP transactions, DNS queries, and
-/// JA3/JA4 fingerprints. NetFlow + Zeek imports run through the same dispatcher.
+/// JA3/JA4 fingerprints.
 /// </summary>
 public sealed class PcapSidecar
 {
@@ -30,8 +30,8 @@ public sealed class PcapSidecar
 
     /// <summary>
     /// True when the worker this wrapper drives is actually present under
-    /// <paramref name="parsersDir"/>. It is not shipped in current builds — PCAP analysis in
-    /// the app runs in-process — so callers should check before offering the sidecar path.
+    /// <paramref name="parsersDir"/>. It is not shipped in current builds - PCAP analysis in
+    /// the app runs in-process - so callers should check before offering the sidecar path.
     /// </summary>
     public static bool IsAvailable(string parsersDir) =>
         !string.IsNullOrEmpty(parsersDir) && File.Exists(Path.Combine(parsersDir, "network", "pcap_worker.py"));

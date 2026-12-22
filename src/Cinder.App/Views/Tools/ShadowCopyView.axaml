@@ -25,7 +25,9 @@
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                     <DataGridTextColumn Header="Volume" Binding="{Binding Origin}" Width="*"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
-                    <DataGridTextColumn Header="Created (UTC)" Binding="{Binding CreatedUtc, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}'}" Width="170"
+                    <DataGridTextColumn Header="Created (UTC)" Binding="{Binding CreatedUtc, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}', TargetNullValue='not recorded'}" Width="170"
+                                        FontFamily="{StaticResource CinderFontFamilyMono}" />
+                    <DataGridTextColumn Header="Device" Binding="{Binding DevicePath}" Width="*"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                     <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
                 </DataGrid.Columns>

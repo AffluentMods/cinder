@@ -1,174 +1,168 @@
-using Cinder.Core.Cases;
-using Cinder.Core.Custody;
+using System.Reflection;
 using Cinder.Core.Hashing;
 using Cinder.Core.Signatures;
-using Cinder.Reports;
 
 namespace Cinder.Cli;
 
 /// <summary>
-/// Cinder command-line surface — every GUI action mapped to a verb. Per
-/// <c>docs/plan.md</c> §8.17 (QoL): "every GUI action mapped to a CLI command".
-///
-/// Verbs:
-///   case create &lt;path&gt; --name N --examiner E
-///   case migrate &lt;path&gt;
-///   custody verify &lt;path&gt;
-///   hash &lt;file&gt; [--md5] [--sha1] [--sha256] [--blake3]
-///   sig identify &lt;file&gt;
-///   image &lt;source&gt; --to &lt;output&gt; --format e01|raw|aff4
-///   image verify &lt;path&gt;
-///   carve &lt;source&gt; --out &lt;dir&gt;
-///   parse fs &lt;image&gt;
-///   parse registry &lt;hive&gt;
-///   parse evtx &lt;file&gt;
-///   parse linux &lt;rootfs&gt;
-///   index build &lt;case&gt;
-///   index search &lt;case&gt; --q "..."
-///   timeline &lt;case&gt; --user U --from D1 --to D2
-///   memory pstree &lt;dump&gt;
-///   report build &lt;case&gt; --template expert-witness --out report.md
-///   workflow run &lt;workflow.json&gt;
+/// The Cinder command line. <see cref="Commands"/> is the whole surface: the dispatcher, the
+/// argument checks and the help text are all made from it, so a verb cannot be listed without
+/// existing. To add one, add a line there.
 /// </summary>
 public static class Program
 {
+    /// <summary>
+    /// The command line was wrong and nothing was run. Kept apart from the codes commands
+    /// return: <c>custody verify</c> uses 1 for "the chain is broken", and a script must not
+    /// read a typing mistake as that.
+    /// </summary>
+    public const int ExitUsage = 64;
+
+    /// <summary>The command started and failed.</summary>
+    public const int ExitError = 2;
+
+    public static IReadOnlyList<CliCommand> Commands { get; } =
+    [
+        .. ImageCommand.Commands,
+        .. CaseCommand.Commands,
+        CustodyVerifyCommand.Command,
+        ReportCommand.Command,
+        new("hash", "<file> [--md5] [--sha1] [--sha256] [--blake3]", "hash a file (SHA-256 unless told otherwise)", HashAsync)
+            { Positionals = 1, Flags = ["--md5", "--sha1", "--sha256", "--blake3"] },
+        new("sig identify", "<file>", "name a file's type from its first bytes", SigIdentifyAsync)
+            { Positionals = 1 },
+        new("mcp", "[--attach | --case <case-path>]", "MCP server over stdio, alone or attached to a running Cinder window", (a, c) => McpCommand.RunAsync([.. a.Raw], c.In, c.Out, c.Error, c.Cancel))
+            { Flags = ["--attach"], Options = ["--case"] },
+    ];
+
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length == 0 || args[0] is "-h" or "--help")
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) =>
         {
-            PrintHelp();
+            e.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            return await RunAsync(args, new CliContext(Console.In, Console.Out, Console.Error, stop.Token));
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
+
+    /// <summary>Finds the command, checks its arguments and runs it. Never throws.</summary>
+    public static async Task<int> RunAsync(string[] args, CliContext context)
+    {
+        if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+        {
+            PrintHelp(context.Out);
+            return 0;
+        }
+        if (args[0] is "--version")
+        {
+            context.Out.WriteLine(Version);
+            return 0;
+        }
+
+        // The longest verb wins, so "image verify" is found before "image".
+        var command = Commands
+            .OrderByDescending(c => c.Verb.Split(' ').Length)
+            .FirstOrDefault(c => args.Take(c.Verb.Split(' ').Length).SequenceEqual(c.Verb.Split(' '), StringComparer.Ordinal));
+        if (command is null)
+        {
+            var family = Commands.Where(c => c.Verb.StartsWith(args[0] + " ", StringComparison.Ordinal)).ToList();
+            context.Error.WriteLine($"cinder: unknown command '{string.Join(' ', args.Take(family.Count > 0 ? 2 : 1))}'. Run with --help.");
+            foreach (var c in family)
+            {
+                context.Error.WriteLine($"usage: cinder-cli {c.Verb} {c.Usage}");
+            }
+            return ExitUsage;
+        }
+
+        var rest = args[command.Verb.Split(' ').Length..];
+        if (rest.TakeWhile(a => a != "--").Any(a => a is "-h" or "--help"))
+        {
+            context.Out.WriteLine($"usage: cinder-cli {command.Verb} {command.Usage}");
+            context.Out.WriteLine(command.Summary);
             return 0;
         }
         try
         {
-            return args[0] switch
-            {
-                "case" => await RunCaseAsync(args[1..]),
-                "custody" => await RunCustodyAsync(args[1..]),
-                "hash" => await RunHashAsync(args[1..]),
-                "sig" => RunSig(args[1..]),
-                "report" => RunReport(args[1..]),
-                _ => RunUnknown(args[0]),
-            };
+            return await command.Run(CliArguments.Parse(command, rest), context);
+        }
+        catch (CliUsageException ex)
+        {
+            context.Error.WriteLine($"cinder: {command.Verb}: {ex.Message}");
+            context.Error.WriteLine($"usage: cinder-cli {command.Verb} {command.Usage}");
+            context.Error.WriteLine($"Run \"cinder-cli {command.Verb} --help\" for more.");
+            return ExitUsage;
+        }
+        catch (OperationCanceledException)
+        {
+            context.Error.WriteLine("cinder: stopped.");
+            return 130;
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"cinder: {ex.Message}");
-            return 2;
+            context.Error.WriteLine($"cinder: {ex.Message}");
+            return ExitError;
         }
     }
 
-    private static int RunUnknown(string verb)
+    private static string Version =>
+        typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+
+    private static void PrintHelp(TextWriter output)
     {
-        Console.Error.WriteLine($"cinder: unknown verb '{verb}'. Run with --help.");
-        return 1;
-    }
-
-    private static void PrintHelp() => Console.WriteLine("""
-        Cinder CLI — every GUI action available as a verb.
-
-        Common verbs:
-          case create <path> --name <n> --examiner <e>
-          custody verify <case-path>     exit 0 = every chain intact, 1 = broken, 2 = unreadable
-          hash <file> [--md5] [--sha1] [--sha256] [--blake3]
-          sig identify <file>
-          report build <case-path> --template expert-witness --out <md>
-
-        See docs/plan.md §8.17 for the full surface.
-        """);
-
-    private static async Task<int> RunCaseAsync(string[] args)
-    {
-        if (args.Length == 0) { Console.WriteLine("usage: case <create|migrate>"); return 1; }
-        return args[0] switch
+        output.WriteLine("Cinder command line. usage: cinder-cli <command> [arguments]");
+        output.WriteLine();
+        foreach (var c in Commands)
         {
-            "create" => await CaseCreateAsync(args[1..]),
-            "migrate" => CaseMigrate(args[1..]),
-            _ => RunUnknown("case " + args[0]),
-        };
-    }
-
-    private static async Task<int> CaseCreateAsync(string[] args)
-    {
-        var path = args[0];
-        var name = ArgValue(args, "--name") ?? "Untitled case";
-        var examiner = ArgValue(args, "--examiner") ?? Environment.UserName;
-        var store = new CaseStore(path);
-        var custody = new CustodyLog(store);
-        var svc = new CaseService(store, custody);
-        var c = await svc.CreateAsync(name, examiner, null);
-        Console.WriteLine($"Created case {c.Id:D} at {path}");
-        return 0;
-    }
-
-    private static int CaseMigrate(string[] args)
-    {
-        var path = args[0];
-        var store = new CaseStore(path);
-        var v = store.Migrate();
-        Console.WriteLine($"Schema version: {v}");
-        return 0;
-    }
-
-    private static async Task<int> RunCustodyAsync(string[] args)
-    {
-        if (args.Length < 2 || args[0] != "verify")
-        {
-            Console.Error.WriteLine("usage: cinder custody verify <case-path>");
-            return 1;
+            output.WriteLine($"  {c.Verb} {c.Usage}");
+            output.WriteLine($"      {c.Summary.ReplaceLineEndings("\n").Replace("\n", Environment.NewLine + "      ")}");
         }
-        return await CustodyVerifyCommand.RunAsync(args[1], Console.Out, Console.Error);
+        output.WriteLine();
+        output.WriteLine("  --help, --version");
+        output.WriteLine();
+        output.WriteLine($"Exit codes: 0 = done, {ExitError} = the command failed, {ExitUsage} = the command line was wrong and nothing was run.");
     }
 
-    private static async Task<int> RunHashAsync(string[] args)
+    private static async Task<int> HashAsync(CliArguments args, CliContext context)
     {
-        var algos = new List<HashAlgorithmKind>();
-        if (args.Contains("--md5")) algos.Add(HashAlgorithmKind.Md5);
-        if (args.Contains("--sha1")) algos.Add(HashAlgorithmKind.Sha1);
-        if (args.Contains("--sha256")) algos.Add(HashAlgorithmKind.Sha256);
-        if (args.Contains("--blake3")) algos.Add(HashAlgorithmKind.Blake3);
-        if (algos.Count == 0) algos = [HashAlgorithmKind.Sha256];
-        var path = args[0];
-        var svc = new HashService();
-        var r = await svc.ComputeFileAsync(path, algos);
-        Console.WriteLine($"size      {r.BytesHashed}");
-        if (r.Md5 is not null) Console.WriteLine($"md5       {r.Md5}");
-        if (r.Sha1 is not null) Console.WriteLine($"sha1      {r.Sha1}");
-        if (r.Sha256 is not null) Console.WriteLine($"sha256    {r.Sha256}");
-        if (r.Blake3 is not null) Console.WriteLine($"blake3    {r.Blake3}");
+        var algorithms = new List<HashAlgorithmKind>();
+        if (args.Has("--md5")) algorithms.Add(HashAlgorithmKind.Md5);
+        if (args.Has("--sha1")) algorithms.Add(HashAlgorithmKind.Sha1);
+        if (args.Has("--sha256")) algorithms.Add(HashAlgorithmKind.Sha256);
+        if (args.Has("--blake3")) algorithms.Add(HashAlgorithmKind.Blake3);
+        if (algorithms.Count == 0) algorithms.Add(HashAlgorithmKind.Sha256);
+
+        var r = await new HashService().ComputeFileAsync(args[0], algorithms, ct: context.Cancel);
+        context.Out.WriteLine($"size      {r.BytesHashed}");
+        if (r.Md5 is not null) context.Out.WriteLine($"md5       {r.Md5}");
+        if (r.Sha1 is not null) context.Out.WriteLine($"sha1      {r.Sha1}");
+        if (r.Sha256 is not null) context.Out.WriteLine($"sha256    {r.Sha256}");
+        if (r.Blake3 is not null) context.Out.WriteLine($"blake3    {r.Blake3}");
         return 0;
     }
 
-    private static int RunSig(string[] args)
+    private static Task<int> SigIdentifyAsync(CliArguments args, CliContext context)
     {
-        if (args[0] != "identify") { return RunUnknown("sig " + args[0]); }
-        var path = args[1];
-        var bytes = new byte[Math.Min(new FileInfo(path).Length, 0x10000)];
-        using (var fs = File.OpenRead(path)) fs.ReadExactly(bytes);
-        var scanner = new SignatureScanner();
-        foreach (var hit in scanner.Scan(bytes))
+        using var fs = File.OpenRead(args[0]);
+        var bytes = new byte[Math.Min(fs.Length, 0x10000)];
+        fs.ReadExactly(bytes);
+        var hits = new SignatureScanner().Scan(bytes);
+        foreach (var hit in hits)
         {
-            Console.WriteLine($"{hit.Signature.Label,-30} (.{hit.Signature.Extension})");
+            context.Out.WriteLine($"{hit.Signature.Label,-30} (.{hit.Signature.Extension})");
         }
-        return 0;
-    }
-
-    private static int RunReport(string[] args)
-    {
-        if (args[0] != "build") { return RunUnknown("report " + args[0]); }
-        var casePath = args[1];
-        var template = ArgValue(args, "--template") ?? "plain";
-        var outPath = ArgValue(args, "--out") ?? "report.md";
-        var rb = new ReportBuilder("Case", Environment.UserName, "Cinder report", template);
-        rb.AddSection("Findings", $"Generated from `{casePath}`. See exhibits below.", null);
-        File.WriteAllText(outPath, rb.ToMarkdown());
-        Console.WriteLine($"Wrote {outPath}");
-        return 0;
-    }
-
-    private static string? ArgValue(string[] args, string name)
-    {
-        var i = Array.IndexOf(args, name);
-        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        if (hits.Count == 0)
+        {
+            context.Out.WriteLine("No known file type matched.");
+        }
+        return Task.FromResult(0);
     }
 }

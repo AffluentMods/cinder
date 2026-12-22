@@ -1,19 +1,19 @@
-# cinder-ram-linux — Cinder RAM Acquisition (Linux)
+# cinder-ram-linux: RAM acquisition on Linux
 
-Linux RAM acquisition uses [LiME](https://github.com/504ensicsLabs/LiME) — the standard
-forensic-community kernel module that handles `/dev/crash` differences across kernels and
-emits in a volatility3-compatible LiME format.
+The plan is to use [LiME](https://github.com/504ensicsLabs/LiME), the usual kernel module for
+this, instead of writing one. It writes a format that Volatility 3 reads.
 
 ## Status
 
-Cinder ships a thin wrapper that:
-1. Detects the running kernel version (`uname -r`)
-2. Looks for a pre-built `lime-<kernel>.ko` next to the binary
-3. If present: `insmod lime.ko "path=<output> format=lime"` and waits for completion
-4. If absent: prompts the user to build LiME against their kernel headers
+**A plan. There is no code yet.** Cinder does not look for LiME and does not load it. Build and
+run LiME yourself and open the dump in the Memory tool.
 
-There is **no Cinder-authored kernel module** — using LiME upstream means we inherit its
-maturity and review history. Cinder contributes back fixes when we find them.
+Planned:
+
+1. Detect the running kernel (`uname -r`).
+2. Look for a `lime-<kernel>.ko` built for it next to the program.
+3. If it is there, load it with an output path and wait for it to finish.
+4. If not, say how to build LiME for this kernel.
 
 ## TODO
 

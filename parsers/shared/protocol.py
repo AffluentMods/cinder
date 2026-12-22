@@ -100,14 +100,14 @@ def json_safe(value: Any, _depth: int = 0) -> Any:
         return [json_safe(v, _depth + 1) for v in value]
     try:
         return json_safe(str(value), _depth + 1)
-    except Exception:  # noqa: BLE001 — a hostile __str__ must not take the sidecar down
+    except Exception:  # noqa: BLE001 - a hostile __str__ must not take the sidecar down
         return f"<unprintable {type(value).__name__}>"
 
 
 def _encode(response: JsonRpcResponse) -> bytes:
     try:
         return response.model_dump_json(exclude_none=True).encode("utf-8")
-    except Exception:  # noqa: BLE001 — bytes / lone surrogates / foreign types in the result
+    except Exception:  # noqa: BLE001 - bytes / lone surrogates / foreign types in the result
         payload: dict[str, Any] = {"jsonrpc": "2.0"}
         if response.id is not None:
             payload["id"] = response.id
@@ -128,7 +128,7 @@ def _take_over_stdio() -> BinaryIO:
     if reconfigure is not None:
         try:
             reconfigure(encoding="utf-8", errors="backslashreplace")
-        except Exception:  # noqa: BLE001 — a replaced stderr that cannot be reconfigured
+        except Exception:  # noqa: BLE001 - a replaced stderr that cannot be reconfigured
             pass
 
     out: BinaryIO | None = None
@@ -143,7 +143,7 @@ def _take_over_stdio() -> BinaryIO:
         # on stderr from here on.
         os.dup2(2, 1)
         out = os.fdopen(private_fd, "wb", buffering=0)
-    except Exception:  # noqa: BLE001 — no real fd 1 (embedded / replaced stdout): use what there is
+    except Exception:  # noqa: BLE001 - no real fd 1 (embedded / replaced stdout): use what there is
         out = getattr(sys.stdout, "buffer", None)
         if out is None:
             raise
@@ -192,7 +192,7 @@ def report_progress(**fields: Any) -> None:
             allow_nan=False,
         ).encode("utf-8")
         _write_frame(frame)
-    except Exception:  # noqa: BLE001 — progress is advisory; never fail the job over it
+    except Exception:  # noqa: BLE001 - progress is advisory; never fail the job over it
         pass
 
 
@@ -234,7 +234,7 @@ class Sidecar:
             return None
         try:
             request = JsonRpcRequest.model_validate_json(raw)
-        except Exception as ex:  # noqa: BLE001 — not JSON, not UTF-8, or not a request
+        except Exception as ex:  # noqa: BLE001 - not JSON, not UTF-8, or not a request
             salvaged = _salvage_id(raw)
             return JsonRpcResponse(
                 id=salvaged,
@@ -255,11 +255,11 @@ class Sidecar:
         try:
             value = handler(request.params)
             if hasattr(value, "__await__"):
-                value = await value  # type: ignore[assignment]
+                value = await value  # type: ignore[assignment, misc]
             return JsonRpcResponse(id=request.id, result=value)
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
-        except BaseException as ex:  # noqa: BLE001 — handler errors are returned as JSON-RPC errors
+        except BaseException as ex:  # noqa: BLE001 - handler errors are returned as JSON-RPC errors
             # BaseException on purpose: a parser or a user script calling sys.exit() must
             # fail its own call, not silently end the sidecar under every other caller.
             try:
@@ -293,7 +293,7 @@ class Sidecar:
     def _write(response: JsonRpcResponse) -> None:
         try:
             frame = _encode(response)
-        except Exception as ex:  # noqa: BLE001 — never leave the caller without an answer
+        except Exception as ex:  # noqa: BLE001 - never leave the caller without an answer
             frame = json.dumps(
                 {
                     "jsonrpc": "2.0",

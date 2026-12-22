@@ -37,7 +37,7 @@ public sealed record HexSearchHit(long Offset, int Length);
 /// <param name="ReachedEnd">
 /// True when the search ran to the end of its range (the start of it, going backwards): there
 /// are no matches beyond the ones in <see cref="Hits"/>. False when it stopped because the cap
-/// was reached — more matches may exist, and <see cref="ContinueFrom"/> says where to look.
+/// was reached - more matches may exist, and <see cref="ContinueFrom"/> says where to look.
 /// </param>
 /// <param name="ContinueFrom">
 /// Null when <see cref="ReachedEnd"/> is true. Otherwise the offset to pass to the next call in
@@ -54,11 +54,22 @@ public sealed record HexSearchPage(IReadOnlyList<HexSearchHit> Hits, bool Reache
 /// <summary>
 /// Streaming search over an <see cref="IHexBuffer"/>. Operates in 1 MiB windows with an overlap
 /// equal to <c>pattern.Length - 1</c> so matches straddling a window boundary are still found.
-/// Yields hits as it finds them so the UI can render them progressively.
+/// Yields hits as it finds them so the UI can render them progressively. Bytes that cannot be
+/// read end the search with an <see cref="IOException"/>, never with "no more matches".
+///
+/// <para>A regular expression sees the bytes as Latin-1 characters. It finds any match up to
+/// <see cref="MaxRegexMatchBytes"/> long, wherever it lies; a longer one is found when it does
+/// not cross a 1 MiB boundary, and may otherwise be cut short or split.</para>
 /// </summary>
 public static class HexSearch
 {
     private const int ChunkSize = 1 << 20;
+
+    /// <summary>Longest regular expression match that is certain to be found whole.</summary>
+    public const int MaxRegexMatchBytes = 64 * 1024;
+
+    /// <summary>Bytes before a window a regex may look back at (for <c>\b</c> and lookbehind).</summary>
+    private const int RegexLookbehind = 1024;
 
     /// <summary>
     /// Upper bound on the hex query text we will accept. Guards the decode path against an
@@ -76,10 +87,10 @@ public static class HexSearch
 
     /// <summary>
     /// The hits of <see cref="Search"/> whose offset is at or after <paramref name="fromOffset"/>,
-    /// in ascending order — exactly that subset, whatever the kind of search. In particular a
-    /// regex search keeps the window grid of the full search (anchored at the range start, not
-    /// at <paramref name="fromOffset"/>), so resuming never finds or loses a match the full
-    /// search would not; and a literal match straddling a window boundary is found as always.
+    /// in ascending order: exactly that subset, whatever the kind of search. A regex search
+    /// keeps the window grid of the full search (anchored at the range start, not at
+    /// <paramref name="fromOffset"/>), so resuming never finds or loses a match the full search
+    /// would not.
     /// </summary>
     public static IEnumerable<HexSearchHit> SearchFrom(IHexBuffer buffer, HexSearchOptions options, long fromOffset, CancellationToken ct = default)
     {
@@ -115,7 +126,7 @@ public static class HexSearch
 
     /// <summary>
     /// The hits of <see cref="Search"/> whose offset is before <paramref name="beforeOffset"/>,
-    /// in descending order (nearest first) — the same set a forward search finds, read from
+    /// in descending order (nearest first) - the same set a forward search finds, read from
     /// the other end. The buffer is scanned backwards in windows, so the cost is that of the
     /// distance actually covered, not of the whole range.
     /// </summary>
@@ -181,7 +192,7 @@ public static class HexSearch
             if (page.Count >= maxHits)
             {
                 // Stopped at the cap. Whether anything lies beyond is not known without
-                // scanning on — which is what the next call does.
+                // scanning on - which is what the next call does.
                 return new HexSearchPage(page, ReachedEnd: false, ContinueFrom: continueAfter(hit));
             }
         }
@@ -206,7 +217,7 @@ public static class HexSearch
     /// <para>Folding is a statement about text, so it is decided per byte from what that byte
     /// means in the query's encoding. A hex query is bytes, not text: nothing folds, and
     /// <c>4D 5A</c> never matches <c>6D 7A</c>. In UTF-16 a byte is a letter only when it is the
-    /// low half of a code unit whose high half is zero; folding every byte in 0x41–0x5A would
+    /// low half of a code unit whose high half is zero; folding every byte in 0x41-0x5A would
     /// also "fold" the high bytes of unrelated characters (U+4E2D and U+6E2D differ by exactly
     /// that bit) and report text that is not in the evidence.</para>
     /// </summary>
@@ -267,11 +278,8 @@ public static class HexSearch
             ct.ThrowIfCancellationRequested();
 
             var want = (int)Math.Min(window.Length, end - pos);
-            var read = ReadFull(buffer, pos, window.AsSpan(0, want));
-            if (read <= 0)
-            {
-                yield break;
-            }
+            buffer.ReadExactly(pos, window.AsSpan(0, want));
+            var read = want;
 
             var local = 0;
             while (true)
@@ -293,7 +301,7 @@ public static class HexSearch
                 local = idx + 1;
             }
 
-            // Everything up to `end` has now been scanned — nothing left to advance into.
+            // Everything up to `end` has now been scanned - nothing left to advance into.
             // This is the loop's real terminator: a short read is not required, and must not
             // be relied on, because IHexBuffer implementations normally fill every request.
             if (pos + read >= end)
@@ -343,7 +351,8 @@ public static class HexSearch
 
             var lo = Math.Max(start, hi - ChunkSize);
             var want = (int)(hi - lo) + pattern.Length - 1;
-            var read = ReadFull(buffer, lo, window.AsSpan(0, want));
+            buffer.ReadExactly(lo, window.AsSpan(0, want));
+            var read = want;
 
             found.Clear();
             var local = 0;
@@ -364,26 +373,6 @@ public static class HexSearch
 
             hi = lo;
         }
-    }
-
-    /// <summary>
-    /// Fills <paramref name="destination"/> from <paramref name="buffer"/>, looping over short
-    /// reads. <see cref="IHexBuffer.Read"/> is permitted to return fewer bytes than asked for;
-    /// the search windows must not silently shrink because of it.
-    /// </summary>
-    private static int ReadFull(IHexBuffer buffer, long offset, Span<byte> destination)
-    {
-        var filled = 0;
-        while (filled < destination.Length)
-        {
-            var n = buffer.Read(offset + filled, destination[filled..]);
-            if (n <= 0)
-            {
-                break;
-            }
-            filled += n;
-        }
-        return filled;
     }
 
     // Encoders that refuse rather than substitute. The defaults replace anything they cannot
@@ -423,8 +412,8 @@ public static class HexSearch
             {
                 // Which bytes "é" is depends on an encoding the evidence does not declare
                 // (Latin-1, Windows-1252, UTF-8, UTF-16 …). Guessing would report matches for
-                // text the examiner did not type; Encoding.ASCII's answer — search for '?'
-                // instead — is worse.
+                // text the examiner did not type; Encoding.ASCII's answer - search for '?'
+                // instead - is worse.
                 throw new ArgumentException(
                     $"ASCII search text contains a non-ASCII character ('{c}', U+{(int)c:X4}) at position {i + 1}. " +
                     "Search for it as UTF-16, or enter the exact bytes as Hex.",
@@ -552,13 +541,72 @@ public static class HexSearch
         }
     }
 
-    // Regex runs over Latin-1-decoded windows (byte-for-char, so offsets stay exact).
-    // Matches straddling a window boundary are not found — surfaced in the tool's help
-    // text; narrow the range and re-run if a match is expected near a 1 MiB boundary.
+    // Regex runs over Latin-1-decoded windows (byte for char, so offsets stay exact).
     //
-    // The windows are a fixed grid: window k covers [start + k MiB, start + (k + 1) MiB). A
-    // search resumed at `from`, or run backwards, uses that same grid and filters by offset,
-    // which is what makes it return exactly the hits of the full search and no others.
+    // The range is divided into a fixed grid of 1 MiB cores. A core owns the matches that start
+    // in it, and is searched with enough text on both sides to see them whole. Two things follow
+    // from the grid being fixed: a match across a boundary is found once, by the core it starts
+    // in; and a search resumed anywhere, or run backwards, gives the hits of the full search.
+    //
+    // Matches do not overlap in a normal scan, so after one that runs into the next core, that
+    // core must start where it ended or it would report its tail as another match. Where the
+    // previous core's last match ends is found by scanning that core from its own start, which
+    // needs no knowledge of the cores before it and so gives the same answer in any direction.
+
+    private sealed class RegexGrid(IHexBuffer buffer, Regex regex, long start, long end)
+    {
+        private readonly byte[] _bytes = new byte[RegexLookbehind + ChunkSize + MaxRegexMatchBytes];
+        private long _tailOf = -1;
+        private long _tail;
+
+        /// <summary>The matches owned by core <paramref name="k"/>, ascending.</summary>
+        public List<HexSearchHit> Hits(long k)
+        {
+            var core = start + k * ChunkSize;
+            var from = Math.Max(core, k == 0 ? core : TailEnd(k - 1));
+            var hits = Scan(k, from);
+            if (from == core)
+            {
+                Remember(k, hits);      // the scan the next core needs has just been done
+            }
+            return hits;
+        }
+
+        private long TailEnd(long k)
+        {
+            if (_tailOf != k)
+            {
+                Remember(k, Scan(k, start + k * ChunkSize));
+            }
+            return _tail;
+        }
+
+        private void Remember(long k, List<HexSearchHit> hits)
+        {
+            _tailOf = k;
+            _tail = hits.Count == 0 ? 0 : hits[^1].Offset + hits[^1].Length;
+        }
+
+        private List<HexSearchHit> Scan(long k, long from)
+        {
+            var hits = new List<HexSearchHit>();
+            var core = start + k * ChunkSize;
+            var coreEnd = Math.Min(end, core + ChunkSize);
+            if (from >= coreEnd)
+            {
+                return hits;            // one match covers the whole core
+            }
+            var lo = Math.Max(start, core - RegexLookbehind);
+            var length = (int)(Math.Min(end, core + ChunkSize + MaxRegexMatchBytes) - lo);
+            buffer.ReadExactly(lo, _bytes.AsSpan(0, length));
+            var text = Encoding.Latin1.GetString(_bytes, 0, length);
+            for (var m = regex.Match(text, (int)(from - lo)); m.Success && lo + m.Index < coreEnd; m = m.NextMatch())
+            {
+                hits.Add(new HexSearchHit(lo + m.Index, m.Length));
+            }
+            return hits;
+        }
+    }
 
     private static IEnumerable<HexSearchHit> SearchRegex(
         IHexBuffer buffer,
@@ -573,29 +621,17 @@ public static class HexSearch
             yield break;
         }
 
-        var bytes = new byte[ChunkSize];
-        var pos = start + (from - start) / ChunkSize * ChunkSize;
-        while (pos < end)
+        var grid = new RegexGrid(buffer, regex, start, end);
+        for (var k = (from - start) / ChunkSize; start + k * ChunkSize < end; k++)
         {
             ct.ThrowIfCancellationRequested();
-            var want = (int)Math.Min(bytes.Length, end - pos);
-            var read = ReadFull(buffer, pos, bytes.AsSpan(0, want));
-            if (read <= 0)
+            foreach (var hit in grid.Hits(k))
             {
-                yield break;
-            }
-            var text = Encoding.Latin1.GetString(bytes, 0, read);
-
-            foreach (Match m in regex.Matches(text))
-            {
-                var offset = pos + m.Index;
-                if (offset >= from)
+                if (hit.Offset >= from)
                 {
-                    yield return new HexSearchHit(offset, m.Length);
+                    yield return hit;
                 }
             }
-
-            pos += read;
         }
     }
 
@@ -612,32 +648,17 @@ public static class HexSearch
             yield break;
         }
 
-        var bytes = new byte[ChunkSize];
-        var inWindow = new List<HexSearchHit>();
+        var grid = new RegexGrid(buffer, regex, start, end);
         for (var k = (before - 1 - start) / ChunkSize; k >= 0; k--)
         {
             ct.ThrowIfCancellationRequested();
-            var pos = start + k * ChunkSize;
-            var want = (int)Math.Min(bytes.Length, end - pos);
-            var read = ReadFull(buffer, pos, bytes.AsSpan(0, want));
-            if (read <= 0)
+            var hits = grid.Hits(k);
+            for (var i = hits.Count - 1; i >= 0; i--)
             {
-                continue;
-            }
-            var text = Encoding.Latin1.GetString(bytes, 0, read);
-
-            inWindow.Clear();
-            foreach (Match m in regex.Matches(text))
-            {
-                var offset = pos + m.Index;
-                if (offset < before)
+                if (hits[i].Offset < before)
                 {
-                    inWindow.Add(new HexSearchHit(offset, m.Length));
+                    yield return hits[i];
                 }
-            }
-            for (int i = inWindow.Count - 1; i >= 0; i--)
-            {
-                yield return inWindow[i];
             }
         }
     }

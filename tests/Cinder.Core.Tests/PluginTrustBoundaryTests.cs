@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using Cinder.Plugins;
@@ -62,10 +64,10 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     /// <summary>
     /// Writes a plugin assembly with one public <see cref="IPlugin"/>. When
     /// <paramref name="helperPath"/> is given, the plugin's <c>Id</c> is whatever
-    /// <c>Helper.Ping()</c> returns — so the plugin has a genuine reference to the helper
+    /// <c>Helper.Ping()</c> returns - so the plugin has a genuine reference to the helper
     /// assembly and its behaviour shows which helper it ran against.
     /// </summary>
-    private string EmitPlugin(string assemblyName, string id, string? helperPath = null)
+    private string EmitPlugin(string assemblyName, string id, string? helperPath = null, string? nativeLibrary = null)
     {
         MethodInfo? ping = null;
         AssemblyLoadContext? scratch = null;
@@ -97,8 +99,24 @@ public sealed class PluginTrustBoundaryTests : IDisposable
             type.DefineMethodOverride(method, contract);
         }
 
+        MethodInfo? native = null;
+        if (nativeLibrary is not null)
+        {
+            var import = type.DefinePInvokeMethod("sqlite3_libversion_number", nativeLibrary,
+                MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.PinvokeImpl, CallingConventions.Standard,
+                typeof(int), Type.EmptyTypes, CallingConvention.Cdecl, CharSet.Ansi);
+            import.SetImplementationFlags(MethodImplAttributes.PreserveSig);
+            native = import;
+        }
+
         StringGetter(nameof(IPlugin.Id), gen =>
         {
+            if (native is not null)
+            {
+                gen.Emit(OpCodes.Call, native);
+                gen.Emit(OpCodes.Call, typeof(Convert).GetMethod(nameof(Convert.ToString), [typeof(int)])!);
+                return;
+            }
             if (ping is not null) gen.Emit(OpCodes.Call, ping);
             else gen.Emit(OpCodes.Ldstr, id);
         });
@@ -131,7 +149,7 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     [Fact]
     public void A_sentinel_and_manifest_dropped_next_to_the_dll_approve_nothing()
     {
-        // Exactly what an attacker — or a helpful colleague's zip file — would ship: the plugin,
+        // Exactly what an attacker - or a helpful colleague's zip file - would ship: the plugin,
         // the opt-in sentinel, and a manifest that lists the plugin's own hash.
         var plugin = EmitPlugin("SelfApproved", "self-approved");
         File.WriteAllText(Path.Combine(_plugins, PluginLoader.TrustSentinelFile), "");
@@ -238,8 +256,8 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     [Fact]
     public void A_dependency_swapped_after_approval_is_refused()
     {
-        // Approve plugin + helper, then replace the helper. The plugin's own bytes — and so its
-        // approved hash — are unchanged; with Assembly.LoadFrom the new helper simply ran.
+        // Approve plugin + helper, then replace the helper. The plugin's own bytes - and so its
+        // approved hash - are unchanged; with Assembly.LoadFrom the new helper simply ran.
         var helper = EmitHelper("helper-v1");
         var plugin = EmitPlugin("NeedsHelper", "unused", helper);
         _store.SetPluginsEnabled(true);
@@ -258,12 +276,84 @@ public sealed class PluginTrustBoundaryTests : IDisposable
         results.Single(r => r.FileName == HelperAssemblyName + ".dll").Status.Should().Be("untrusted");
     }
 
+    /// <summary>Puts a real native library (SQLite, under a name the host does not have) in the plugin folder.</summary>
+    private string PlaceNativeLibrary(string name)
+    {
+        var (os, prefix, extension) =
+            OperatingSystem.IsWindows() ? ("win", "", ".dll")
+            : OperatingSystem.IsMacOS() ? ("osx", "lib", ".dylib")
+            : ("linux", "lib", ".so");
+        var architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+        var source = Path.Combine(AppContext.BaseDirectory, "runtimes", $"{os}-{architecture}", "native", prefix + "e_sqlite3" + extension);
+        var path = Path.Combine(_plugins, prefix + name + extension);
+        File.Copy(source, path);
+        return path;
+    }
+
+    private static bool IsLoadedFrom(string directory)
+    {
+        using var process = Process.GetCurrentProcess();
+        return process.Modules.Cast<ProcessModule>()
+            .Any(m => m.FileName?.StartsWith(directory, StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Fact]
+    public void An_approved_native_library_is_loaded_from_a_checked_copy_not_from_the_plugin_folder()
+    {
+        var library = PlaceNativeLibrary("cindertestnative1");
+        var plugin = EmitPlugin("UsesNative", "unused", nativeLibrary: "cindertestnative1");
+        _store.SetPluginsEnabled(true);
+        _store.Trust(Sha256Of(plugin));
+        _store.Trust(Sha256Of(library));
+
+        var loaded = new PluginLoader(_store).LoadFromDirectory(_plugins).Single(r => r.Status == "loaded");
+
+        int.Parse(loaded.Plugin!.Id).Should().BeGreaterThan(3_000_000, "the library really ran");
+        IsLoadedFrom(_plugins).Should().BeFalse("a file there can be replaced after it was checked");
+        IsLoadedFrom(Path.Combine(Path.GetTempPath(), $"cinder-plugin-native-{Environment.ProcessId}-")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_native_library_that_is_not_approved_is_refused()
+    {
+        PlaceNativeLibrary("cindertestnative2");
+        var plugin = EmitPlugin("UsesNative", "unused", nativeLibrary: "cindertestnative2");
+        _store.SetPluginsEnabled(true);
+        _store.Trust(Sha256Of(plugin));
+
+        Action use = () =>
+        {
+            foreach (var row in new PluginLoader(_store).LoadFromDirectory(_plugins))
+            {
+                _ = row.Plugin?.Id;
+            }
+        };
+
+        use.Should().Throw<PluginDependencyNotTrustedException>().WithMessage("*cindertestnative2*not in the trusted list*");
+        IsLoadedFrom(_plugins).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Only_approved_files_are_beside_a_native_library_when_it_looks_for_its_own_imports()
+    {
+        var library = PlaceNativeLibrary("cindertestnative3");
+        var extension = Path.GetExtension(library);
+        File.WriteAllText(Path.Combine(_plugins, "approvedimport" + extension), "approved");
+        File.WriteAllText(Path.Combine(_plugins, "plantedimport" + extension), "planted");
+        var approved = new HashSet<string> { Sha256Of(library), Sha256Of(Path.Combine(_plugins, "approvedimport" + extension)) };
+
+        var copy = new ApprovedNativeLibraries(_plugins, approved).Find(Path.GetFileName(library), out _);
+
+        Directory.GetFiles(Path.GetDirectoryName(copy)!).Select(Path.GetFileName)
+            .Should().BeEquivalentTo(Path.GetFileName(library), "approvedimport" + extension);
+    }
+
     [Fact]
     public void A_copy_of_a_host_assembly_in_the_folder_is_never_used_in_place_of_the_hosts()
     {
         // Build output of a real plugin project includes Cinder.Plugins.dll. If the loader took
         // that copy, the plugin's IPlugin would be a different type from the host's and nothing
-        // would be recognised — and a doctored copy would run. The host's always wins.
+        // would be recognised - and a doctored copy would run. The host's always wins.
         var plugin = EmitPlugin("Approved", "approved-plugin");
         var hostContract = typeof(IPlugin).Assembly.Location;
         File.Copy(hostContract, Path.Combine(_plugins, Path.GetFileName(hostContract)));

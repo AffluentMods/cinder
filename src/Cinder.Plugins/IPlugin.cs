@@ -64,7 +64,7 @@ public sealed class PluginLoader
     /// <summary>
     /// Name of the hash manifest earlier builds read from inside the plugin directory. No
     /// longer read, for the same reason; approvals are made with
-    /// <see cref="PluginTrustStore.Trust"/>. Entries are deliberately not migrated — a manifest
+    /// <see cref="PluginTrustStore.Trust"/>. Entries are deliberately not migrated - a manifest
     /// found in the folder is exactly what cannot be believed.
     /// </summary>
     public const string TrustManifestFile = ".cinder-plugins.sha256";
@@ -96,9 +96,9 @@ public sealed class PluginLoader
     /// <summary>
     /// Examines every <c>*.dll</c> directly inside <paramref name="directory"/> and returns one
     /// result per file (or per plugin type found in a loaded file):
-    /// <c>untrusted</c> — not approved, with its hash so it can be;
-    /// <c>loaded</c> — approved, loaded and instantiated;
-    /// <c>failed</c> — approved but could not be loaded, including because one of its
+    /// <c>untrusted</c> - not approved, with its hash so it can be;
+    /// <c>loaded</c> - approved, loaded and instantiated;
+    /// <c>failed</c> - approved but could not be loaded, including because one of its
     /// dependencies is not approved.
     /// Returns nothing at all while plugins are switched off.
     /// </summary>
@@ -108,7 +108,7 @@ public sealed class PluginLoader
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
 
-        // SECURITY: do nothing unless the examiner has explicitly opted in — in their own
+        // SECURITY: do nothing unless the examiner has explicitly opted in - in their own
         // profile, not by way of a file in this folder.
         if (!TrustStore.PluginsEnabled)
         {
@@ -147,7 +147,7 @@ public sealed class PluginLoader
             }
 
             // SECURITY: only load assemblies whose hash the examiner has approved. The signer
-            // is shown either way — it is part of what they decide on — but a signature is
+            // is shown either way - it is part of what they decide on - but a signature is
             // never a substitute for the approval.
             if (!trustedHashes.Contains(hash))
             {
@@ -170,7 +170,7 @@ public sealed class PluginLoader
             }
             catch (Exception ex)
             {
-                // The hash gate was passed, so keep the hash on the failure row — the examiner
+                // The hash gate was passed, so keep the hash on the failure row - the examiner
                 // needs to see WHICH dll failed, and the hash is its identity. A plugin
                 // constructor that throws surfaces its own exception, not the reflection wrapper.
                 var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
@@ -205,8 +205,8 @@ public sealed record PluginLoadResult(
     /// <summary>
     /// Publisher string for the Plugins UI. A name is followed by "✓" only when Windows
     /// verified the signature against the file as it is now and the chain is trusted. A
-    /// certificate that is merely present — copied from another binary, or left on a file
-    /// modified after signing — is named but marked as not verifying.
+    /// certificate that is merely present - copied from another binary, or left on a file
+    /// modified after signing - is named but marked as not verifying.
     /// </summary>
     public string SignatureDisplay => Signature is null
         ? "unsigned"
@@ -228,7 +228,7 @@ public sealed record PluginLoadResult(
 
 /// <summary>
 /// Authenticode signature data for a plugin DLL, from <see cref="AuthenticodeVerifier"/>. It is
-/// shown to the examiner; it is never what allows a plugin to load — that is the approved hash.
+/// shown to the examiner; it is never what allows a plugin to load - that is the approved hash.
 /// </summary>
 /// <param name="Subject">Signer certificate subject.</param>
 /// <param name="Issuer">Signer certificate issuer.</param>
@@ -239,7 +239,7 @@ public sealed record PluginLoadResult(
 /// onto any file.)</param>
 /// <param name="Thumbprint">Signer certificate thumbprint.</param>
 /// <param name="FileIntact">False when the signature is present but does not match the file's
-/// contents — the file was changed after signing, or the signature belongs to another file.</param>
+/// contents - the file was changed after signing, or the signature belongs to another file.</param>
 public sealed record AuthenticodeInfo(
     string Subject,
     string Issuer,

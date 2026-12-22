@@ -4,15 +4,22 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>Cinder.Reader</RootNamespace>
     <AssemblyName>CinderReader</AssemblyName>
+    <ApplicationIcon>..\..\assets\branding\cinder.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The colours and the wording of the custody log are the ones in Cinder itself. -->
+    <AvaloniaXaml Include="..\Cinder.App\Themes\Cinder.Tokens.axaml" Link="Themes\Cinder.Tokens.axaml" />
+    <AvaloniaXaml Include="..\Cinder.App\Themes\Cinder.FluentOverrides.axaml" Link="Themes\Cinder.FluentOverrides.axaml" />
+    <Compile Include="..\Cinder.App\Services\CustodyText.cs" Link="CustodyText.cs" />
+    <AvaloniaResource Include="..\..\assets\branding\cinder.ico" Link="cinder.ico" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
-    <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" />
     <PackageReference Include="FluentAvaloniaUI" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
-    <PackageReference Include="Markdig" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Cinder.Cases\Cinder.Cases.csproj" />

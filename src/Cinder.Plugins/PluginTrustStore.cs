@@ -7,13 +7,13 @@ namespace Cinder.Plugins;
 /// Where the examiner's plugin decisions live: whether plugins may load at all, and the SHA-256
 /// of each assembly they have approved.
 ///
-/// <para><b>Why this is not in the plugin directory.</b> It used to be — a
+/// <para><b>Why this is not in the plugin directory.</b> It used to be - a
 /// <c>.cinder-trusted</c> sentinel and a <c>.cinder-plugins.sha256</c> manifest next to the
 /// DLLs. But the plugin directory is the one place an attacker is assumed able to write (that
 /// is the threat the gate exists for), and it is also something examiners hand each other:
 /// whoever supplies the DLL can supply the two files that approve it. A folder must not be able
 /// to vouch for its own contents. The record now lives under the user's local application-data
-/// folder (<see cref="DefaultPath"/>), which a plugin folder — downloaded, unzipped, on a share —
+/// folder (<see cref="DefaultPath"/>), which a plugin folder - downloaded, unzipped, on a share -
 /// cannot reach by being opened.</para>
 ///
 /// <para>This is not a defence against code already running as the user; nothing stored in the
@@ -21,7 +21,7 @@ namespace Cinder.Plugins;
 /// someone else's code.</para>
 ///
 /// <para>Every call reads the file afresh and every change is written atomically, so two
-/// windows — or the app and a test — never work from a stale copy. A file that cannot be read
+/// windows - or the app and a test - never work from a stale copy. A file that cannot be read
 /// or parsed means "nothing is trusted, plugins are off".</para>
 /// </summary>
 public sealed class PluginTrustStore
@@ -53,7 +53,7 @@ public sealed class PluginTrustStore
 
     /// <summary>
     /// The examiner's opt-in. While false, <see cref="PluginLoader.LoadFromDirectory"/> does
-    /// nothing at all — it does not hash, inspect or list what is in the folder.
+    /// nothing at all - it does not hash, inspect or list what is in the folder.
     /// </summary>
     public bool PluginsEnabled => Read().Enabled;
 
@@ -74,7 +74,7 @@ public sealed class PluginTrustStore
         TryNormalize(sha256, out var hash) && Read().Trusted.Any(t => t.Sha256 == hash);
 
     /// <summary>
-    /// Approves one assembly by the SHA-256 of its bytes — the value a
+    /// Approves one assembly by the SHA-256 of its bytes - the value a
     /// <see cref="PluginLoadResult"/> with status <c>untrusted</c> carries in
     /// <see cref="PluginLoadResult.Sha256"/>. Approval is of those exact bytes: a rebuilt or
     /// modified file has a different hash and is untrusted again. A plugin's dependencies are

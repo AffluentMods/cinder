@@ -5,23 +5,35 @@ namespace Cinder.Imaging;
 
 public interface IImageMounter
 {
+    /// <summary>Attaches an image read-only. When this throws, nothing it attached is left behind.</summary>
     Task<MountedImage> MountReadOnlyAsync(string imagePath, CancellationToken ct = default);
+
+    /// <summary>Detaches what <see cref="MountReadOnlyAsync"/> of this same object attached, and refuses anything else.</summary>
     Task UnmountAsync(MountedImage handle, CancellationToken ct = default);
 }
 
+/// <summary>An image this run of the program attached.</summary>
+/// <param name="ImagePath">The image file.</param>
+/// <param name="MountPoint">Where its first volume can be opened.</param>
+/// <param name="LoopDevice">What was attached: <c>/dev/loop0</c> on Linux, <c>DiskImage:path</c> on Windows.</param>
+/// <param name="MountedAt">When.</param>
 public sealed record MountedImage(
     string ImagePath,
     string MountPoint,
-    string LoopDevice,           // /dev/loop0 on Linux, "Disk\\PhysicalDrive7" on Windows
-    DateTimeOffset MountedAt);
+    string LoopDevice,
+    DateTimeOffset MountedAt)
+{
+    /// <summary>Every volume of the image, <see cref="MountPoint"/> first.</summary>
+    public IReadOnlyList<string> MountPoints { get; init; } = [MountPoint];
+}
 
 public static class ImageMounterFactory
 {
-    public static IImageMounter ForCurrentPlatform(string parsersDir, string? mountRoot = null)
+    public static IImageMounter ForCurrentPlatform(string? mountRoot = null)
     {
         if (OperatingSystem.IsWindows())
         {
-            return new WindowsImageMounter(parsersDir);
+            return new WindowsImageMounter();
         }
         if (OperatingSystem.IsLinux())
         {
@@ -40,7 +52,7 @@ public static class ImageMounterFactory
 /// that, to keep the driver from even trying to replay a journal: <c>noload</c> for ext3/ext4,
 /// <c>norecovery</c> for XFS and f2fs, the log-replay switches for btrfs, plain <c>ro</c> where
 /// there is no such thing. When the file system cannot be identified, or a kernel rejects an
-/// option, the next candidate is tried — every one of them read-only. If none works the loop
+/// option, the next candidate is tried, every one of them read-only. If none works the loop
 /// device is detached and the mount point removed before the failure is reported.</para>
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
@@ -57,6 +69,7 @@ public sealed class LinuxLoopMounter : IImageMounter
 
     private readonly string _mountRoot;
     private readonly CommandRunner _run;
+    private readonly List<MountedImage> _attached = [];
 
     public LinuxLoopMounter(string mountRoot)
         : this(mountRoot, RunProcessAsync)
@@ -72,6 +85,10 @@ public sealed class LinuxLoopMounter : IImageMounter
 
     public async Task<MountedImage> MountReadOnlyAsync(string imagePath, CancellationToken ct = default)
     {
+        if (EvidenceOpener.IsEwf(imagePath) || EvidenceOpener.IsAff4(imagePath) || EvidenceOpener.VirtualDiskKind(imagePath) is not null || EvidenceOpener.UnsupportedImageKind(imagePath) is not null)
+        {
+            throw new NotSupportedException("Linux can only mount raw images here. Convert the image to raw first, or open it with the Filesystem tool, which reads E01, AFF4, VHD and VHDX directly.");
+        }
         // SECURITY: arguments are passed individually via ArgumentList so neither imagePath nor
         // mountPoint can break out of their slot via shell metacharacters or embedded quotes.
         var attach = await _run("losetup", ["--read-only", "--find", "--show", imagePath], ct).ConfigureAwait(false);
@@ -100,7 +117,9 @@ public sealed class LinuxLoopMounter : IImageMounter
                 last = await _run("mount", ["-o", options, loop, mountPoint], ct).ConfigureAwait(false);
                 if (last.ExitCode == 0)
                 {
-                    return new MountedImage(imagePath, mountPoint, loop, DateTimeOffset.UtcNow);
+                    var mounted = new MountedImage(imagePath, mountPoint, loop, DateTimeOffset.UtcNow);
+                    _attached.Add(mounted);
+                    return mounted;
                 }
             }
             throw new InvalidOperationException(
@@ -120,12 +139,30 @@ public sealed class LinuxLoopMounter : IImageMounter
 
     public async Task UnmountAsync(MountedImage handle, CancellationToken ct = default)
     {
+        if (!_attached.Contains(handle))
+        {
+            throw new InvalidOperationException($"{handle.MountPoint} was not mounted by this run of Cinder and is left alone.");
+        }
         var unmount = await _run("umount", [handle.MountPoint], ct).ConfigureAwait(false);
         if (unmount.ExitCode != 0)
         {
-            throw new InvalidOperationException(Describe("umount", unmount));
+            // Somebody may have unmounted it already. The loop device can have been given to
+            // another image since, so it is only released while it still holds this one.
+            var mounted = await _run("findmnt", ["-n", handle.MountPoint], ct).ConfigureAwait(false);
+            if (mounted.ExitCode != 1)
+            {
+                throw new InvalidOperationException(Describe("umount", unmount));
+            }
+            var backing = await _run("losetup", ["-n", "-O", "BACK-FILE", handle.LoopDevice], ct).ConfigureAwait(false);
+            if (backing.ExitCode != 0 || backing.StdOut.Trim() != Path.GetFullPath(handle.ImagePath))
+            {
+                _attached.Remove(handle);
+                try { Directory.Delete(handle.MountPoint, recursive: false); } catch { }
+                return;
+            }
         }
         var detach = await _run("losetup", ["-d", handle.LoopDevice], ct).ConfigureAwait(false);
+        _attached.Remove(handle);
         try { Directory.Delete(handle.MountPoint, recursive: false); } catch { }
         if (detach.ExitCode != 0)
         {
@@ -203,57 +240,123 @@ public sealed class LinuxLoopMounter : IImageMounter
     }
 }
 
+/// <summary>
+/// Attaches VHD, VHDX and ISO images through <c>Mount-DiskImage</c>, read-only.
+///
+/// <para>Only what this object attached is ever detached. An image that was already attached,
+/// perhaps read-write and in use by another program, is refused and left as it is; one that
+/// this object attached is detached again on every way out that does not return it.</para>
+/// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class WindowsImageMounter(string parsersDir) : IImageMounter
+public sealed class WindowsImageMounter : IImageMounter
 {
-    private readonly string _parsersDir = parsersDir;
+    /// <summary>Runs a fixed script that reads the image path from the environment.</summary>
+    internal delegate Task<string> ScriptRunner(string script, string imagePath, CancellationToken ct);
 
-    /// <summary>
-    /// Windows mounting in Phase 2 leans on Arsenal Image Mounter (free, supports E01/raw/VHD)
-    /// or PowerShell <c>Mount-DiskImage</c> for VHD/VHDX/ISO. Cinder's bundled mounter wraps
-    /// PowerShell when Arsenal isn't installed, falling back to a sidecar for E01.
-    /// </summary>
+    private const string AttachedPrefix = "DiskImage:";
+
+    internal const string AttachScript =
+        "$ErrorActionPreference = 'Stop'; $p = $env:" + ImagePathVariable + "; " +
+        "if ((Get-DiskImage -ImagePath $p).Attached) { 'already attached'; exit 0 }; " +
+        "Mount-DiskImage -ImagePath $p -Access ReadOnly | Out-Null; 'attached'";
+
+    /// <summary>Volumes appear a moment after the disk does, hence the wait. An ISO has no partitions to ask for.</summary>
+    internal const string DescribeScript =
+        "$ErrorActionPreference = 'Stop'; $p = $env:" + ImagePathVariable + "; " +
+        "$i = Get-DiskImage -ImagePath $p; $iso = \"$($i.StorageType)\" -in '1', 'ISO'; $v = @(); " +
+        "for ($n = 0; $n -lt 20 -and $v.Count -eq 0; $n++) { " +
+        "if ($n) { Start-Sleep -Milliseconds 250 }; " +
+        "if ($iso) { $v = @($i | Get-Volume -ErrorAction SilentlyContinue) } " +
+        "else { $v = @(Get-Partition -DiskNumber $i.Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue) } }; " +
+        "'readonly ' + ($iso -or (Get-Disk -Number $i.Number).IsReadOnly); " +
+        "foreach ($x in $v) { 'volume ' + $x.DriveLetter + '|' + $x.Path }";
+
+    internal const string DetachScript =
+        "$ErrorActionPreference = 'Stop'; $p = $env:" + ImagePathVariable + "; " +
+        "if ((Get-DiskImage -ImagePath $p).Attached) { Dismount-DiskImage -ImagePath $p | Out-Null }";
+
+    private readonly ScriptRunner _run;
+    private readonly List<MountedImage> _attached = [];
+
+    public WindowsImageMounter()
+        : this(RunPowerShellAsync)
+    {
+    }
+
+    /// <summary>Test seam: scripts go to <paramref name="run"/>.</summary>
+    internal WindowsImageMounter(ScriptRunner run)
+    {
+        _run = run;
+    }
+
     public async Task<MountedImage> MountReadOnlyAsync(string imagePath, CancellationToken ct = default)
     {
         // SECURITY: the image path is never part of the PowerShell command text. It travels in
         // an environment variable of the child process and the fixed command reads it back as
         // a string value, so nothing in a file name can be parsed as script.
-        var ext = Path.GetExtension(imagePath).ToLowerInvariant();
-        if (ext is ".vhd" or ".vhdx" or ".iso" or ".img")
+        if (Path.GetExtension(imagePath).ToLowerInvariant() is not (".vhd" or ".vhdx" or ".iso" or ".img"))
         {
-            var letter = await RunPowerShellAsync(
-                command:
-                    $"Mount-DiskImage -Access ReadOnly -ImagePath $env:{ImagePathVariable} | Out-Null; " +
-                    $"(Get-DiskImage -ImagePath $env:{ImagePathVariable} | Get-Volume).DriveLetter",
-                imagePath: imagePath,
-                ct: ct).ConfigureAwait(false);
-            letter = letter.Trim();
-            if (string.IsNullOrEmpty(letter))
-            {
-                throw new InvalidOperationException("Mount-DiskImage returned no drive letter.");
-            }
-            return new MountedImage(imagePath, $"{letter}:\\", $"DiskImage:{imagePath}", DateTimeOffset.UtcNow);
+            throw new NotSupportedException(
+                "Windows can only mount VHD, VHDX and ISO images. Convert the image to VHDX first, or open it with the Filesystem tool, which reads E01, AFF4 and raw images directly.");
         }
 
-        // E01 / AFF4 — TODO: wrap Arsenal Image Mounter CLI when installed; otherwise fall back
-        // to a Python sidecar that exposes the image as a virtual disk via a userland HTTP/iSCSI
-        // shim. Tracked in LIMITATIONS.md → "windows-e01-mount".
-        _ = _parsersDir;
-        throw new NotSupportedException(
-            "Windows E01/AFF4 mounting requires Arsenal Image Mounter (free) or the libewf Windows build. " +
-            "See LIMITATIONS.md → windows-e01-mount.");
+        ct.ThrowIfCancellationRequested();
+        // Not cancellable: stopped half way, nobody could tell whether the image is attached,
+        // or by whom.
+        var answer = (await _run(AttachScript, imagePath, CancellationToken.None).ConfigureAwait(false)).Trim();
+        if (answer != "attached")
+        {
+            throw new InvalidOperationException(
+                $"{Path.GetFileName(imagePath)} is already attached to this computer, by another program or an earlier run, and may be writable. " +
+                "It was left as it is. Eject it in Explorer first, then mount it here.");
+        }
+
+        try
+        {
+            var lines = (await _run(DescribeScript, imagePath, ct).ConfigureAwait(false))
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!lines.Contains("readonly True", StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Windows attached the image but does not report it as read-only. It was detached again.");
+            }
+            var volumes = lines.Where(l => l.StartsWith("volume ", StringComparison.Ordinal))
+                .Select(l => l["volume ".Length..].Split('|', 2))
+                .Select(f => (Letter: f[0].Trim('\0', ' '), Path: f.Length > 1 ? f[1] : ""))
+                .Where(v => v.Letter.Length + v.Path.Length > 0)
+                .OrderByDescending(v => v.Letter.Length)
+                .Select(v => v.Letter.Length > 0 ? v.Letter + @":\" : v.Path)
+                .ToList();
+            if (volumes.Count == 0)
+            {
+                throw new InvalidOperationException("Windows found no volume in the image that it can open. It was detached again.");
+            }
+            var mounted = new MountedImage(imagePath, volumes[0], AttachedPrefix + imagePath, DateTimeOffset.UtcNow) { MountPoints = volumes };
+            _attached.Add(mounted);
+            return mounted;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await _run(DetachScript, imagePath, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception detach) when (detach is not OutOfMemoryException)
+            {
+                throw new InvalidOperationException(
+                    $"{ex.Message} Detaching it failed too ({detach.Message}), so {Path.GetFileName(imagePath)} is STILL ATTACHED. Eject it in Explorer.", ex);
+            }
+            throw;
+        }
     }
 
     public async Task UnmountAsync(MountedImage handle, CancellationToken ct = default)
     {
-        if (handle.LoopDevice.StartsWith("DiskImage:", StringComparison.Ordinal))
+        if (!_attached.Contains(handle))
         {
-            var path = handle.LoopDevice["DiskImage:".Length..];
-            await RunPowerShellAsync(
-                command: $"Dismount-DiskImage -ImagePath $env:{ImagePathVariable} | Out-Null",
-                imagePath: path,
-                ct: ct).ConfigureAwait(false);
+            throw new InvalidOperationException($"{handle.MountPoint} was not mounted by this run of Cinder and is left alone.");
         }
+        await _run(DetachScript, handle.LoopDevice[AttachedPrefix.Length..], ct).ConfigureAwait(false);
+        _attached.Remove(handle);
     }
 
     /// <summary>Environment variable that carries the image path to the PowerShell child.</summary>
@@ -266,7 +369,7 @@ public sealed class WindowsImageMounter(string parsersDir) : IImageMounter
     ///
     /// <para>It is deliberately not passed on the command line. Everything that follows
     /// <c>-Command</c> is joined into the command text and parsed as script, so an argument
-    /// placed there never reaches <c>$args</c> — and a crafted file name would be executed.</para>
+    /// placed there never reaches <c>$args</c>, and a crafted file name would be executed.</para>
     /// </summary>
     internal static System.Diagnostics.ProcessStartInfo BuildPowerShell(string command, string imagePath)
     {
@@ -274,6 +377,7 @@ public sealed class WindowsImageMounter(string parsersDir) : IImageMounter
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            RedirectStandardInput = true,   // closed at once: nothing may wait for an answer
             UseShellExecute = false,
             CreateNoWindow = true,
         };
@@ -289,6 +393,7 @@ public sealed class WindowsImageMounter(string parsersDir) : IImageMounter
     {
         using var p = new System.Diagnostics.Process { StartInfo = BuildPowerShell(command, imagePath) };
         p.Start();
+        p.StandardInput.Close();
         // Both pipes are drained together; reading only one can block the child on the other.
         var stderr = p.StandardError.ReadToEndAsync(ct);
         var stdout = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);

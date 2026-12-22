@@ -15,8 +15,8 @@ namespace Cinder.Hex;
 /// Layout per row: <c>OFFSET │ HEX bytes (8-byte groups) │ text pane (ASCII or UTF-16LE)</c>, under a fixed column header.
 ///
 /// Only the visible rows are rendered, so opening a 100 GB image is constant-time. Reads come
-/// from <see cref="IHexBuffer"/>; in production that's an mmap-backed buffer so paging is the
-/// kernel's job.
+/// from <see cref="IHexBuffer"/>; in production that is a <see cref="FileHexBuffer"/>, so
+/// paging is the operating system's job.
 ///
 /// Implements <see cref="ILogicalScrollable"/> so a wrapping <see cref="ScrollViewer"/> can
 /// drive scrolling against the buffer's full extent without forcing the control to actually
@@ -95,9 +95,6 @@ public sealed class HexViewer : Control, ILogicalScrollable
         get => GetValue(RowBrushProperty);
         set => SetValue(RowBrushProperty, value);
     }
-
-    public IList<HexSearchHit> Highlights { get; } = new List<HexSearchHit>();
-    public IList<StructureOverlay> Overlays { get; } = new List<StructureOverlay>();
 
     public static readonly StyledProperty<System.Collections.IEnumerable?> BookmarksProperty =
         AvaloniaProperty.Register<HexViewer, System.Collections.IEnumerable?>(nameof(Bookmarks));
@@ -199,7 +196,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
     static HexViewer()
     {
         // Tell the wrapping ScrollViewer to re-read scroll info when EXTENT changes (buffer
-        // swap, BPR change). NOT when ScrollOffset changes — that creates a feedback loop where
+        // swap, BPR change). NOT when ScrollOffset changes - that creates a feedback loop where
         // the ScrollViewer's own thumb-drag setter triggers an invalidation that makes the
         // ScrollViewer re-query offset, which is the cause of the perceptible drag jank.
         BufferProperty.Changed.AddClassHandler<HexViewer>((c, _) => c.RaiseScrollInvalidated(EventArgs.Empty));
@@ -242,7 +239,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         MeasureGlyph();
         var contentWidth = ContentWidth;
         // Avalonia rejects ∞ from MeasureOverride. Logical scrolling means the wrapping
-        // ScrollViewer hands us its viewport size — we never claim the buffer's full extent.
+        // ScrollViewer hands us its viewport size - we never claim the buffer's full extent.
         var width = double.IsFinite(availableSize.Width)
             ? Math.Max(contentWidth, availableSize.Width)
             : contentWidth;
@@ -302,7 +299,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         {
             // Read-only here: a bound property must not be written during Render. A scroll
             // offset pushed in from a binding is used as given, except that it is never
-            // allowed below zero — the buffer is not asked for bytes before its start.
+            // allowed below zero - the buffer is not asked for bytes before its start.
             var scrollOffset = Math.Max(0, ScrollOffset);
             var caretOffset = CaretOffset;
             var bytesRead = buffer.Read(scrollOffset, read.AsSpan(0, capacity));
@@ -360,7 +357,14 @@ public sealed class HexViewer : Control, ILogicalScrollable
         {
             if (i >= row.Length)
             {
-                break;
+                // Inside the file but not delivered: the disk could not read it. Blank would
+                // look like the end of the file.
+                if (rowOffset + i >= Buffer!.Length)
+                {
+                    break;
+                }
+                DrawText(context, "??", new Point(HexByteX(hexX, i), y), BrushNull);
+                continue;
             }
             var b = row[i];
             var byteOffset = rowOffset + i;
@@ -384,7 +388,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
             var textBrush = isCaret ? BrushOnAccent : (IsBookmarked(byteOffset) ? BrushAccent : ClassBrush(b));
 
             // Hex digits
-            DrawText(context, b.ToString("X2", CultureInfo.InvariantCulture), new Point(hxPos, y), textBrush);
+            DrawText(context, HexPairs[b], new Point(hxPos, y), textBrush);
 
             if (TextIsUtf16)
             {
@@ -415,8 +419,8 @@ public sealed class HexViewer : Control, ILogicalScrollable
     private double TextCellX(int column) => TextColumnX + column * _glyphAdvance;
 
     /// <summary>
-    /// Where the renderer draws the cell for the byte at <paramref name="offset"/> — its hex
-    /// digits, or its glyph in the text pane — in control coordinates. Null when that byte is
+    /// Where the renderer draws the cell for the byte at <paramref name="offset"/> - its hex
+    /// digits, or its glyph in the text pane - in control coordinates. Null when that byte is
     /// not on a row currently in view. Built from the same column functions as
     /// <see cref="DrawRow"/>, so a test can aim the pointer at what is actually on screen.
     /// </summary>
@@ -543,11 +547,16 @@ public sealed class HexViewer : Control, ILogicalScrollable
         context.FillRectangle(brush, new Rect(left - 1, y, (localEnd - localStart) * _glyphAdvance + 2, _rowHeight), 2);
     }
 
-    private static bool IsUsefulUtf16Char(char c) =>
-        c is >= (char)0x20 and <= (char)0x7E       // basic Latin printable
-          or >= (char)0xA1 and <= (char)0xFF       // Latin-1 supplement
-          or >= (char)0x100 and <= (char)0x17F     // Latin Extended-A
-          or >= (char)0x180 and <= (char)0x24F;    // Latin Extended-B
+    /// <summary>
+    /// True for a code unit that shows as something on its own: letters, digits, punctuation and
+    /// symbols of any script. Control characters, half of a surrogate pair, combining marks
+    /// (which would attach to the cell before) and unassigned or private values draw as a dot.
+    /// </summary>
+    internal static bool IsUsefulUtf16Char(char c) => char.GetUnicodeCategory(c) is not (
+        UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse
+        or UnicodeCategory.OtherNotAssigned or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark
+        or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+        && (c == ' ' || !char.IsWhiteSpace(c));
 
     private bool IsBookmarked(long offset)
     {
@@ -565,18 +574,28 @@ public sealed class HexViewer : Control, ILogicalScrollable
         return false;
     }
 
+    private static readonly string[] HexPairs =
+        [.. Enumerable.Range(0, 256).Select(b => b.ToString("X2", CultureInfo.InvariantCulture))];
+
+    // Laying out text is by far the most expensive part of a frame, and a screenful is the same
+    // few hundred pieces (256 byte values, their glyphs, a handful of colours) drawn over and
+    // over, so each piece is laid out once.
+    private const int MaxLaidOut = 8192;
+    private readonly Dictionary<(string Text, IBrush Brush), FormattedText> _laidOut = [];
+    private double _laidOutSize;
+
     private void DrawText(DrawingContext context, string text, Point origin, IBrush brush)
     {
-        var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            _typeface, CinderFontSize, brush);
-        context.DrawText(ft, origin);
-    }
-
-    private void DrawCenteredText(DrawingContext context, string text, Rect bounds)
-    {
-        var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            _typeface, CinderFontSize, Brushes.DimGray);
-        var origin = new Point(bounds.Center.X - ft.Width / 2, bounds.Center.Y - ft.Height / 2);
+        if (_laidOutSize != CinderFontSize || _laidOut.Count >= MaxLaidOut)
+        {
+            _laidOut.Clear();
+            _laidOutSize = CinderFontSize;
+        }
+        if (!_laidOut.TryGetValue((text, brush), out var ft))
+        {
+            _laidOut[(text, brush)] = ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                _typeface, CinderFontSize, brush);
+        }
         context.DrawText(ft, origin);
     }
 
@@ -762,7 +781,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         var hit = HitTestByteOffset(e.GetPosition(this));
 
         // Track the hovered byte so the render can wash it across both panes. Invalidate only
-        // when it actually changes — pointer-move fires far faster than we need to repaint.
+        // when it actually changes - pointer-move fires far faster than we need to repaint.
         if (!_dragging && hit != _hoverOffset)
         {
             _hoverOffset = hit;
@@ -924,8 +943,8 @@ public sealed class HexViewer : Control, ILogicalScrollable
             {
                 return;
             }
-            // Floor (not round) so thumb-drag advances row-by-row in the direction of motion
-            // — rounding causes a "snap back" near half-row thresholds that reads as jitter.
+            // Floor (not round) so thumb-drag advances row-by-row in the direction of motion -
+            // rounding causes a "snap back" near half-row thresholds that reads as jitter.
             var row = (long)Math.Floor(value.Y / _rowHeight);
             row = Math.Max(0, row);
             var maxRow = Math.Max(0, RowCount - 1);

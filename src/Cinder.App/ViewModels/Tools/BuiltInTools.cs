@@ -10,7 +10,7 @@ namespace Cinder.App.ViewModels.Tools;
 // =================================================================================
 
 // =================================================================================
-// EXAMINE — one piece of evidence at a time
+// EXAMINE - one piece of evidence at a time
 // =================================================================================
 
 public sealed partial class HexTool : ToolViewModel
@@ -60,7 +60,7 @@ public sealed partial class EventLogTool : SidecarToolViewModel
     public override string Id => "evtx";
     public override string Title => "Event Log";
     public override string Icon => "📋";
-    public override string Subtitle => "List the events in a Windows event log file: time, event ID, provider, computer, user and description.";
+    public override string Subtitle => "List the events in a Windows event log file: time, event ID, provider, computer, user, description and the data each one holds.";
     public override string Phase => "4";
     public override string Kind => "evtx";
     public override string EmptyStateHint => "Pick an .evtx file, normally found in Windows\\System32\\winevt\\Logs.";
@@ -219,7 +219,7 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         {
             throw new InvalidOperationException(
                 "Volatility 3 was not found. Memory needs Python 3 with the volatility3 package. " +
-                "Install it with:  python -m pip install volatility3  — then run this again.");
+                "Install it with:  python -m pip install volatility3 - then run this again.");
         }
 
         var pstree = await Cinder.App.Services.Vol3Runner.RunAsync(evidencePath, "windows.pstree.PsTree", ct);
@@ -242,7 +242,7 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         var rows = new List<object>(records.Count);
         foreach (var r in records)
         {
-            var depth = (int)TryInt(r, Cinder.App.Services.Vol3Runner.DepthKey);
+            var depth = (int)(TryInt(r, Cinder.App.Services.Vol3Runner.DepthKey) ?? 0);
             rows.Add(new
             {
                 Pid = TryInt(r, "PID"),
@@ -260,8 +260,9 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         return rows;
     }
 
-    private static long TryInt(IDictionary<string, object?> d, string k) =>
-        d.TryGetValue(k, out var v) ? v switch { long l => l, int i => i, _ => 0 } : 0;
+    /// <summary>A number, or null when Volatility gave none: a process with no handle count is not one with 0 handles.</summary>
+    private static long? TryInt(IDictionary<string, object?> d, string k) =>
+        d.TryGetValue(k, out var v) ? v switch { long l => l, int i => i, _ => null } : null;
 
     private static string TryStr(IDictionary<string, object?> d, string k)
         => d.TryGetValue(k, out var v) ? v?.ToString() ?? "" : "";
@@ -313,7 +314,7 @@ public sealed partial class DocumentsTool : ToolViewModel
 }
 
 // =================================================================================
-// ANALYZE — across evidence
+// ANALYZE - across evidence
 // =================================================================================
 
 public sealed partial class TimelineTool : ToolViewModel
@@ -384,16 +385,6 @@ public sealed partial class VirusTotalTool : ToolViewModel
     public override string Subtitle => "Look a file hash up on VirusTotal with your own API key; file contents are never uploaded.";
     public override string Phase => "6";
     public override string Kind => "virustotal";
-}
-
-public sealed partial class AiCopilotTool : ToolViewModel
-{
-    public override string Id => "ai";
-    public override string Title => "AI Copilot";
-    public override string Icon => "✨";
-    public override string Subtitle => "Chat with a language model you provide: Ollama, LM Studio or any OpenAI-compatible server.";
-    public override string Phase => "9";
-    public override string Kind => "ai";
 }
 
 // =================================================================================

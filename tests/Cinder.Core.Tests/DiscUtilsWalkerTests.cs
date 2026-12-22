@@ -12,7 +12,7 @@ namespace Cinder.Core.Tests;
 ///
 /// <para>The volume is a checked-in image (<c>tests/fixtures/ntfs-walker-fixture.img.gz</c>,
 /// 8 MiB raw) built by <c>tools/ntfs-fixture-gen</c> on Windows. It is not built here because
-/// DiscUtils can only <em>format</em> NTFS where <c>SecurityIdentifier</c> exists — on Linux the
+/// DiscUtils can only <em>format</em> NTFS where <c>SecurityIdentifier</c> exists - on Linux the
 /// constructor throws <c>PlatformNotSupportedException</c>. The walker only reads, and reading
 /// works everywhere; these tests are what proves that on Linux in CI.</para>
 ///
@@ -20,8 +20,8 @@ namespace Cinder.Core.Tests;
 /// <c>Users\alice\notes.txt</c> (14 bytes), <c>readme.md</c> (1234), <c>kernel32.dll</c>
 /// ("known good bytes"), <c>unknown.bin</c> (3 bytes), <c>big.bin</c> (100,000), <c>f00.txt</c> …
 /// <c>f29.txt</c> (1 byte each), <c>secret-plans.docx</c> (4096, then its MFT record's in-use bit
-/// cleared the way Windows deletes — attributes intact), <c>gone.bin</c> (deleted through
-/// DiscUtils, which resets the record — nothing recoverable).</para>
+/// cleared the way Windows deletes - attributes intact), <c>gone.bin</c> (deleted through
+/// DiscUtils, which resets the record - nothing recoverable).</para>
 /// </summary>
 public sealed class DiscUtilsWalkerTests
 {
@@ -74,8 +74,9 @@ public sealed class DiscUtilsWalkerTests
         deleted.Should().ContainSingle(e => e.Name == "secret-plans.docx",
             "$FILE_NAME survives in the not-in-use record, and the long name is preferred over SECRET~1.DOC");
         var d = deleted.Single(e => e.Name == "secret-plans.docx");
-        d.Path.Should().Contain("[deleted]/");
+        d.Path.Should().Be(@"[deleted]\secret-plans.docx", "it was in the root folder");
         d.Size.Should().Be(4096);
+        d.Inode.Should().Be(66, "that is where the record is in the $MFT, and the number written inside it");
         d.CreatedUtc.Should().NotBeNull();
         d.Extras.Should().ContainKey("mft_index").And.ContainKey("mft_sequence");
     }
@@ -184,10 +185,10 @@ public sealed class DiscUtilsWalkerTests
         var r = DiscUtilsWalker.Walk(image, new WalkOptions(HashFiles: true, HashSizeLimitBytes: 20_000));
 
         var big = r.Entries.First(e => e.Name == "big.bin");
-        big.Size.Should().Be(10, "the listing shows what the directory entry says");
+        big.Size.Should().Be(100_000, "the file record says how long the data is; the copy in the folder index can be stale or forged");
         big.Extras.Should().ContainKey("hash_skipped").And.NotContainKey("sha1").And.NotContainKey("md5");
         big.Extras!["hash_skipped"].Should().Contain("over size limit");
-        r.HashedBytes.Should().BeLessThan(100_000, "reading stopped at the limit instead of running to the end of the data");
+        r.HashedBytes.Should().BeLessThan(100_000, "nothing past the limit was read");
     }
 
     [Fact]
@@ -236,7 +237,7 @@ public sealed class DiscUtilsWalkerTests
         {
         }
         // Identity time conversion while writing, so the bytes on disk are exactly the stamps
-        // the test names — whatever zone the build machine is in.
+        // the test names - whatever zone the build machine is in.
         using (var fs = new DiscUtils.Fat.FatFileSystem(ms, DiscUtils.Streams.Ownership.None, static (t, _) => t))
         {
             populate(fs);

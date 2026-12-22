@@ -4,8 +4,8 @@ namespace Cinder.Imaging;
 
 /// <summary>
 /// One-shot opener for any evidence file Cinder might ingest. Auto-detects EWF (.E01)
-/// containers and returns a transparent <see cref="EwfStream"/> over the raw disk;
-/// for every other path it returns a plain read-only <see cref="FileStream"/>.
+/// containers and returns a transparent <see cref="EwfStream"/> over the raw disk, and AFF4,
+/// VHD and VHDX the same way; for every other path it returns a plain read-only <see cref="FileStream"/>.
 ///
 /// Use this from any tool that wants "give me bytes" without caring whether the user
 /// dropped a raw .dd, an .E01, or anything else file-shaped. The carver, YARA scanner,
@@ -15,12 +15,12 @@ public static class EvidenceOpener
 {
     /// <summary>
     /// Opens <paramref name="path"/> as a read-only seekable stream. Caller owns the
-    /// returned stream — dispose it (or wrap in <c>using</c>) when finished.
+    /// returned stream - dispose it (or wrap in <c>using</c>) when finished.
     /// </summary>
     public static Stream Open(string path)
     {
         // Sniff first 8 bytes; if EVF magic, hand back the EWF-backed Stream.
-        // Otherwise it's a raw file — return a FileStream so callers see byte-for-byte.
+        // Otherwise it's a raw file - return a FileStream so callers see byte-for-byte.
         var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
@@ -59,13 +59,108 @@ public static class EvidenceOpener
         }
         catch
         {
-            // Whatever went wrong while working out what the file is — a container with the
-            // right magic and a broken structure throws from deep inside its parser — the
+            // Whatever went wrong while working out what the file is - a container with the
+            // right magic and a broken structure throws from deep inside its parser - the
             // sniffing handle must not outlive the call: it would keep the evidence file locked
             // until the finalizer got round to it.
             fs.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Opens <paramref name="path"/> as a disk: like <see cref="Open"/>, except that a file
+    /// which is plainly a disk image Cinder cannot decode is refused instead of being handed
+    /// over as raw bytes, and a raw image split into <c>.001</c>, <c>.002</c>, ... is joined.
+    ///
+    /// <para>Use this wherever the result is said to be the media: imaging, verifying,
+    /// converting, reading a file system. Use <see cref="Open"/> to search or hash arbitrary
+    /// files, where the bytes of an unknown container are still worth looking at.</para>
+    /// </summary>
+    /// <exception cref="UnsupportedImageException">The file is an image in a format Cinder does not read.</exception>
+    /// <exception cref="InvalidDataException">The file is a later piece of a split image, or the pieces do not fit together.</exception>
+    public static Stream OpenDisk(string path)
+    {
+        if (UnsupportedImageKind(path) is { } kind)
+        {
+            throw new UnsupportedImageException(kind,
+                $"{Path.GetFileName(path)} is {kind}, which Cinder cannot read as a disk. Its bytes are not the disk's contents, " +
+                "so nothing was done with it. Export it as E01, raw or VHDX with the tool that made it and use that.");
+        }
+        if (MissingSignature(path) is { } expected)
+        {
+            throw new InvalidDataException(
+                $"{Path.GetFileName(path)} is named like {expected} but does not start like one. It is damaged, or it has the wrong name. " +
+                "Its bytes were not taken for the contents of a disk.");
+        }
+        var pieces = SplitRawStream.Discover(path);
+        return pieces.Count > 1 ? SplitRawStream.Open(pieces) : Open(path);
+    }
+
+    /// <summary>
+    /// Every file <see cref="OpenDisk"/> would read for this path: the whole E01 chain, every
+    /// piece of a split raw image, or the file itself.
+    /// </summary>
+    public static IReadOnlyList<string> FilesOf(string path)
+    {
+        if (IsEwf(path))
+        {
+            return EwfReader.DiscoverSegments(path);
+        }
+        try
+        {
+            return SplitRawStream.Discover(path);
+        }
+        catch (InvalidDataException)
+        {
+            return [Path.GetFullPath(path)];
+        }
+    }
+
+    /// <summary>
+    /// What a disk image Cinder has no reader for is ("a VMDK virtual disk"), or null when the
+    /// file is not one. Told by its signature, never by its name.
+    /// </summary>
+    public static string? UnsupportedImageKind(string path)
+    {
+        Span<byte> head = stackalloc byte[72];
+        int n;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            n = fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;   // opening it properly will say what is wrong
+        }
+        head = head[..n];
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x45, 0x56, 0x46, 0x32, 0x0D, 0x0A, 0x81, 0x00])) return "an EnCase 7 Ex01 image";
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x4C, 0x45, 0x46, 0x32, 0x0D, 0x0A, 0x81, 0x00])) return "an EnCase 7 Lx01 logical evidence file";
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x4C, 0x56, 0x46, 0x09, 0x0D, 0x0A, 0xFF, 0x00])) return "an EnCase L01 logical evidence file";
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x51, 0x46, 0x49, 0xFB])) return "a QCOW virtual disk";
+        if (head.StartsWith("KDMV"u8) || head.StartsWith("COWD"u8) || head.StartsWith("# Disk DescriptorFile"u8)) return "a VMDK virtual disk";
+        if (n >= 68 && head[64..68].SequenceEqual((ReadOnlySpan<byte>)[0x7F, 0x10, 0xDA, 0xBE])) return "a VirtualBox VDI virtual disk";
+        return null;
+    }
+
+    /// <summary>
+    /// What a file claims to be by its name while its contents say otherwise, or null. A damaged
+    /// first sector must not turn a container into "a raw image" of its own structure.
+    /// </summary>
+    private static string? MissingSignature(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;   // opening it properly will say what is wrong
+        }
+        return Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".e01" when !IsEwf(path) => "an E01 image",
+            ".vhd" or ".vhdx" when VirtualDiskKind(path) is null => "a virtual disk",
+            ".aff4" or ".af4" when !IsAff4(path) => "an AFF4 image",
+            _ => null,
+        };
     }
 
     /// <summary>True for an AFF4 container (a ZIP volume with a <c>container.description</c>).</summary>
@@ -199,15 +294,16 @@ public static class EvidenceOpener
     }
 
     /// <summary>
-    /// EwfStream alone doesn't own the underlying <see cref="EwfReader"/> — wrap it so
+    /// EwfStream alone doesn't own the underlying <see cref="EwfReader"/> - wrap it so
     /// the caller's `using` properly tears down both the stream and the open segment files.
     /// </summary>
-    private sealed class EwfDisposingStream : Stream, IEvidenceDamageSource
+    private sealed class EwfDisposingStream : Stream, IEvidenceDamageSource, IUnreadableRangeSource
     {
         private readonly EwfReader _owner;
         private readonly Stream _inner;
 
         public IReadOnlyList<int> DamagedChunks => _owner.DamagedChunks;
+        public IReadOnlyList<UnreadableRange> UnreadableRanges => ((IUnreadableRangeSource)_inner).UnreadableRanges;
 
         public EwfDisposingStream(EwfReader owner)
         {

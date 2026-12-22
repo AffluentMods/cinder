@@ -13,7 +13,8 @@ public sealed record WindowLayout(
     double InspectorWidth,
     bool RailOpen,
     bool InspectorOpen,
-    IReadOnlyList<string>? ExpandedSections = null);
+    IReadOnlyList<string>? ExpandedSections = null,
+    IReadOnlyList<string>? PinnedTools = null);
 
 /// <summary>
 /// Persists <see cref="WindowLayout"/> to <c>&lt;LocalAppData&gt;/Cinder/window.json</c>. Kept out of

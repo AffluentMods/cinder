@@ -13,7 +13,7 @@ public partial class StringsView : UserControl
 
     /// <summary>
     /// Double-click on a strings row → jump the hex viewer to that offset. Wired in XAML via
-    /// DataGrid.DoubleTapped. Self-contained — no extra view-model commands required.
+    /// DataGrid.DoubleTapped. Self-contained - no extra view-model commands required.
     /// </summary>
     private void OnHitDoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -26,7 +26,7 @@ public partial class StringsView : UserControl
             return;
         }
         var window = this.FindAncestorOfType<Avalonia.Controls.Window>();
-        if (window?.DataContext is MainWindowViewModel mvm)
+        if (window?.DataContext is MainWindowViewModel mvm && tool.CanShowInHex())
         {
             mvm.JumpToOffset(tool.Path, hit.Offset);
         }

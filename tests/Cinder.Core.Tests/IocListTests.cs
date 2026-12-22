@@ -58,4 +58,23 @@ public sealed class IocListTests
     [Fact]
     public void Partial_matches_do_not_promote_text_to_a_typed_indicator()
         => IocList.Classify("contact ops@evil.example.com now").Should().Be(IndicatorType.Text);
+    [Fact]
+    public void Every_indicator_in_a_row_is_kept()
+    {
+        var iocs = IocList.Parse("185.220.101.5,evil.example.com,d41d8cd98f00b204e9800998ecf8427e,dropper\n");
+        iocs.Select(i => i.Value).Should().Equal("185.220.101.5", "evil.example.com", "d41d8cd98f00b204e9800998ecf8427e");
+    }
+
+    [Fact]
+    public void A_header_row_is_not_an_indicator_and_says_which_columns_are()
+    {
+        var iocs = IocList.Parse("\uFEFFtype,indicator,source\nmutex,\"Global\\a,b\",abuse.example.com\nip,8.8.8.8,feed.example.com\n");
+        iocs.Select(i => i.Value).Should().Equal(@"Global\a,b", "8.8.8.8");
+        iocs[0].Line.Should().Be(2);
+    }
+
+    [Fact]
+    public void A_url_with_commas_and_a_name_with_a_quote_stay_whole()
+        => IocList.Parse("https://evil.example.com/a,b,c\nsay \"cheese\"\n").Select(i => i.Value)
+            .Should().Equal("https://evil.example.com/a,b,c", "say \"cheese\"");
 }

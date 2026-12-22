@@ -11,7 +11,7 @@ import pytest
 from shared.protocol import PROGRESS_METHOD, Sidecar, json_safe
 
 NOISY = str(Path(__file__).parent / "workers" / "noisy_worker.py")
-UNICODE_TEXT = "日本語 Привет 😀 café — naïve Ω"
+UNICODE_TEXT = "日本語 Привет 😀 café \u2014 naïve Ω"
 
 
 @pytest.mark.parametrize("io_encoding", ["cp1252", "ascii", None])

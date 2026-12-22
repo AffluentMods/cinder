@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using QuestPDF.Drawing.Exceptions;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -8,33 +10,79 @@ namespace Cinder.Reports;
 /// <summary>
 /// In-process PDF rendering for a <see cref="Report"/>. Built on top of QuestPDF so reports
 /// generate without an external converter (no wkhtmltopdf, no Chromium headless). The layout
-/// is intentionally court-clean: title page → section bodies → exhibit index → footer with case
-/// metadata on every page.
-///
-/// We render the Markdown body of each section into plain paragraphs/lists rather than
-/// hand-implementing a full Markdown renderer in QuestPDF. The result is reliable across every
-/// template; rich Markdown features (tables, embedded HTML, fenced code) degrade gracefully to
-/// plain text. A future iteration can lift the HTML render path through QuestPDF's HTML
-/// extension when that ships.
+/// is intentionally court-clean: title page, section bodies, exhibit index, and a footer with
+/// case metadata on every page.
 /// </summary>
-internal sealed class QuestPdfDocument : IDocument
+internal sealed partial class QuestPdfDocument : IDocument
 {
-    private readonly Report _report;
-    private readonly string _markdown;
-    private readonly bool _pdfA;
+    private const string Accent = "#FF7A1A";
 
-    private QuestPdfDocument(Report report, string markdown, bool pdfA)
+    private readonly Report _report;
+    private readonly bool _pdfA;
+    private readonly IReadOnlySet<int> _unprintable;
+
+    private QuestPdfDocument(Report report, bool pdfA, IReadOnlySet<int> unprintable)
     {
+        _unprintable = unprintable;
         _report = report;
-        _markdown = markdown;
         _pdfA = pdfA;
     }
 
-    /// <param name="report">The report to render.</param>
-    /// <param name="markdown">The report's canonical Markdown (kept for parity with the other writers).</param>
-    /// <param name="pdfA">When true the file is written as PDF/A-2b: fonts embedded, XMP
-    /// metadata and an output intent present, nothing that an archive would reject.</param>
-    public static QuestPdfDocument Create(Report report, string markdown, bool pdfA = false) => new(report, markdown, pdfA);
+    /// <summary>
+    /// With <paramref name="pdfA"/> the file is written as PDF/A-2b: fonts embedded, XMP
+    /// metadata and an output intent present, nothing that an archive would reject.
+    /// </summary>
+    public static void Save(Report report, string outputPath, bool pdfA)
+    {
+        // The engine names the characters no installed font can draw. Each round adds what it
+        // named, so this ends; an error that names nothing new is a real one.
+        QuestPDF.Settings.CheckIfAllTextGlyphsAreAvailable = true;
+        var unprintable = new HashSet<int>();
+        while (true)
+        {
+            try
+            {
+                lock (OneAtATime)
+                {
+                    new QuestPdfDocument(report, pdfA, unprintable).GeneratePdf(outputPath);
+                }
+                return;
+            }
+            catch (DocumentDrawingException ex)
+            {
+                var named = MissingGlyph().Matches(ex.Message)
+                    .Select(m => int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToList();
+                if (!named.Aggregate(false, (added, c) => unprintable.Add(c) || added))
+                {
+                    throw;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Two documents drawn at the same moment can cost one of them the text table of a font: the
+    /// page looks right, and searching or copying misses every word in that font.
+    /// </summary>
+    private static readonly Lock OneAtATime = new();
+
+    [GeneratedRegex(@"U-([0-9A-Fa-f]{4,6})\b")]
+    private static partial Regex MissingGlyph();
+
+    /// <summary>
+    /// Tried in order for each character, so names in other scripts print on a computer that
+    /// has a font for them. The first is the look of the report; the rest cover Windows, Linux
+    /// and macOS.
+    /// </summary>
+    private static readonly string[] TextFonts =
+    [
+        "Helvetica", "Arial", "Segoe UI", "Liberation Sans", "DejaVu Sans", "Noto Sans",
+        "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo",
+        "Nirmala UI", "Leelawadee UI", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari",
+        "Segoe UI Symbol", "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji",
+    ];
+
+    private static readonly string[] MonoFonts = ["Consolas", "Courier New", "Liberation Mono", "DejaVu Sans Mono", .. TextFonts];
 
     public DocumentSettings GetSettings() => _pdfA
         ? new DocumentSettings { PDFA_Conformance = PDFA_Conformance.PDFA_2B }
@@ -44,9 +92,9 @@ internal sealed class QuestPdfDocument : IDocument
     {
         Title = _report.Title,
         Author = _report.Examiner,
-        Subject = $"Cinder report — case {_report.CaseName}",
-        Creator = "Cinder · github.com/AffluentMods/cinder",
-        Producer = "Cinder · QuestPDF",
+        Subject = $"Cinder report, case {_report.CaseName}",
+        Creator = "Cinder, github.com/AffluentMods/cinder",
+        Producer = "Cinder, QuestPDF",
         Keywords = "forensics,cinder,report",
         CreationDate = _report.CreatedUtc,
         ModifiedDate = _report.CreatedUtc,
@@ -59,7 +107,7 @@ internal sealed class QuestPdfDocument : IDocument
         {
             page.Margin(40);
             page.Size(PageSizes.Letter);
-            page.DefaultTextStyle(x => x.FontFamily("Helvetica").FontSize(11).LineHeight(1.35f));
+            page.DefaultTextStyle(x => x.FontFamily(TextFonts).FontSize(11).LineHeight(1.35f));
             page.PageColor(Colors.White);
 
             page.Header().Element(ComposeHeader);
@@ -74,15 +122,15 @@ internal sealed class QuestPdfDocument : IDocument
         {
             row.RelativeItem().Column(col =>
             {
-                col.Item().Text(_report.Title).FontSize(13).SemiBold();
-                col.Item().Text($"Case · {_report.CaseName}")
+                col.Item().Text(V(_report.Title)).FontSize(13).SemiBold();
+                col.Item().Text(V($"Case: {_report.CaseName}"))
                     .FontSize(9).FontColor(Colors.Grey.Darken1);
             });
             row.ConstantItem(170).AlignRight().Column(col =>
             {
                 col.Item().Text("CINDER")
                     .FontSize(9).LetterSpacing(0.2f).FontColor("#FF7A1A").SemiBold();
-                col.Item().Text(_report.CreatedUtc.ToString("u", CultureInfo.InvariantCulture))
+                col.Item().Text(ReportText.Utc(_report.CreatedUtc))
                     .FontSize(9).FontColor(Colors.Grey.Darken1);
             });
         });
@@ -98,8 +146,8 @@ internal sealed class QuestPdfDocument : IDocument
             col.Item().Element(c => c.PaddingBottom(8).Column(meta =>
             {
                 meta.Spacing(2);
-                meta.Item().Text(_report.Title).FontSize(22).SemiBold();
-                meta.Item().Text($"Template · {ResolveTemplateName(_report.TemplateId)}")
+                meta.Item().Text(V(_report.Title)).FontSize(22).SemiBold();
+                meta.Item().Text(V($"Template: {ReportTemplates.NameOf(_report.TemplateId)}"))
                     .FontSize(10).FontColor(Colors.Grey.Darken2);
                 meta.Item().PaddingTop(8).Row(r =>
                 {
@@ -107,19 +155,19 @@ internal sealed class QuestPdfDocument : IDocument
                     {
                         lhs.Spacing(1);
                         lhs.Item().Text("CASE").FontSize(8).LetterSpacing(0.15f).FontColor(Colors.Grey.Darken1);
-                        lhs.Item().Text(_report.CaseName).FontSize(11);
+                        lhs.Item().Text(V(_report.CaseName)).FontSize(11);
                     });
                     r.RelativeItem().Column(rhs =>
                     {
                         rhs.Spacing(1);
                         rhs.Item().Text("EXAMINER").FontSize(8).LetterSpacing(0.15f).FontColor(Colors.Grey.Darken1);
-                        rhs.Item().Text(_report.Examiner).FontSize(11);
+                        rhs.Item().Text(V(_report.Examiner)).FontSize(11);
                     });
                     r.RelativeItem().Column(rt =>
                     {
                         rt.Spacing(1);
-                        rt.Item().Text("CREATED (UTC)").FontSize(8).LetterSpacing(0.15f).FontColor(Colors.Grey.Darken1);
-                        rt.Item().Text(_report.CreatedUtc.ToString("u", CultureInfo.InvariantCulture)).FontSize(11);
+                        rt.Item().Text("CREATED").FontSize(8).LetterSpacing(0.15f).FontColor(Colors.Grey.Darken1);
+                        rt.Item().Text(ReportText.Utc(_report.CreatedUtc)).FontSize(11);
                     });
                 });
             }));
@@ -130,7 +178,7 @@ internal sealed class QuestPdfDocument : IDocument
                 col.Item().Element(c => RenderSection(c, section));
             }
 
-            // Exhibit index — drawn from every section's exhibit list.
+            // Exhibit index, drawn from every section's exhibit list.
             var allExhibits = _report.Sections.SelectMany(s => s.Exhibits).ToList();
             if (allExhibits.Count > 0)
             {
@@ -139,20 +187,25 @@ internal sealed class QuestPdfDocument : IDocument
         });
     }
 
-    private static void RenderSection(IContainer container, ReportSection section)
+    /// <summary>
+    /// Text as it may be printed. Hidden characters, and characters no font on this computer
+    /// has, are written out as <c>[U+E123]</c> rather than printed as an empty box.
+    /// </summary>
+    private string V(string? text) => ReportText.Visible(text, _unprintable).Replace("\t", "    ", StringComparison.Ordinal);
+
+    private void RenderSection(IContainer container, ReportSection section)
     {
         container.PaddingTop(6).Column(col =>
         {
             col.Spacing(4);
-            col.Item().Text(section.Title).FontSize(15).SemiBold().FontColor("#FF7A1A");
-            // Markdown body: render as a sequence of paragraphs / bullet lines. We don't
-            // attempt to render fenced code, links, or tables — the canonical Markdown text
-            // is exported separately for that.
-            foreach (var block in PlainParagraphs(section.MarkdownBody))
+            col.Item().Text(V(section.Title)).FontSize(15).SemiBold().FontColor(Accent);
+            RenderMarkdown(col, section.MarkdownBody);
+            foreach (var table in section.Tables ?? [])
             {
-                col.Item().Text(block).FontSize(11);
+                // Keep the title with the start of its table.
+                col.Item().EnsureSpace(80).PaddingTop(6).Text(V(table.Title)).FontSize(12).SemiBold();
+                col.Item().Element(c => RenderTable(c, table.Headers, table.Rows));
             }
-            // Per-section exhibits (if any) get a compact box.
             foreach (var e in section.Exhibits)
             {
                 col.Item().PaddingTop(4)
@@ -161,72 +214,125 @@ internal sealed class QuestPdfDocument : IDocument
                     .Padding(8)
                     .Column(c =>
                     {
-                        c.Spacing(1);
-                        c.Item().Text($"{e.Id} · {e.Title}").SemiBold().FontSize(10.5f);
-                        if (!string.IsNullOrEmpty(e.Description))
-                        {
-                            c.Item().Text(e.Description).FontSize(10);
-                        }
-                        if (!string.IsNullOrEmpty(e.FilePath))
+                        c.Spacing(2);
+                        c.Item().Text(V($"{e.Id}: {e.Title}")).SemiBold().FontSize(10.5f);
+                        RenderMarkdown(c, e.Description);
+                        foreach (var field in ReportBuilder.FieldsOf(e, _report.Examiner))
                         {
                             c.Item().Text(t =>
                             {
-                                t.Span("File · ").FontSize(9).FontColor(Colors.Grey.Darken1);
-                                t.Span(e.FilePath!).FontFamily("Courier").FontSize(9);
+                                t.DefaultTextStyle(x => x.FontSize(9));
+                                t.Span(V(field.Name) + ": ").FontColor(Colors.Grey.Darken2).SemiBold();
+                                t.Span(V(field.Value)).FontFamily(MonoFonts);
                             });
                         }
-                        if (!string.IsNullOrEmpty(e.Sha256))
-                        {
-                            c.Item().Text(t =>
-                            {
-                                t.Span("SHA-256 · ").FontSize(9).FontColor(Colors.Grey.Darken1);
-                                t.Span(e.Sha256!).FontFamily("Courier").FontSize(9);
-                            });
-                        }
-                        c.Item().Text($"Captured {e.CapturedUtc:u} by {e.Examiner}")
-                            .FontSize(9).FontColor(Colors.Grey.Darken1);
                     });
             }
         });
     }
 
-    private static void RenderExhibitIndex(IContainer container, IReadOnlyList<Exhibit> exhibits)
+    private void RenderMarkdown(ColumnDescriptor col, string? markdown)
+    {
+        foreach (var block in ReportBlocks.Parse(markdown))
+        {
+            if (block.TableRows is { Count: > 0 } rows)
+            {
+                col.Item().Element(c => RenderTable(c, rows[0], [.. rows.Skip(1)]));
+                continue;
+            }
+            if (block.Kind == BlockKind.Rule)
+            {
+                col.Item().PaddingVertical(4).LineHorizontal(0.5f).LineColor(Colors.Grey.Lighten1);
+                continue;
+            }
+
+            var indent = block.Kind is BlockKind.Quote ? 14 : 14f * block.Level;
+            if (block.Kind == BlockKind.ListItem)
+            {
+                col.Item().PaddingLeft(indent - 14).Row(row =>
+                {
+                    row.ConstantItem(18).Text(block.Marker);
+                    row.RelativeItem().Text(t => Spans(t, block.Runs));
+                });
+                continue;
+            }
+            var item = block.Kind == BlockKind.Heading ? col.Item().PaddingTop(4) : col.Item().PaddingLeft(indent);
+            item.Text(t =>
+            {
+                if (block.Kind == BlockKind.Heading)
+                {
+                    t.DefaultTextStyle(x => x.FontSize(block.Level <= 2 ? 13 : 12).SemiBold());
+                }
+                else if (block.Kind == BlockKind.Quote)
+                {
+                    t.DefaultTextStyle(x => x.FontColor(Colors.Grey.Darken2));
+                }
+                Spans(t, block.Runs);
+            });
+        }
+    }
+
+    private void Spans(TextDescriptor t, IReadOnlyList<TextRun> runs)
+    {
+        foreach (var run in runs)
+        {
+            var span = t.Span(V(run.Text));
+            if (run.Bold)
+            {
+                span.Bold();
+            }
+            if (run.Italic)
+            {
+                span.Italic();
+            }
+            if (run.Code)
+            {
+                span.FontFamily(MonoFonts).FontSize(9.5f);
+            }
+        }
+    }
+
+    private void RenderTable(IContainer container, IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        var columns = Math.Max(1, Math.Max(headers.Count, rows.Count == 0 ? 0 : rows.Max(r => r.Count)));
+        container.Border(0.5f).BorderColor(Colors.Grey.Lighten2).Table(table =>
+        {
+            table.ColumnsDefinition(c =>
+            {
+                for (var i = 0; i < columns; i++)
+                {
+                    // Give the columns with more to say more room, within reason.
+                    var widest = rows.Take(200).Select(r => i < r.Count ? r[i].Length : 0).Append(i < headers.Count ? headers[i].Length : 0).Max();
+                    c.RelativeColumn(Math.Clamp(widest, 10, 48));
+                }
+            });
+            table.Header(h =>
+            {
+                for (var i = 0; i < columns; i++)
+                {
+                    h.Cell().Background(Colors.Grey.Lighten3).PaddingVertical(4).PaddingHorizontal(5)
+                        .Text(V(i < headers.Count ? headers[i] : "")).FontSize(8.5f).SemiBold();
+                }
+            });
+            foreach (var row in rows)
+            {
+                for (var i = 0; i < columns; i++)
+                {
+                    table.Cell().BorderTop(0.5f).BorderColor(Colors.Grey.Lighten3).PaddingVertical(3).PaddingHorizontal(5)
+                        .Text(V(i < row.Count ? row[i] : "")).FontSize(8.5f);
+                }
+            }
+        });
+    }
+
+    private void RenderExhibitIndex(IContainer container, IReadOnlyList<Exhibit> exhibits)
     {
         container.Column(col =>
         {
             col.Spacing(4);
-            col.Item().Text("Exhibit Index").FontSize(15).SemiBold().FontColor("#FF7A1A");
-            col.Item().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Table(table =>
-            {
-                table.ColumnsDefinition(c =>
-                {
-                    c.ConstantColumn(60);
-                    c.RelativeColumn(3);
-                    c.RelativeColumn(2);
-                    c.RelativeColumn(2);
-                    c.RelativeColumn(3);
-                });
-                table.Header(h =>
-                {
-                    static IContainer HeaderCell(IContainer cell) =>
-                        cell.Background(Colors.Grey.Lighten3).PaddingVertical(4).PaddingHorizontal(6);
-                    h.Cell().Element(HeaderCell).Text("ID").FontSize(9).SemiBold();
-                    h.Cell().Element(HeaderCell).Text("Title").FontSize(9).SemiBold();
-                    h.Cell().Element(HeaderCell).Text("Type").FontSize(9).SemiBold();
-                    h.Cell().Element(HeaderCell).Text("Captured").FontSize(9).SemiBold();
-                    h.Cell().Element(HeaderCell).Text("SHA-256").FontSize(9).SemiBold();
-                });
-                foreach (var e in exhibits)
-                {
-                    static IContainer BodyCell(IContainer cell) =>
-                        cell.BorderTop(0.5f).BorderColor(Colors.Grey.Lighten3).PaddingVertical(3).PaddingHorizontal(6);
-                    table.Cell().Element(BodyCell).Text(e.Id).FontSize(9);
-                    table.Cell().Element(BodyCell).Text(e.Title).FontSize(9);
-                    table.Cell().Element(BodyCell).Text(e.Kind.ToString()).FontSize(9);
-                    table.Cell().Element(BodyCell).Text(e.CapturedUtc.ToString("u", CultureInfo.InvariantCulture)).FontSize(9);
-                    table.Cell().Element(BodyCell).Text(e.Sha256 ?? "—").FontFamily("Courier").FontSize(8);
-                }
-            });
+            col.Item().Text("Exhibit Index").FontSize(15).SemiBold().FontColor(Accent);
+            col.Item().Element(c => RenderTable(c, ["ID", "Title", "Type", "Recorded", "SHA-256"],
+                [.. exhibits.Select(e => (IReadOnlyList<string>)[e.Id, e.Title, e.Kind.ToString(), ReportText.Utc(e.CapturedUtc), e.Sha256 ?? "none"])]));
         });
     }
 
@@ -234,7 +340,7 @@ internal sealed class QuestPdfDocument : IDocument
     {
         container.PaddingTop(8).BorderTop(0.5f).BorderColor(Colors.Grey.Lighten2).Row(row =>
         {
-            row.RelativeItem().Text($"Cinder · {_report.CaseName} · {_report.Examiner}")
+            row.RelativeItem().Text(V($"Cinder · {_report.CaseName} · {_report.Examiner}"))
                 .FontSize(8).FontColor(Colors.Grey.Darken1);
             row.ConstantItem(140).AlignRight().Text(t =>
             {
@@ -246,55 +352,4 @@ internal sealed class QuestPdfDocument : IDocument
             });
         });
     }
-
-    private static IEnumerable<string> PlainParagraphs(string markdown)
-    {
-        if (string.IsNullOrWhiteSpace(markdown)) yield break;
-        var paragraph = new System.Text.StringBuilder();
-        foreach (var raw in markdown.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = raw.TrimEnd();
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return paragraph.ToString().Trim();
-                    paragraph.Clear();
-                }
-                continue;
-            }
-            // Bullet / numbered list → emit as separate lines prefixed by •.
-            if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return paragraph.ToString().Trim();
-                    paragraph.Clear();
-                }
-                yield return "  •  " + line[2..].Trim();
-                continue;
-            }
-            // Headings inside section bodies — emit as a bold-feel paragraph (just text).
-            if (line.StartsWith("# ", StringComparison.Ordinal) ||
-                line.StartsWith("## ", StringComparison.Ordinal) ||
-                line.StartsWith("### ", StringComparison.Ordinal))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return paragraph.ToString().Trim();
-                    paragraph.Clear();
-                }
-                yield return line.TrimStart('#', ' ');
-                continue;
-            }
-            paragraph.AppendLine(line);
-        }
-        if (paragraph.Length > 0)
-        {
-            yield return paragraph.ToString().Trim();
-        }
-    }
-
-    private static string ResolveTemplateName(string id) =>
-        ReportTemplates.All.FirstOrDefault(t => t.Id == id)?.Name ?? id;
 }

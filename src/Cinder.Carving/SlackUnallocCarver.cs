@@ -1,9 +1,9 @@
 namespace Cinder.Carving;
 
 /// <summary>
-/// Carves slack and unallocated regions reported by the filesystem parser. The pytsk3 sidecar
-/// emits offset+length tuples for every slack/unalloc cluster; this class iterates them and
-/// runs the standard <see cref="FileCarver"/> on each.
+/// Carves only the given regions of an image, such as the free space of its volumes, with the
+/// standard <see cref="FileCarver"/>. An object that runs past the end of its region is reported
+/// as cut off, because what follows belongs to another file.
 /// </summary>
 public sealed record CarveRegion(string Source, long Offset, long Length);
 
@@ -38,7 +38,7 @@ public sealed class SlackUnallocCarver(FileCarver carver)
             // The region's offset is handed to the carver, which uses it for the reported
             // offsets and for the output file names. Naming files by the slice-relative
             // offset, as before, made every region's object at relative offset N overwrite
-            // the previous region's — with both hits left pointing at the survivor.
+            // the previous region's - with both hits left pointing at the survivor.
             await foreach (var hit in _carver.CarveAsync(slice, region.Offset, outputDirectory, null, ct).ConfigureAwait(false))
             {
                 yield return hit;

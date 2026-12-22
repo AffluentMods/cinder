@@ -22,7 +22,7 @@ namespace Cinder.App.ViewModels.Tools;
 
 internal static class WorkflowHandlers
 {
-    /// <summary>Most files one carve step recovers. Reaching it is stated in the step's result.</summary>
+    /// <summary>Most results one carve step looks at. Reaching it is stated in the step's result.</summary>
     private const int MaxCarved = 10_000;
 
     /// <summary>The runner the Workflows tool uses: results are added to its list on the UI thread.</summary>
@@ -71,17 +71,20 @@ internal static class WorkflowHandlers
             var path = InputFile(node, priorOutputs);
             await Task.Yield();
             ct.ThrowIfCancellationRequested();
-            global::Registry.RegistryHive hive;
+            OpenedHive opened;
             try
             {
-                hive = HiveReader.Open(path);
+                opened = HiveReader.Load(path);
             }
             catch (InvalidOperationException ex)
             {
                 throw Fail(node, ex.Message);
             }
+            var hive = opened.Hive;
             var subkeyCount = hive.Root?.SubKeys.Count ?? 0;
-            Ok(node, $"Opened a {hive.HiveType} registry hive with {subkeyCount:N0} key{(subkeyCount == 1 ? "" : "s")} under its root.");
+            Ok(node, $"Opened a {hive.HiveType} registry hive with {subkeyCount:N0} key{(subkeyCount == 1 ? "" : "s")} under its root."
+                + (opened.Gap is { } gap ? $" WARNING: {gap}" : "")
+                + (opened.DamagedRecords > 0 ? $" WARNING: {opened.DamagedRecords:N0} registry records could not be parsed." : ""));
             return subkeyCount;
         });
 
@@ -117,18 +120,40 @@ internal static class WorkflowHandlers
             var outDir = GetParam(node, "output") ?? Path.Combine(Path.GetTempPath(), "cinder-carve-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(outDir);
             var carver = new Cinder.Carving.FileCarver();
-            int n = 0;
+            int recognised = 0, saved = 0, partial = 0;
             var capped = false;
-            await using var fs = File.OpenRead(path);
-            await foreach (var _ in carver.CarveAsync(fs, outDir, ct: ct))
+            // Through the opener: the bytes of an E01 or AFF4 are compressed, so carving the
+            // container itself finds nothing that is in the image.
+            Stream fs;
+            try
             {
-                if (++n >= MaxCarved)
+                fs = EvidenceOpener.OpenDisk(path);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw Fail(node, $"the input could not be opened: {ex.Message}");
+            }
+            await using (fs)
+            {
+                await foreach (var hit in carver.CarveAsync(fs, outDir, ct: ct))
                 {
-                    capped = true;
-                    break;
+                    recognised++;
+                    saved += hit is { OutputPath: not null, Validated: true } ? 1 : 0;
+                    partial += hit is { OutputPath: not null, Validated: false } ? 1 : 0;
+                    if (recognised > MaxCarved)
+                    {
+                        capped = true;
+                        break;
+                    }
                 }
             }
-            Ok(node, $"Recovered {n:N0} file{(n == 1 ? "" : "s")} into {outDir}." + (capped ? " Carving stopped at its limit; the input may hold more." : ""));
+            var damaged = fs is IEvidenceDamageSource d ? d.DamagedChunks.Count : 0;
+            var rejected = recognised - saved - partial;
+            Ok(node, $"Recovered {saved:N0} file{(saved == 1 ? "" : "s")} into {outDir}."
+                + (partial > 0 ? $" {partial:N0} damaged file{(partial == 1 ? " was" : "s were")} saved in part." : "")
+                + (rejected > 0 ? $" {rejected:N0} more looked like a file header but {(rejected == 1 ? "was" : "were")} not saved." : "")
+                + (damaged > 0 ? $" {damaged:N0} damaged chunk{(damaged == 1 ? "" : "s")} of the image read as zeros." : "")
+                + (capped ? $" Carving stopped at its limit of {MaxCarved:N0} results; the input may hold more." : ""));
             return outDir;
         });
 
@@ -151,7 +176,21 @@ internal static class WorkflowHandlers
                 sb.AppendLine("```");
                 sb.AppendLine();
             }
-            await File.WriteAllTextAsync(dest, sb.ToString(), ct);
+            // CreateNew: a workflow file must never be able to replace something that is already there.
+            try
+            {
+                if (Path.GetDirectoryName(dest) is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                }
+                await using var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                await using var writer = new StreamWriter(file);
+                await writer.WriteAsync(sb.ToString().AsMemory(), ct);
+            }
+            catch (IOException ex) when (File.Exists(dest))
+            {
+                throw Fail(node, $"{dest} already exists or could not be written ({ex.Message.TrimEnd('.')})");
+            }
             Ok(node, $"Wrote the summary to {dest}.");
             return dest;
         });
@@ -160,6 +199,10 @@ internal static class WorkflowHandlers
         runner.Register("index", async (node, priorOutputs, ct) =>
         {
             var indexDir = GetParam(node, "path") ?? Path.Combine(Path.GetTempPath(), "cinder-index-" + Guid.NewGuid().ToString("N"));
+            if (File.Exists(indexDir) || (Directory.Exists(indexDir) && Directory.EnumerateFileSystemEntries(indexDir).Any()))
+            {
+                throw Fail(node, $"{indexDir} already has something in it, and an index is only written to a new folder");
+            }
             Directory.CreateDirectory(indexDir);
             await Task.Yield();
             ct.ThrowIfCancellationRequested();
@@ -232,7 +275,7 @@ internal static class WorkflowHandlers
                 : new DiscUtils.Vhdx.Disk(file, DiscUtils.Streams.Ownership.None);
             return DiscUtilsWalker.WalkDisk(disk, new WalkOptions(), ct);
         }
-        using var stream = EvidenceOpener.Open(path);
+        using var stream = EvidenceOpener.OpenDisk(path);
         return DiscUtilsWalker.Walk(stream, new WalkOptions(), ct);
     }
 

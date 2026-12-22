@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace Cinder.Cli;
 
 /// <summary>
-/// <c>cinder custody verify &lt;case-path&gt;</c> — walks the chain-of-custody log of every case
+/// <c>cinder-cli custody verify &lt;case-path&gt;</c> - walks the chain-of-custody log of every case
 /// in a case file and reports, per case, whether the hash chain is intact.
 ///
 /// <para>The exit code is the contract, because this verb is what a script or a CI job gates
@@ -15,9 +15,10 @@ namespace Cinder.Cli;
 /// database, or holds nothing to verify. A file that could not be checked is never reported as
 /// good.</para>
 ///
-/// <para>What a pass means is bounded by what the chain can prove — see
-/// <see cref="CustodyLog"/>: it detects an edited, removed, reordered or spliced entry, not a
-/// wholesale rewrite by someone who recomputed every hash.</para>
+/// <para>What a pass means is bounded by what the chain can prove (see
+/// <see cref="CustodyLog"/>), so the signatures in the file are checked too, along with any
+/// the caller kept elsewhere (<c>--attestation</c>), and the output says how far the log is
+/// vouched for. <c>--require-signature</c> makes an unsigned log a failure.</para>
 /// </summary>
 public static class CustodyVerifyCommand
 {
@@ -25,7 +26,49 @@ public static class CustodyVerifyCommand
     public const int ExitBroken = 1;
     public const int ExitUnreadable = 2;
 
-    public static async Task<int> RunAsync(string casePath, TextWriter output, TextWriter error, CancellationToken ct = default)
+    public static CliCommand Command { get; } = new("custody verify",
+        "<case-path> [--attestation <file>]... [--trust <key>]... [--require-signature]",
+        "check the custody log: exit 0 = nothing wrong found, 1 = broken, 2 = could not be checked. "
+            + "--attestation: a signature exported earlier, which the log must still match. "
+            + "--trust: a colleague's .pub file or SHA256: fingerprint. "
+            + "--require-signature: fail unless a trusted signature covers each case",
+        RunAsync)
+    {
+        Positionals = 1,
+        Options = ["--attestation", "--trust"],
+        Repeatable = ["--attestation", "--trust"],
+        Flags = ["--require-signature"],
+    };
+
+    private static async Task<int> RunAsync(CliArguments a, CliContext context)
+    {
+        var (_, output, error, ct) = context;
+        var supplied = new List<CustodyAttestation>();
+        var trusted = new List<string>();
+        try
+        {
+            foreach (var file in a.Values("--attestation"))
+            {
+                supplied.Add(CustodySigner.ParseAttestation(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)));
+            }
+            foreach (var key in a.Values("--trust"))
+            {
+                trusted.Add(File.Exists(key) ? await File.ReadAllTextAsync(key, ct).ConfigureAwait(false) : key);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            error.WriteLine($"cinder: {ex.Message}");
+            return ExitUnreadable;
+        }
+        return await RunAsync(a[0], output, error, context.KeyPath, trusted, supplied, a.Has("--require-signature"), ct).ConfigureAwait(false);
+    }
+
+    public static Task<int> RunAsync(string casePath, TextWriter output, TextWriter error, CancellationToken ct = default) =>
+        RunAsync(casePath, output, error, null, [], [], false, ct);
+
+    private static async Task<int> RunAsync(string casePath, TextWriter output, TextWriter error, string? keyPath,
+        IReadOnlyList<string> trusted, IReadOnlyList<CustodyAttestation> supplied, bool requireSignature, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
@@ -50,7 +93,7 @@ public static class CustodyVerifyCommand
             return ExitUnreadable;
         }
 
-        // Custody entries whose case record is gone are still verified — and reported, since a
+        // Custody entries whose case record is gone are still verified - and reported, since a
         // chain without its case is itself a finding.
         var known = cases.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         var orphans = idsWithEntries.Where(id => !known.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToList();
@@ -61,7 +104,14 @@ public static class CustodyVerifyCommand
             return ExitUnreadable;
         }
 
-        var log = new CustodyLog(new CaseStore(casePath));
+        var stray = supplied.FirstOrDefault(s => !known.Contains(s.CaseId.ToString("D")) && !orphans.Contains(s.CaseId.ToString("D")));
+        if (stray is not null)
+        {
+            error.WriteLine($"cinder: the supplied signature is for case {stray.CaseId:D}, which is not in {casePath}. Nothing was verified.");
+            return ExitUnreadable;
+        }
+
+        var signer = new CustodySigner(CaseStore.OpenReadOnly(casePath), keyPath);
         var broken = 0;
         var entriesTotal = 0L;
 
@@ -78,10 +128,10 @@ public static class CustodyVerifyCommand
                 continue;
             }
 
-            CustodyVerificationResult result;
+            CustodyCheck check;
             try
             {
-                result = await log.VerifyAsync(caseId, ct).ConfigureAwait(false);
+                check = await signer.CheckAsync(caseId, trusted, supplied.Where(s => s.CaseId == caseId), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -90,19 +140,27 @@ public static class CustodyVerifyCommand
                 continue;
             }
 
+            var result = check.Chain;
             entriesTotal += result.EntriesChecked;
-            if (!result.Ok)
+            var signatures = check.Attestations.Concat(check.Supplied).ToList();
+            var problems = check.Missing
+                .Concat(signatures.Where(CustodyCheck.IsWrong).Select(s => $"the signature at entry {s.Attestation.Sequence} does not hold: {s.Reason}"))
+                .ToList();
+            if (result.Ok && requireSignature && check.SignedThrough == 0)
+            {
+                problems.Add("no trusted signature covers this log, and one is required.");
+            }
+
+            if (!result.Ok && result.FirstBrokenSequence is null)
+            {
+                output.WriteLine($"BROKEN  {label}  {result.Reason}");
+                broken++;
+            }
+            else if (!result.Ok)
             {
                 output.WriteLine(
                     $"BROKEN  {label}  chain breaks at sequence {result.FirstBrokenSequence}: {result.Reason} " +
                     $"({result.EntriesChecked} entr{(result.EntriesChecked == 1 ? "y" : "ies")} verified before the break)");
-                broken++;
-            }
-            else if (result.EntriesChecked == 0)
-            {
-                // Every case is created with a CaseCreated entry, so an empty log is a log that
-                // was emptied. The chain itself cannot notice that; this can.
-                output.WriteLine($"BROKEN  {label}  no custody entries; every case is created with one.");
                 broken++;
             }
             else if (isOrphan)
@@ -110,9 +168,27 @@ public static class CustodyVerifyCommand
                 output.WriteLine($"BROKEN  {label}  {result.EntriesChecked} chained custody entries but the case record is missing.");
                 broken++;
             }
+            else if (problems.Count > 0)
+            {
+                output.WriteLine($"BROKEN  {label}  the chain holds, but:");
+                broken++;
+            }
             else
             {
                 output.WriteLine($"OK      {label}  {result.EntriesChecked} entr{(result.EntriesChecked == 1 ? "y" : "ies")}");
+            }
+
+            foreach (var problem in problems)
+            {
+                output.WriteLine($"        {Printable(problem)}");
+            }
+            foreach (var s in signatures.Where(s => s.SignedByUnknownKey && !CustodyCheck.IsWrong(s)))
+            {
+                output.WriteLine($"        note: entry {s.Attestation.Sequence} is signed with a key this computer does not know ({Printable(s.Attestation.KeyFingerprint)}), which proves nothing until you confirm it.");
+            }
+            if (check.Limits() is { Length: > 0 } limits)
+            {
+                output.WriteLine($"        {limits}");
             }
         }
 

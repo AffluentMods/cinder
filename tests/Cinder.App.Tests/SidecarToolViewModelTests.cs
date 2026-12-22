@@ -68,25 +68,26 @@ public class SidecarToolViewModelTests
     }
 
     [Fact]
-    public async Task A_superseded_run_that_is_cancelled_shows_no_error_and_leaves_the_new_run_busy_Async()
-    {
-        var tool = new FakeTool { HonourCancellation = true };
-        var first = tool.Start("a.dat");
-        var second = tool.Start("b.dat");   // cancels run 1
-        await first;
+    public void A_superseded_run_that_is_cancelled_shows_no_error_and_leaves_the_new_run_busy() =>
+        OneThread.Run(async () =>
+        {
+            var tool = new FakeTool { HonourCancellation = true };
+            var first = tool.Start("a.dat");
+            var second = tool.Start("b.dat");   // cancels run 1
+            await first;
 
-        // The old behaviour: "The operation was canceled." in the error banner over file B,
-        // and the busy flag cleared while B was still being read.
-        tool.ErrorMessage.Should().BeNull();
-        tool.IsLoading.Should().BeTrue("run 2 is still reading");
-        tool.StatusLine.Should().StartWith("Reading b.dat");
+            // The old behaviour: "The operation was canceled." in the error banner over file B,
+            // and the busy flag cleared while B was still being read.
+            tool.ErrorMessage.Should().BeNull();
+            tool.IsLoading.Should().BeTrue("run 2 is still reading");
+            tool.StatusLine.Should().StartWith("Reading b.dat");
 
-        tool.Pending["b.dat"].SetResult(new ParseResult(Rows("b", 2)));
-        await second;
-        tool.IsLoading.Should().BeFalse();
-        tool.Rows.Should().HaveCount(2);
-        tool.ErrorMessage.Should().BeNull();
-    }
+            tool.Pending["b.dat"].SetResult(new ParseResult(Rows("b", 2)));
+            await second;
+            tool.IsLoading.Should().BeFalse();
+            tool.Rows.Should().HaveCount(2);
+            tool.ErrorMessage.Should().BeNull();
+        });
 
     [Fact]
     public async Task Stopping_a_run_says_stopped_and_is_not_an_error_Async()

@@ -71,7 +71,7 @@ public sealed class EvidenceOpenerHardeningTests : IDisposable
     {
         // Compressible media, so the chunks are stored as zlib and a scrambled one fails to
         // inflate. (A chunk that does not compress is stored raw, as the AFF4 standard has it,
-        // and a raw chunk has no checksum of its own — only the image hash covers it.)
+        // and a raw chunk has no checksum of its own - only the image hash covers it.)
         var media = EwfBuilder.CompressibleMedia(200 * 1024);
         var path = Path.Combine(_dir, "ok.aff4");
         using (var w = new Aff4Writer(path, new Aff4Writer.Options { ChunkSize = 4096, ChunksPerSegment = 8 }))
@@ -81,7 +81,7 @@ public sealed class EvidenceOpenerHardeningTests : IDisposable
         }
 
         // Rewrite the container with the second bevy's bytes scrambled (stored ZIP members, so
-        // the payload is at a fixed place — but go through the archive API to be safe).
+        // the payload is at a fixed place - but go through the archive API to be safe).
         var broken = Path.Combine(_dir, "broken.aff4");
         using (var src = ZipFile.OpenRead(path))
         using (var dst = ZipFile.Open(broken, ZipArchiveMode.Create))
@@ -149,7 +149,7 @@ public sealed class EvidenceOpenerHardeningTests : IDisposable
         var act = () => Aff4Reader.Open(path);
         act.Should().Throw<InvalidDataException>().WithMessage("*implausible*");
 
-        // Unterminated literal, missing dots, garbage — the parser must end, not loop.
+        // Unterminated literal, missing dots, garbage - the parser must end, not loop.
         var junk = Path.Combine(_dir, "junk.aff4");
         using (var zip = ZipFile.Open(junk, ZipArchiveMode.Create))
         {

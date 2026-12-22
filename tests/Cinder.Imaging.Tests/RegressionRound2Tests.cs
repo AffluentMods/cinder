@@ -74,7 +74,7 @@ public sealed class RegressionRound2Tests : IDisposable
         using var r = EwfReader.Open(first);
         r.SegmentCount.Should().Be(1, "the foreign segment and everything after it are left out");
 
-        // The media past segment one is missing, and says so — it is not filled in with the
+        // The media past segment one is missing, and says so - it is not filled in with the
         // other image's chunks.
         using var s = r.OpenStream();
         var act = () => s.CopyTo(Stream.Null);
@@ -96,7 +96,7 @@ public sealed class RegressionRound2Tests : IDisposable
 
     [Theory]
     [InlineData(1)]   // the image itself
-    [InlineData(3)]   // only a later segment — the tail an earlier, longer image left
+    [InlineData(3)]   // only a later segment - the tail an earlier, longer image left
     public void Ewf_writer_refuses_to_start_when_a_segment_of_the_target_chain_exists(int existingSegment)
     {
         var dir = Directory.CreateDirectory(Path.Combine(_dir, "refuse-" + existingSegment)).FullName;

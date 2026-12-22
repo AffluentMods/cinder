@@ -119,7 +119,7 @@ public sealed class Aff4Tests : IDisposable
     public void Reads_unencoded_member_names_and_rdflib_style_turtle()
     {
         // A container as pyaff4 0.3x writes it: unencoded member names, bare integer literals,
-        // no Image object — just a Map over a stream.
+        // no Image object - just a Map over a stream.
         var media = EwfBuilder.Media(10_000);
         var path = Path.Combine(_dir, "v11.aff4");
         const string vol = "aff4://11111111-1111-1111-1111-111111111111";

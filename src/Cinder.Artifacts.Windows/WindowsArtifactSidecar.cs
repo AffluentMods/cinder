@@ -53,7 +53,15 @@ public sealed class WindowsArtifactSidecar
     {
         await using var sc = _open();
         var resp = await sc.InvokeAsync(method, args, null, null, ct).ConfigureAwait(false);
-        return (resp as JsonObject) ?? new JsonObject();
+        var result = (resp as JsonObject) ?? new JsonObject();
+        // Prefetch reports its own skipped files in its result; for the others this is the only
+        // place the caller hears that part of a hive could not be read.
+        if (method != "prefetch" && SidecarJson.Objects(result["skipped"]).ToList() is { Count: > 0 } skipped)
+        {
+            _logger.LogWarning("{Method}: {Count} part(s) could not be read; first: {Key}: {Reason}",
+                method, skipped.Count, SidecarJson.String(skipped[0]["key"]), SidecarJson.String(skipped[0]["reason"]));
+        }
+        return result;
     }
 
     // The worker derives every timestamp below from a FILETIME, an epoch or a registry key
@@ -86,7 +94,7 @@ public sealed class WindowsArtifactSidecar
             yield return new UserAssistEntry(
                 Str(r["user"]),
                 Str(r["program"]),
-                SidecarJson.Int32(r["run_count"]) ?? 0,
+                SidecarJson.Int32(r["run_count"]),
                 Milliseconds(r["focus_ms"]),
                 Ts(r["last_executed"]));
         }
@@ -97,7 +105,7 @@ public sealed class WindowsArtifactSidecar
         var resp = await InvokeAsync("registry_shimcache", new JsonObject { ["system_hive"] = systemHive }, ct).ConfigureAwait(false);
         foreach (var r in SidecarJson.Objects(resp["entries"]))
         {
-            yield return new ShimCacheEntry(Str(r["path"]), Ts(r["modified"]), SidecarJson.Boolean(r["executed"]) ?? false);
+            yield return new ShimCacheEntry(Str(r["path"]), Ts(r["modified"]), SidecarJson.Boolean(r["executed"]));
         }
     }
 
@@ -129,10 +137,12 @@ public sealed class WindowsArtifactSidecar
         var resp = await InvokeAsync("registry_wifi", new JsonObject { ["software_hive"] = softwareHive }, ct).ConfigureAwait(false);
         foreach (var r in SidecarJson.Objects(resp["entries"]))
         {
+            // Windows writes these two as local time and no zone, so they are not instants.
             yield return new WifiNetworkArtifact(
                 Str(r["ssid"]),
                 Ts(r["first_seen"]), Ts(r["last_seen"]),
-                SidecarJson.String(r["auth"]));
+                SidecarJson.String(r["auth"]),
+                new Dictionary<string, string> { [SidecarJson.TimeBasisKey] = SidecarJson.TimeBasisLocalUnknownZone });
         }
     }
 
@@ -160,7 +170,7 @@ public sealed class WindowsArtifactSidecar
             entries.Add(new PrefetchEntry(
                 Str(r["executable"]),
                 Str(r["hash"]),
-                SidecarJson.Int32(r["run_count"]) ?? 0,
+                SidecarJson.Int32(r["run_count"]),
                 Ts(r["last_run"]),
                 times,
                 SidecarJson.Strings(r["loaded_files"]),
@@ -203,7 +213,7 @@ public sealed class WindowsArtifactSidecar
                 Str(r["user"], user),
                 Str(r["path"]),
                 Ts(r["first_accessed"]), Ts(r["last_accessed"]),
-                SidecarJson.Int32(r["access_count"]) ?? 0);
+                SidecarJson.Int32(r["access_count"]));
         }
     }
 
@@ -215,8 +225,9 @@ public sealed class WindowsArtifactSidecar
             yield return new JumplistEntry(
                 Str(r["user"], user),
                 Str(r["app_id"]),
-                Str(r["target_path"]),
-                Ts(r["access_time"]));
+                SidecarJson.String(r["target_path"]),
+                Ts(r["access_time"]),
+                SidecarJson.String(r["source_file"]));
         }
     }
 
@@ -252,8 +263,8 @@ public sealed class WindowsArtifactSidecar
             foreach (var r in rows.OfType<JsonObject>())
             {
                 yield return new EventLogRecord(
-                    SidecarJson.Int64(r["record_id"]) ?? 0,
-                    SidecarJson.Int32(r["event_id"]) ?? 0,
+                    SidecarJson.Int64(r["record_id"]),
+                    SidecarJson.Int32(r["event_id"]),
                     Str(r["provider"]),
                     Str(r["channel"]),
                     Str(r["computer"]),
@@ -324,9 +335,9 @@ public sealed class WindowsArtifactSidecar
                 Str(r["user"]),
                 Str(r["application"]),
                 Ts(r["timestamp"]),
-                SidecarJson.Int64(r["fg_cpu_ms"]) ?? 0,
-                SidecarJson.Int64(r["bytes_read"]) ?? 0,
-                SidecarJson.Int64(r["bytes_written"]) ?? 0);
+                SidecarJson.Int64(r["fg_cpu_ms"]),
+                SidecarJson.Int64(r["bytes_read"]),
+                SidecarJson.Int64(r["bytes_written"]));
         }
     }
 }

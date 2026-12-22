@@ -2,7 +2,7 @@ namespace Cinder.Carving;
 
 /// <summary>
 /// A carving rule. At its simplest: a header pattern, an optional footer and a maximum length.
-/// The optional members let a rule do what a bare header/footer pair cannot — reject a
+/// The optional members let a rule do what a bare header/footer pair cannot - reject a
 /// coincidental header before anything is read, and take the object's real length from the
 /// format's own header instead of carving a fixed maximum.
 /// </summary>
@@ -39,6 +39,13 @@ public sealed record CarveSignature(
     public CarveProbe? Probe { get; init; }
 
     /// <summary>
+    /// Rules with the same group describe the same kind of file by different headers. An object
+    /// one of them has carved is not carved again from the inside by another (every frame of an
+    /// MP3 starts like an MP3 without a tag).
+    /// </summary>
+    public string? Group { get; init; }
+
+    /// <summary>
     /// When true and <see cref="Footer"/> is not found within <see cref="MaxLengthBytes"/>,
     /// the hit is reported unvalidated and nothing is written. When false (the default, and
     /// the historical behaviour for caller-defined rules) the object is carved up to the
@@ -47,8 +54,8 @@ public sealed record CarveSignature(
     public bool FooterRequired { get; init; }
 
     /// <summary>
-    /// Bytes that belong to the object after the footer pattern — 18 for ZIP, whose
-    /// end-of-central-directory record continues past its 4-byte signature.
+    /// Bytes that belong to the object after the footer pattern, for a trailer that continues
+    /// past its signature.
     /// </summary>
     public int FooterTrailerBytes { get; init; }
 }
@@ -59,7 +66,8 @@ public sealed record CarveSignature(
 /// plausible but carries no length; <see cref="CarveProbeResult.NotThisFormat"/> when the
 /// header pattern matched by coincidence (the hit is dropped without being reported); or
 /// <see cref="CarveProbeResult.Damaged"/> when the header is genuine but the structure after
-/// it cannot be followed (the hit is reported unvalidated and nothing is written).
+/// it cannot be followed (the hit is reported unvalidated, and only what the probe marked as
+/// <see cref="CarveSource.SoundBytes"/> is written, as a partial file).
 /// </summary>
 public delegate long CarveProbe(CarveSource source);
 

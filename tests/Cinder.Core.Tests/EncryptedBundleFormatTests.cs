@@ -9,7 +9,7 @@ namespace Cinder.Core.Tests;
 /// <summary>
 /// The bundle's on-disk format: version 2 is a chunked AEAD stream (so size is no longer bounded
 /// by what fits in one array), version 1 bundles from earlier builds still open, and every way
-/// of damaging a chunked bundle — flipping, dropping, swapping or appending chunks — is refused
+/// of damaging a chunked bundle - flipping, dropping, swapping or appending chunks - is refused
 /// before anything is extracted.
 ///
 /// <para>Not covered here: an actual bundle larger than 2 GiB. The tests use a small chunk size
@@ -95,7 +95,7 @@ public sealed class EncryptedBundleFormatTests : IDisposable
     public async Task Plaintext_of_any_length_survives_the_chunk_framing(int length)
     {
         // Seal arbitrary bytes (not a ZIP) so the length is exact, then check the stored size is
-        // what the format says and that unpacking gets as far as "this is not an archive" —
+        // what the format says and that unpacking gets as far as "this is not an archive" -
         // which it can only reach after every chunk has authenticated.
         var plain = Path.Combine(_root, $"plain-{length}.bin");
         File.WriteAllBytes(plain, RandomNumberGenerator.GetBytes(length));

@@ -1,6 +1,6 @@
 namespace Cinder.Search;
 
-/// <summary>A geolocated artifact event — EXIF GPS, Wi-Fi, browser geo, IP geolocation.</summary>
+/// <summary>A geolocated artifact event - EXIF GPS, Wi-Fi, browser geo, IP geolocation.</summary>
 public sealed record GeoPoint(
     double Latitude,
     double Longitude,

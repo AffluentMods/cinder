@@ -4,4 +4,7 @@
     <ProjectReference Include="..\Cinder.Sidecar\Cinder.Sidecar.csproj" />
     <ProjectReference Include="..\Cinder.Artifacts\Cinder.Artifacts.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cinder.Core.Tests" />
+  </ItemGroup>
 </Project>

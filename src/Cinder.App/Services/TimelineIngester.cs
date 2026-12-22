@@ -1,20 +1,23 @@
 // =====================================================================================
-// TimelineIngester — walks a triage folder and feeds every parseable artifact into a
+// TimelineIngester - walks a triage folder and feeds every parseable artifact into a
 // SuperTimeline. The result is the canonical Plaso-style cross-source chronology that
 // examiners actually use day-to-day.
 //
 // Recognised sources (auto-detected by extension or filename):
-//   evtx          — Windows event log: TimeCreated per record
-//   prefetch      — .pf files: 8 LastRunTimes per program
-//   lnk           — .lnk shortcuts: AccessedOn / WrittenOn / CreatedOn
-//   ntuser        — NTUSER.DAT: UserAssist last-execution per program
-//   browser       — Chromium/Edge/Firefox History sqlite: per-URL last_visit_time
-//   email         — .eml/.msg/.mbox: Date: header (Received/Sent for .msg), one event per message
-//   recyclebin    — $Recycle.Bin\<SID>\$I*: deletion timestamp + original path
-//   usn / logfile — $UsnJrnl$J change records; $LogFile name events at $FILE_NAME creation
-//   filesystem    — every other file gets its MAC times (creation / write / access)
-//                   tagged as source=fs.* when discovered in a Documents / Desktop / Downloads
-//                   subtree (avoid drowning timeline in OS-binary noise).
+//   evtx - Windows event log: TimeCreated per record
+//   prefetch - .pf files: 8 LastRunTimes per program
+//   lnk - .lnk shortcuts: AccessedOn / WrittenOn / CreatedOn
+//   ntuser - NTUSER.DAT: UserAssist last-execution per program
+//   browser - Chromium/Edge/Firefox History sqlite: per-URL last_visit_time
+//   email - .eml/.msg/.mbox: Date: header (Received/Sent for .msg), one event per message
+//   recyclebin - $Recycle.Bin\<SID>\$I*: deletion timestamp + original path
+//   usn / logfile - $UsnJrnl$J change records; $LogFile name events at $FILE_NAME creation
+//
+// Files of any other kind are not put on the timeline: a triage copy's own file times are
+// usually those of the copying, not of the evidence. The Filesystem tool lists the times
+// recorded inside an image.
+//
+// Whatever could not be read, was damaged or was past a limit goes into IngestStats.Completeness.
 //
 // Each event becomes a row in the existing SuperTimeline so the TimelineToolViewModel
 // histogram + range filters work without any UI change.
@@ -26,6 +29,8 @@ using Cinder.Artifacts;
 using Cinder.Search;
 using Microsoft.Data.Sqlite;
 using MsgReader.Outlook;
+using Cinder.App.ViewModels.Tools;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.Services;
 
@@ -45,10 +50,20 @@ public static class TimelineIngester
         {
             return stats;
         }
+        await IngestFilesAsync(timeline, EvidenceFolder.Files(folder, stats.Completeness, ct), stats, progress, ct).ConfigureAwait(false);
+        return stats;
+    }
 
+    /// <summary>
+    /// The ingest itself, over files a caller has already listed, so a scan that also reads the
+    /// files in other ways walks the evidence once and counts an unread folder once.
+    /// </summary>
+    internal static async Task IngestFilesAsync(
+        SuperTimeline timeline, IEnumerable<string> files, IngestStats stats, IProgress<string>? progress, CancellationToken ct)
+    {
         await Task.Run(() =>
         {
-            foreach (var file in SafeEnumerate(folder, ct))
+            foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
                 var lower = Path.GetFileName(file).ToLowerInvariant();
@@ -110,54 +125,88 @@ public static class TimelineIngester
                 }
             }
             timeline.Sort();
-        }, ct);
-        return stats;
+        }, ct).ConfigureAwait(false);
     }
 
     // ----- Per-source parsers --------------------------------------------------
 
+    /// <summary>Most characters of one event's data put on the timeline. The Event log tool shows all of it.</summary>
+    internal const int MaxEventData = 4_096;
+
     private static void IngestEvtx(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct)
     {
-        using var fs = File.OpenRead(path);
-        var log = new evtx.EventLog(fs);
         var src = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
-        var n = 0;
-        foreach (var rec in log.GetEventRecords())
+        var shortened = 0;
+        try
         {
-            if ((++n & 0x3FF) == 0)
+            foreach (var rec in EventLogText.Read(path, stats.Completeness, ct))
             {
-                ct.ThrowIfCancellationRequested();   // a Security.evtx holds millions of records
+                var what = EventLogText.Description(rec);
+                var data = EventLogText.Data(rec.Payload);
+                if (data.Length > MaxEventData)
+                {
+                    data = data[..MaxEventData] + "…";
+                    shortened++;
+                }
+                var summary = new StringBuilder($"[{rec.Channel}] {rec.Provider} EventID={rec.EventId}");
+                if (what.Length > 0)
+                {
+                    summary.Append(": ").Append(what);
+                }
+                if (data.Length > 0)
+                {
+                    summary.Append(" | ").Append(data);
+                }
+                timeline.Add(new Synth($"evtx.{src}", EventLogText.User(rec) is { Length: > 0 } user ? user : null, rec.TimeCreated, summary.ToString()));
+                stats.Evtx++;
             }
-            var when = rec.TimeCreated;
-            var summary = string.IsNullOrEmpty(rec.MapDescription)
-                ? $"[{rec.Channel}] {rec.Provider} EventID={rec.EventId}"
-                : $"[{rec.Channel}] {rec.Provider} EventID={rec.EventId} — {rec.MapDescription}";
-            timeline.Add(new Synth($"evtx.{src}", rec.UserName, when, summary));
-            stats.Evtx++;
+        }
+        finally
+        {
+            if (shortened > 0)
+            {
+                stats.Completeness.Add(ScanGapKind.LimitReached, Path.GetFileName(path),
+                    $"the data of {shortened:N0} event{(shortened == 1 ? "" : "s")} was cut at {MaxEventData:N0} characters on the timeline; the Event log tool shows it in full");
+            }
         }
     }
+
+    /// <summary>No single journal contributes more than this many events. What is left out is counted and reported.</summary>
+    private const int MaxJournalEvents = 2_000_000;
 
     /// <summary>
     /// Every change-journal record becomes an event. Reason flags are kept in the summary so
     /// "FILE_CREATE" and "FILE_DELETE" are filterable text, and the MFT reference ties the
     /// event to a record even after the file is gone.
     /// </summary>
-    private static void IngestUsnJournal(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct)
+    internal static void IngestUsnJournal(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, int cap = MaxJournalEvents)
     {
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-            var n = 0;
+            // A rolled-over journal on a busy volume can be larger than memory. It is written
+            // oldest first, so when it has to be cut the newest records are the ones to keep.
+            var newest = new Queue<Cinder.Filesystems.UsnRecord>();
+            var dropped = 0;
             // The token goes into the parser: a multi-gigabyte $J must stop when asked, not
             // when its last record has been read.
             foreach (var r in Cinder.Filesystems.UsnJournal.Parse(fs, ct))
             {
                 if (r.Timestamp == DateTimeOffset.MinValue) continue;
+                newest.Enqueue(r);
+                if (newest.Count > cap)
+                {
+                    newest.Dequeue();
+                    dropped++;
+                }
+            }
+            foreach (var r in newest)
+            {
                 timeline.Add(new Synth("ntfs.usn", null, r.Timestamp,
                     $"{r.ReasonText}: {r.FileName} (MFT {r.MftIndex}-{r.MftSequence}, parent {r.ParentMftIndex})"));
                 stats.Usn++;
-                if (++n >= 2_000_000) break;   // a rolled-over journal on a busy volume can be larger than memory
             }
+            stats.SkipMany(dropped, Path.GetFileName(path), $"only the newest {cap:N0} records were added");
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
     }
@@ -166,20 +215,26 @@ public static class TimelineIngester
     /// $LogFile records carry no time of their own; the only clocks in them are the $FILE_NAME
     /// timestamps inside file-record and index-entry payloads. A record that initialises a
     /// file record or adds a directory entry therefore yields one event at that name's
-    /// creation time — "this name existed, with this MFT record, and was created then" — which
+    /// creation time - "this name existed, with this MFT record, and was created then" - which
     /// is the one $LogFile fact that outlives both the MFT record and the USN journal. Stale
     /// (circular-slack) records are included and labelled, since they are why the log is read.
     /// </summary>
-    private static void IngestLogFile(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct)
+    internal static void IngestLogFile(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, int cap = MaxJournalEvents)
     {
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
             var n = 0;
+            var dropped = 0;
             foreach (var r in Cinder.Filesystems.NtfsLogFile.Parse(fs, ct: ct))
             {
                 if (r.FileName is null || r.Created is null) continue;
                 if (r.RedoOp is not (0x02 or 0x0C or 0x0E) && r.UndoOp is not (0x0C or 0x0E)) continue;
+                if (++n > cap)
+                {
+                    dropped++;
+                    continue;
+                }
                 var verb = r.RedoOp switch
                 {
                     0x02 => "file record initialised",
@@ -191,8 +246,8 @@ public static class TimelineIngester
                 timeline.Add(new Synth("ntfs.logfile", null, r.Created.Value,
                     $"{verb}: {r.FileName}{mft}; $FILE_NAME created {r.Created:u}, LSN {r.Lsn}{stale}"));
                 stats.LogFile++;
-                if (++n >= 2_000_000) break;
             }
+            stats.SkipMany(dropped, Path.GetFileName(path), $"only the first {cap:N0} events were added");
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
     }
@@ -206,7 +261,7 @@ public static class TimelineIngester
             var name = pf.Header.ExecutableFilename ?? Path.GetFileNameWithoutExtension(path);
             foreach (var t in pf.LastRunTimes)
             {
-                if (t == DateTimeOffset.MinValue) continue;
+                if (LnkTool.Time(t) is null) continue;   // an empty slot, not a run
                 timeline.Add(new Synth("prefetch", null, t, $"Executed: {name}"));
                 stats.Prefetch++;
             }
@@ -223,15 +278,17 @@ public static class TimelineIngester
             var name = Path.GetFileName(path);
             var target = l.LocalPath ?? l.CommonPath ?? "(target unknown)";
 
-            if (l.Header.TargetCreationDate != DateTimeOffset.MinValue)
-                timeline.Add(new Synth("lnk.created", null, l.Header.TargetCreationDate,
-                    $".lnk target created: {target} (from {name})"));
-            if (l.Header.TargetModificationDate != DateTimeOffset.MinValue)
-                timeline.Add(new Synth("lnk.modified", null, l.Header.TargetModificationDate,
-                    $".lnk target modified: {target} (from {name})"));
-            if (l.Header.TargetLastAccessedDate != DateTimeOffset.MinValue)
-                timeline.Add(new Synth("lnk.accessed", null, l.Header.TargetLastAccessedDate,
-                    $".lnk target accessed: {target} (from {name})"));
+            // An unset header time is stored as zero, which reads as 1601: not an event.
+            void Add(string source, DateTimeOffset when, string what)
+            {
+                if (LnkTool.Time(when) is { } t)
+                {
+                    timeline.Add(new Synth(source, null, t, $".lnk target {what}: {target} (from {name})"));
+                }
+            }
+            Add("lnk.created", l.Header.TargetCreationDate, "created");
+            Add("lnk.modified", l.Header.TargetModificationDate, "modified");
+            Add("lnk.accessed", l.Header.TargetLastAccessedDate, "accessed");
             stats.Lnk++;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
@@ -241,8 +298,9 @@ public static class TimelineIngester
     {
         try
         {
-            var hive = new global::Registry.RegistryHive(path) { RecoverDeleted = false };
-            hive.ParseHive();
+            var opened = HiveReader.Load(path);
+            opened.AddGapsTo(stats.Completeness, path);
+            var hive = opened.Hive;
             var ua = hive.GetKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist");
             if (ua is null) return;
             foreach (var guidSub in ua.SubKeys)
@@ -263,112 +321,40 @@ public static class TimelineIngester
     }
 
     /// <summary>
-    /// Reads URL visits from a Chromium-family <c>History</c> or a Firefox <c>places.sqlite</c>.
-    ///
-    /// <para>The database is copied to a private staging directory first, together with its
-    /// write-ahead log: a browser that was running (or was killed) leaves its most recent
-    /// visits in <c>-wal</c>, and reading the main file alone silently drops exactly the
-    /// activity closest to the incident. SQLite never opens the evidence file itself. The
-    /// staging directory holds a copy of evidence, so it is removed before this returns — which
-    /// is why the connection is unpooled: a pooled connection keeps the file open after
-    /// Dispose and the delete fails.</para>
+    /// Reads URL visits from a Chromium-family <c>History</c> or a Firefox <c>places.sqlite</c>,
+    /// through the same private copy and the same reader as the Browser history tool, so the two
+    /// cannot disagree about a file.
     /// </summary>
     internal static void IngestBrowserHistory(
-        SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, string? stagingRoot = null)
+        SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, string? stagingRoot = null,
+        int limit = BrowserHistoryTool.PerDatabaseLimit)
     {
-        var stagingDir = Path.Combine(stagingRoot ?? Path.GetTempPath(), $"cinder-history-{Guid.NewGuid():N}");
+        var name = Path.GetFileName(path);
         try
         {
-            Directory.CreateDirectory(stagingDir);
-            var staged = Path.Combine(stagingDir, "history.sqlite");
-            File.Copy(path, staged, overwrite: true);
-            if (File.Exists(path + "-wal"))
+            using var staged = new StagedDatabase(path, stats.Completeness, stagingRoot);
+            var more = BrowserHistoryTool.ReadVisits(staged, limit, ct, visit =>
             {
-                try
-                {
-                    File.Copy(path + "-wal", staged + "-wal", overwrite: true);
-                    // The shared-memory index travels with the log when it can be read. It is
-                    // derived from the log (SQLite rebuilds it on open), so a live browser
-                    // holding it locked is no reason to give up on the log itself.
-                    if (File.Exists(path + "-shm"))
-                    {
-                        try
-                        {
-                            File.Copy(path + "-shm", staged + "-shm", overwrite: true);
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                        {
-                            File.Delete(staged + "-shm");
-                        }
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    File.Delete(staged + "-wal");
-                    stats.Skip($"{Path.GetFileName(path)}: its write-ahead log could not be copied ({ex.Message}); the most recent visits may be missing");
-                }
-            }
-
-            // Read-write on the copy (never on the evidence) so SQLite can replay the WAL.
-            var connectionString = new SqliteConnectionStringBuilder
-            {
-                DataSource = staged,
-                Mode = SqliteOpenMode.ReadWrite,
-                Pooling = false,
-            }.ToString();
-            using var c = new SqliteConnection(connectionString);
-            c.Open();
-            string? sql;
-            // Chromium-family: urls(last_visit_time microseconds since 1601-01-01) + visits
-            using (var cmd = c.CreateCommand())
-            {
-                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='urls'";
-                sql = cmd.ExecuteScalar() as string;
-            }
-            using var query = c.CreateCommand();
-            query.CommandText = sql is not null
-                ? "SELECT url, title, last_visit_time FROM urls WHERE last_visit_time>0 ORDER BY last_visit_time DESC LIMIT 50000"
-                // Firefox: moz_places (last_visit_date microseconds Unix epoch)
-                : "SELECT url, title, last_visit_date FROM moz_places WHERE last_visit_date IS NOT NULL ORDER BY last_visit_date DESC LIMIT 50000";
-            using var r = query.ExecuteReader();
-            var n = 0;
-            while (r.Read())
-            {
-                if ((++n & 0x3FF) == 0)
-                {
-                    ct.ThrowIfCancellationRequested();
-                }
-                var url = r.IsDBNull(0) ? "" : r.GetString(0);
-                var title = r.IsDBNull(1) ? "" : r.GetString(1);
-                var raw = r.GetInt64(2);
                 // One row with a nonsense timestamp must cost one row, not the rest of the file.
-                var when = sql is not null ? FromWebKitMicroseconds(raw) : FromUnixMicroseconds(raw);
-                if (when is null)
+                if (visit.RawTime == 0)
                 {
-                    stats.Skip($"{Path.GetFileName(path)}: visit to {url} has an out-of-range timestamp ({raw})");
-                    continue;
+                    return;   // an address that was never visited, such as a bookmark
                 }
-                timeline.Add(new Synth("browser.history", null, when.Value,
-                    string.IsNullOrEmpty(title) ? url : $"{title} — {url}"));
+                if (visit.LastVisit is not { } when)
+                {
+                    stats.Skip($"{name}: visit to {visit.Url} has an out-of-range timestamp ({visit.RawTime})", path);
+                    return;
+                }
+                timeline.Add(new Synth("browser.history", null, when,
+                    string.IsNullOrEmpty(visit.Title) ? visit.Url : $"{visit.Title} - {visit.Url}"));
                 stats.Browser++;
+            });
+            if (more)
+            {
+                stats.Completeness.Add(ScanGapKind.LimitReached, path, $"holds more than {limit:N0} addresses; only the most recent {limit:N0} were read");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
-        finally
-        {
-            try
-            {
-                if (Directory.Exists(stagingDir))
-                {
-                    Directory.Delete(stagingDir, recursive: true);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // A copy of evidence left behind is worth a line in the summary, not silence.
-                stats.Fail(stagingDir, new IOException("staged browser database could not be removed: " + ex.Message));
-            }
-        }
     }
 
     /// <summary>How much of an .eml is read to find its headers. Bodies and attachments are not loaded.</summary>
@@ -414,7 +400,7 @@ public static class TimelineIngester
                         headers.GetValueOrDefault("Date"), headers.GetValueOrDefault("From"), headers.GetValueOrDefault("Subject"));
                     if (++n >= MaxMessagesPerMailbox)
                     {
-                        stats.Skip($"{Path.GetFileName(path)}: stopped after {MaxMessagesPerMailbox:N0} messages");
+                        stats.Completeness.Add(ScanGapKind.LimitReached, Path.GetFileName(path), $"stopped after the first {MaxMessagesPerMailbox:N0} messages");
                         break;
                     }
                 }
@@ -510,8 +496,8 @@ public static class TimelineIngester
     /// <summary>
     /// Parses a mail <c>Date:</c> value. Handles what real headers contain and
     /// <see cref="DateTimeOffset.TryParse(string, IFormatProvider, DateTimeStyles, out DateTimeOffset)"/>
-    /// alone does not: a trailing comment — <c>Tue, 3 Jun 2025 10:00:00 +0000 (UTC)</c> is what
-    /// most mail servers write — and the obsolete named zones.
+    /// alone does not: a trailing comment - <c>Tue, 3 Jun 2025 10:00:00 +0000 (UTC)</c> is what
+    /// most mail servers write - and the obsolete named zones.
     /// </summary>
     internal static DateTimeOffset? ParseMailDate(string? value)
     {
@@ -562,32 +548,11 @@ public static class TimelineIngester
     {
         try
         {
-            // $I files are a few hundred bytes. Anything large with that name is not one, and
-            // is not read into memory to find that out.
-            if (new FileInfo(path).Length > 64 * 1024)
+            var (origPath, _, deleted) = RecycleBinTool.ReadIFile(path);
+            if (deleted is not { } when)
             {
-                stats.Skip($"{Path.GetFileName(path)}: too large to be a Recycle Bin index record");
+                stats.Skip($"{Path.GetFileName(path)}: deletion time is out of range", path);
                 return;
-            }
-            var data = File.ReadAllBytes(path);
-            if (data.Length < 24) return;
-            var version = BitConverter.ToInt64(data, 0);
-            if (FromFileTime(BitConverter.ToInt64(data, 16)) is not { } when)
-            {
-                stats.Skip($"{Path.GetFileName(path)}: deletion time is out of range");
-                return;
-            }
-            string origPath;
-            if (version == 2 && data.Length >= 28)
-            {
-                var nameChars = BitConverter.ToInt32(data, 24);
-                var byteCount = (int)Math.Clamp((long)nameChars * 2, 0, data.Length - 28);
-                origPath = Encoding.Unicode.GetString(data, 28, byteCount).TrimEnd('\0');
-            }
-            else
-            {
-                var end = Math.Min(data.Length, 24 + 520);
-                origPath = Encoding.Unicode.GetString(data, 24, end - 24).TrimEnd('\0');
             }
             // Owning user SID from the parent folder name (S-1-5-21-...)
             var sid = Path.GetFileName(Path.GetDirectoryName(path) ?? "");
@@ -627,32 +592,13 @@ public static class TimelineIngester
     /// the FILETIME at offset 60). Null when the entry has never been run or the data is short.
     ///
     /// <para>The only bounds are "not zero" and "representable". An earlier upper bound of
-    /// 9,999,999,999,999,999 sat a factor of ten below every FILETIME since 1632 — today's are
-    /// about 1.3 × 10^17 — so it rejected every real entry and this source produced nothing.</para>
+    /// 9,999,999,999,999,999 sat a factor of ten below every FILETIME since 1632 - today's are
+    /// about 1.3 × 10^17 - so it rejected every real entry and this source produced nothing.</para>
     /// </summary>
     internal static DateTimeOffset? UserAssistLastRun(byte[]? data) =>
         data is { Length: >= 68 } ? FromFileTime(BitConverter.ToInt64(data, 60)) : null;
 
     // ----- Helpers -------------------------------------------------------------
-
-    private static IEnumerable<string> SafeEnumerate(string root, CancellationToken ct)
-    {
-        var stack = new Stack<string>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dir = stack.Pop();
-            IEnumerable<string> sub;
-            try { sub = Directory.EnumerateDirectories(dir); }
-            catch { continue; }
-            foreach (var s in sub) stack.Push(s);
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir); }
-            catch { continue; }
-            foreach (var f in files) yield return f;
-        }
-    }
 
     private static string Rot13(string s)
     {
@@ -683,9 +629,15 @@ public sealed class IngestStats
     public int Errors;
     public string? LastError;
 
+    /// <summary>Everything the ingest passed over: unread folders and files, damage, and limits.</summary>
+    public ScanCompleteness Completeness { get; } = new();
+
+    /// <summary>Files the caller has already recorded as unread, so they are not counted a second time.</summary>
+    internal IReadOnlySet<string>? KnownUnread { get; init; }
+
     /// <summary>
-    /// Records that were read but could not be put on the timeline — a message with no usable
-    /// date, a visit with an impossible timestamp, a mailbox cut off at the cap. They are not
+    /// Records that were read but could not be put on the timeline - a message with no usable
+    /// date, a visit with an impossible timestamp. They are not
     /// errors (the file parsed), but the examiner must be told the timeline is short by this many.
     /// </summary>
     public int Skipped;
@@ -694,16 +646,37 @@ public sealed class IngestStats
     public int Total =>
         Evtx + Prefetch + Lnk + UserAssist + Browser + Email + RecycleBin + Usn + LogFile;
 
-    internal void Skip(string reason)
+    /// <param name="reason">Why the record is not on the timeline.</param>
+    /// <param name="damagedIn">The file, when the reason is a value that cannot be right rather than one that is absent.</param>
+    internal void Skip(string reason, string? damagedIn = null)
     {
         Skipped++;
         LastSkipReason = reason;
+        if (damagedIn is not null)
+        {
+            Completeness.Add(ScanGapKind.Damaged, damagedIn, reason);
+        }
+    }
+
+    /// <summary>Records of one file that a limit left out.</summary>
+    internal void SkipMany(int count, string file, string reason)
+    {
+        if (count > 0)
+        {
+            Skipped += count;
+            LastSkipReason = $"{file}: {reason}";
+            Completeness.Add(ScanGapKind.LimitReached, file, $"{reason}, {count:N0} were not");
+        }
     }
 
     internal void Fail(string path, Exception ex)
     {
         Errors++;
         LastError = $"{Path.GetFileName(path)}: {ex.Message}";
+        if (KnownUnread?.Contains(path) != true)
+        {
+            Completeness.Add(ScanGapKind.UnreadFile, path, ex.Message);
+        }
     }
 
     public override string ToString()

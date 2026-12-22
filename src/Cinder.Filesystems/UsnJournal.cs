@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Cinder.Core.Evidence;
 using DiscUtils.Ntfs;
 using DiscUtils.Streams;
 
@@ -24,7 +25,7 @@ public sealed record UsnRecord(
 }
 
 /// <summary>
-/// Parser for the NTFS change journal (<c>$Extend\$UsnJrnl:$J</c>) — USN_RECORD_V2 and V3.
+/// Parser for the NTFS change journal (<c>$Extend\$UsnJrnl:$J</c>) - USN_RECORD_V2 and V3.
 /// Every create, delete, rename, write and attribute change on the volume for as long as the
 /// journal has been retained, with the file's MFT reference so the entry can be tied to an
 /// $MFT record even after the file is gone. This is the single most-used NTFS artifact in
@@ -32,7 +33,7 @@ public sealed record UsnRecord(
 ///
 /// <para>Input is attacker-controlled bytes, so record lengths are sanity-checked and the parser
 /// resynchronises on anything implausible rather than trusting a length field into an
-/// allocation. <c>$J</c> is sparse — its leading region is typically gigabytes of nothing — so
+/// allocation. <c>$J</c> is sparse - its leading region is typically gigabytes of nothing - so
 /// when the source is a <see cref="SparseStream"/> the allocated extents are read and the rest
 /// skipped.</para>
 /// </summary>
@@ -40,10 +41,14 @@ public static class UsnJournal
 {
     private const int V2HeaderLength = 60;
     private const int V3HeaderLength = 76;
+    private const int V4HeaderLength = 64;
     private const int MinRecordLength = V2HeaderLength;
     private const int MaxRecordLength = 4096;
 
-    /// <summary>Opens <c>$Extend\$UsnJrnl:$J</c> on an NTFS volume, or null if the volume has no journal.</summary>
+    /// <summary>
+    /// Opens <c>$Extend\$UsnJrnl:$J</c> on an NTFS volume, or null if the volume has no journal.
+    /// A journal that is there but cannot be read throws: "damaged" is not "none".
+    /// </summary>
 #pragma warning disable CA1416 // read-only; see DiscUtilsWalker for the rationale
     public static Stream? Open(NtfsFileSystem fs)
     {
@@ -55,14 +60,23 @@ public static class UsnJournal
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
-        catch (IOException) { return null; }
     }
 #pragma warning restore CA1416
 
     /// <summary>Parses records from a <c>$J</c> stream (an extracted <c>$J</c> file works the same way).</summary>
-    public static IEnumerable<UsnRecord> Parse(Stream journal, CancellationToken ct = default)
+    public static IEnumerable<UsnRecord> Parse(Stream journal, CancellationToken ct = default) =>
+        Parse(journal, null, ct);
+
+    /// <summary>
+    /// As <see cref="Parse(Stream, CancellationToken)"/>, and records in
+    /// <paramref name="completeness"/> how many places held something that was not a readable record.
+    /// </summary>
+    public static IEnumerable<UsnRecord> Parse(Stream journal, ScanCompleteness? completeness, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(journal);
+
+        long damaged = 0;
+        var inDamage = false;   // a run of bad bytes is one damaged place, not one per 8 bytes
 
         // One window buffer for the whole parse: a fragmented $J can have thousands of extents,
         // and a megabyte per extent is allocation the input should not be able to drive.
@@ -124,11 +138,13 @@ public static class UsnJournal
                         // Zero padding to the next page. Skip to the next 8-byte boundary and keep
                         // going; a long zero run just advances quickly.
                         consumed += 8;
+                        inDamage = false;
                         continue;
                     }
                     if (recordLength < MinRecordLength || recordLength > MaxRecordLength || (recordLength & 7) != 0)
                     {
-                        consumed += 8;   // implausible — resynchronise
+                        consumed += 8;   // implausible, so resynchronise
+                        Damage();
                         continue;
                     }
                     if (recordLength > span.Length)
@@ -143,14 +159,28 @@ public static class UsnJournal
                         // any other implausible length and resynchronise, so whatever real
                         // records follow inside the claimed extent are still found.
                         consumed += 8;
+                        Damage();
                         continue;
                     }
 
                     if (TryParseRecord(span[..recordLength], out var record))
                     {
+                        inDamage = false;
+                        consumed += recordLength;
                         yield return record;
+                        continue;
                     }
-                    consumed += recordLength;
+                    if (IsRangeRecord(span[..recordLength]))
+                    {
+                        inDamage = false;
+                        consumed += recordLength;
+                        continue;
+                    }
+
+                    // The length looked right but the rest did not, so the length is not to be
+                    // believed either: stepping over it could skip up to 4 KiB of real records.
+                    consumed += 8;
+                    Damage();
                 }
 
                 // Slide the unconsumed tail down and refill.
@@ -165,14 +195,37 @@ public static class UsnJournal
                 // With nothing more to read, the scan above ran until fewer than 8 bytes were
                 // left, so this is the end of the region. Otherwise the leftover is shorter
                 // than one record (<= 4096 bytes) and the next pass must refill, which either
-                // adds bytes or sets `exhausted` — the loop cannot repeat a state.
+                // adds bytes or sets `exhausted` - the loop cannot repeat a state.
                 if (exhausted)
                 {
                     break;
                 }
             }
         }
+
+        if (damaged > 0)
+        {
+            completeness?.Add(ScanGapKind.Damaged, "change journal", "bytes that are not a readable record were stepped over", damaged);
+        }
+
+        void Damage()
+        {
+            if (!inDamage)
+            {
+                damaged++;
+                inDamage = true;
+            }
+        }
     }
+
+    /// <summary>
+    /// True for a well-formed USN_RECORD_V4. Those only list which byte ranges of a file changed
+    /// (no name, no time), so they are passed over without being called damaged.
+    /// </summary>
+    private static bool IsRangeRecord(ReadOnlySpan<byte> r) =>
+        r.Length >= V4HeaderLength
+        && BinaryPrimitives.ReadUInt16LittleEndian(r[4..]) == 4
+        && V4HeaderLength + BinaryPrimitives.ReadUInt16LittleEndian(r[60..]) * BinaryPrimitives.ReadUInt16LittleEndian(r[62..]) <= r.Length;
 
     /// <summary>Allocated extents of a sparse <c>$J</c>; the whole stream otherwise.</summary>
     private static IEnumerable<(long Start, long Length)> DataRegions(Stream s)

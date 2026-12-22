@@ -9,12 +9,12 @@ using Avalonia.Data;
 namespace Cinder.App.Controls;
 
 /// <summary>
-/// <c>c:AutoColumns.FromFirstItem="True"</c> on a <see cref="DataGrid"/>: builds its columns from
+/// <c>c:AutoColumns.FromFirstItem="True"</c> on a <c>DataGrid</c>: builds its columns from
 /// the runtime type of the first row, and rebuilds them when that type changes.
 ///
 /// <para>Why this exists: the parser tools emit anonymous objects into an
 /// <c>ObservableCollection&lt;object&gt;</c>. DataGrid's own <c>AutoGenerateColumns</c> reflects
-/// over the collection's element type — <see cref="object"/>, which has no properties — so it
+/// over the collection's element type - <see cref="object"/>, which has no properties - so it
 /// generated zero columns, and every parser showed an empty grid above a non-zero row count.</para>
 /// </summary>
 public static class AutoColumns
@@ -50,6 +50,8 @@ public static class AutoColumns
     {
         private INotifyCollectionChanged? _watched;
         private Type? _builtFor;
+
+        public Type? RowType => _builtFor;
 
         public void Attach()
         {
@@ -114,14 +116,19 @@ public static class AutoColumns
                 {
                     continue;
                 }
-                var column = new DataGridTextColumn
+                var quantity = IsQuantity(p);
+                var column = quantity ? new NumberColumn() : new DataGridTextColumn();
+                column.Header = Humanize(p.Name);
+                column.Binding = new Binding(p.Name)
                 {
-                    Header = Humanize(p.Name),
-                    Binding = new Binding(p.Name) { Mode = BindingMode.OneWay },
-                    IsReadOnly = true,
-                    CanUserSort = true,
-                    FontSize = 12.5,
+                    Mode = BindingMode.OneWay,
+                    StringFormat = quantity ? "{0:N0}" : null,
                 };
+                column.IsReadOnly = true;
+                column.CanUserSort = true;
+                column.FontSize = 12.5;
+                column.Tag = p.Name;
+                column.IsVisible = !(Hidden.TryGetValue(type, out var hidden) && hidden.Contains(p.Name));
                 // Numbers, times and identifiers read and compare better in a fixed-width face.
                 if (IsTechnical(p))
                 {
@@ -129,6 +136,54 @@ public static class AutoColumns
                 }
                 grid.Columns.Add(column);
             }
+        }
+    }
+
+    /// <summary>Columns the examiner turned off, by row type. Kept for the session only.</summary>
+    private static readonly Dictionary<Type, HashSet<string>> Hidden = [];
+
+    /// <summary>Shows or hides a column, and remembers it for the next grid of the same kind of row.</summary>
+    public static void SetVisible(DataGrid grid, DataGridColumn column, bool visible)
+    {
+        column.IsVisible = visible;
+        if (column.Tag is string name && grid.GetValue(StateProperty)?.RowType is { } type)
+        {
+            if (!Hidden.TryGetValue(type, out var hidden))
+            {
+                Hidden[type] = hidden = new(StringComparer.Ordinal);
+            }
+            _ = visible ? hidden.Remove(name) : hidden.Add(name);
+        }
+    }
+
+    /// <summary>
+    /// A size or a count: something you compare by magnitude, so it is right aligned with digit
+    /// grouping. Record numbers, ports, offsets and process IDs are integers too, but they are
+    /// names, and "4,624" is not how anyone writes an event ID.
+    /// </summary>
+    internal static bool IsQuantity(PropertyInfo p)
+    {
+        var t = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+        if (t != typeof(int) && t != typeof(long) && t != typeof(uint) && t != typeof(ulong))
+        {
+            return false;
+        }
+        var n = p.Name.ToLowerInvariant();
+        return n is "length" or "hits" or "entries" or "visits" or "packets"
+            || n.EndsWith("size", StringComparison.Ordinal) || n.EndsWith("bytes", StringComparison.Ordinal)
+            || n.EndsWith("count", StringComparison.Ordinal) || n.StartsWith("bytes", StringComparison.Ordinal);
+    }
+
+    private sealed class NumberColumn : DataGridTextColumn
+    {
+        protected override Control GenerateElement(DataGridCell cell, object dataItem)
+        {
+            var element = base.GenerateElement(cell, dataItem);
+            if (element is TextBlock text)
+            {
+                text.TextAlignment = Avalonia.Media.TextAlignment.Right;
+            }
+            return element;
         }
     }
 

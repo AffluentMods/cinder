@@ -4,7 +4,9 @@
     <PackageReference Include="Lucene.Net.Analysis.Common" />
     <PackageReference Include="Lucene.Net.QueryParser" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
-    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cinder.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Cinder.Core\Cinder.Core.csproj" />

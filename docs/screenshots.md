@@ -1,6 +1,6 @@
 # Screenshot capture protocol
 
-The README shows four screenshots. This is how they are taken so they look
+The README shows six screenshots. This is how they are taken so they look
 consistent, and so nothing in them can come back to bite the project.
 
 ## Hard rules
@@ -9,11 +9,11 @@ consistent, and so nothing in them can come back to bite the project.
    generated yourself, or a public test corpus with a licence that permits
    redistribution (NIST CFReDS, Digital Corpora). If you cannot say where a byte
    in the frame came from, do not publish the frame.
-2. **No personal data in the chrome either** — check the window title, the
+2. **No personal data in the chrome either**: check the window title, the
    recents list, the path bar, and the case name. The recents list is the one
    people forget; it persists across runs and will happily show
    `C:\Users\<your-name>\Cases\real-client-matter`.
-3. **No API keys, tokens, or provider names** in the AI copilot panel.
+3. **No API keys, tokens, or provider names** in the assistant dock or on the Settings page.
 
 ## Setup
 
@@ -24,7 +24,7 @@ consistent, and so nothing in them can come back to bite the project.
   for.
 - **Scaling:** capture on a display scaled to 150 % or 200 % and downscale to 1600px
   wide, so the text edges stay crisp on high-density displays.
-- **Format:** PNG. Strip metadata before committing — `exiftool -all= *.png`.
+- **Format:** PNG. Strip metadata before committing - `exiftool -all= *.png`.
   A screenshot carries the capturing machine's details otherwise.
 
 ## The six shots
@@ -107,7 +107,7 @@ The offsets in the hex shot are for this fixture: `0xD7C50` is the creation time
 they will move.
 
 `--shot` on its own (without `--hold`) writes an off-screen render of the same window to the
-given file. That is what the review contact sheets are made from, and it works anywhere,
-including without a display scale. Use it at `--scale 1` only: at other scales the
+given file. The 0.3.0 screenshots were made that way, with `--scale 1` and without `--hold`: it
+puts nothing on your desktop, works anywhere, and is already 1600 wide. Use it at `--scale 1` only: at other scales the
 off-screen renderer misplaces the content of anything with a drop shadow (the command
 palette, the help panel), which the real window does not do.

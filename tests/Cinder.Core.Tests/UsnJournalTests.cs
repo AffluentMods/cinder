@@ -110,6 +110,36 @@ public sealed class UsnJournalTests
     }
 
     [Fact]
+    public void A_bad_record_with_a_believable_length_does_not_take_the_next_ones_with_it()
+    {
+        // "Version 9, 4,096 bytes": the length passes every check, the rest is nonsense. Stepping
+        // over the claimed length skipped every real record inside it.
+        var bad = new byte[16];
+        BinaryPrimitives.WriteInt32LittleEndian(bad, 4096);
+        BinaryPrimitives.WriteUInt16LittleEndian(bad.AsSpan(4), 9);
+        var good = Enumerable.Range(0, 60).Select(i => Record(2, Ref(i + 1, 1), Ref(5, 1), i, T0, 0x100, 0x20, $"file-{i:D2}.txt"));
+        var completeness = new Cinder.Core.Evidence.ScanCompleteness();
+
+        var records = UsnJournal.Parse(new MemoryStream(Concat([bad, .. good])), completeness).ToList();
+
+        records.Should().HaveCount(60);
+        completeness.Count(Cinder.Core.Evidence.ScanGapKind.Damaged).Should().Be(1, "one bad place, however many bytes it covers");
+    }
+
+    [Fact]
+    public void A_clean_journal_and_its_range_records_leave_nothing_to_report()
+    {
+        var v4 = Record(2, Ref(3, 1), Ref(5, 1), 3, T0, 0x100, 0x20, "x");
+        BinaryPrimitives.WriteUInt16LittleEndian(v4.AsSpan(4), 4);
+        var completeness = new Cinder.Core.Evidence.ScanCompleteness();
+
+        UsnJournal.Parse(new MemoryStream(Concat(Record(2, Ref(1, 1), Ref(5, 1), 1, T0, 0x100, 0x20, "a.txt"), new byte[64], v4)), completeness)
+            .Should().ContainSingle();
+
+        completeness.HasNotes.Should().BeFalse();
+    }
+
+    [Fact]
     public void Reason_text_lists_unknown_bits_in_hex()
     {
         UsnJournal.DescribeReason(0x00000100 | 0x40000000).Should().Be("FILE_CREATE|0x40000000");
@@ -202,8 +232,8 @@ public sealed class UsnJournalTests
     public Task A_v3_record_shorter_than_the_v3_header_is_skipped_and_parsing_continues(int claimedLength) => Task.Run(() =>
     {
         // A V3 header is 76 bytes. A record that says "V3, 64 bytes" passed the V2-sized length
-        // check and was then read past its end, which threw and — because every caller treats
-        // an exception as "unreadable volume" — silently dropped the rest of the journal.
+        // check and was then read past its end, which threw and - because every caller treats
+        // an exception as "unreadable volume" - silently dropped the rest of the journal.
         var before = Record(2, Ref(1, 1), Ref(5, 1), 1, T0, 0x100, 0x20, "before.txt");
         var shortV3 = new byte[claimedLength];
         BinaryPrimitives.WriteInt32LittleEndian(shortV3, claimedLength);

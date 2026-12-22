@@ -11,14 +11,27 @@ public sealed record CinderSettings
     public bool VimModeInHex { get; init; } = false;
     public bool RespectReduceMotion { get; init; } = true;
     /// <summary>
-    /// Not read by anything. Cinder never checks for updates on its own — the only check is the
-    /// "Check for updates" command, run by hand — so there is nothing for this to switch. It is
+    /// Not read by anything. Cinder never checks for updates on its own - the only check is the
+    /// "Check for updates" command, run by hand - so there is nothing for this to switch. It is
     /// kept so that settings files written by earlier builds round-trip unchanged.
     /// </summary>
     public bool CheckForUpdates { get; init; } = true;
     public string? PythonExecutable { get; init; }
     public string? ParsersDirectory { get; init; }
     public Dictionary<string, string> AiProvider { get; init; } = new();   // id, model, endpoint, …
+    public bool AiLocalOnly { get; init; }
+
+    /// <summary>Added by the examiner to the assistant's own instructions. Applies to new conversations.</summary>
+    public string? AiInstructions { get; init; }
+
+    /// <summary>How long an AI server may stay silent before Cinder gives up. A local model can take minutes to load.</summary>
+    public int AiIdleMinutes { get; init; } = 5;
+
+    /// <summary>Context window to ask an Ollama server for.</summary>
+    public int AiContextTokens { get; init; } = 16_384;
+
+    public bool McpEnabled { get; init; }
+    public int McpPort { get; init; } = 47821;
     public Dictionary<string, string> CloudClientIds { get; init; } = new(); // provider → OAuth client id
     public List<string> EnabledPlugins { get; init; } = new();
 
@@ -27,7 +40,7 @@ public sealed record CinderSettings
 
     /// <summary>
     /// Hash every file during filesystem enumeration and look it up in <see cref="HashSetDatabase"/>,
-    /// adding SHA-1 and a Known / Notable / Unknown verdict per row. Off by default — it reads
+    /// adding SHA-1 and a Known / Notable / Unknown verdict per row. Off by default - it reads
     /// every file on the volume.
     /// </summary>
     public bool HashFilesOnEnumerate { get; init; }
@@ -46,8 +59,11 @@ public sealed record CinderSettings
 public sealed class SettingsStore
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    /// <summary>Settings keys whose values are encrypted at rest before being written.</summary>
-    private static readonly string[] SecretAiKeys = [ApiKeyName, "ApiKey", "api_key"];
+    /// <summary>
+    /// The one key earlier builds kept, in the spellings they used. It is moved to the provider
+    /// that was selected at the time.
+    /// </summary>
+    private static readonly string[] LegacyApiKeys = ["apiKey", "ApiKey", "api_key"];
 
     /// <summary>Marker prefix on values that have been DPAPI-encrypted by Cinder.</summary>
     public const string EncryptedPrefix = "enc::";
@@ -61,11 +77,35 @@ public sealed class SettingsStore
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_path)!);
     }
 
-    /// <summary>The spelling every reader in the app uses for the AI provider's API key.</summary>
-    public const string ApiKeyName = "apiKey";
+    /// <summary>
+    /// Opens the examiner's own settings. Replaced by the screenshot harness and the tests, so
+    /// neither can read or write the real file.
+    /// </summary>
+    public static Func<SettingsStore> OpenDefault { get; set; } = () => new SettingsStore();
+
+    private const string ApiKeyPrefix = "apiKey:";
 
     /// <summary>
-    /// The settings on disk, or defaults when there are none — or when the file cannot be read.
+    /// Where a provider's API key is kept. Each provider has its own: with a single shared key,
+    /// changing provider sent one company's key to another.
+    /// </summary>
+    public static string ApiKeyFor(string providerId) => ApiKeyPrefix + providerId.ToLowerInvariant();
+
+    /// <summary>The saved key for a provider, or null when there is none that this account can read.</summary>
+    public static string? GetApiKey(CinderSettings settings, string providerId) =>
+        settings.AiProvider.GetValueOrDefault(ApiKeyFor(providerId)) is { Length: > 0 } key && !IsUnreadableKey(key) ? key : null;
+
+    /// <summary>
+    /// True when a key is saved but was encrypted by another account or computer. It is kept as
+    /// it is, so opening the file in the wrong place does not destroy it.
+    /// </summary>
+    public static bool HasUnreadableApiKey(CinderSettings settings, string providerId) =>
+        IsUnreadableKey(settings.AiProvider.GetValueOrDefault(ApiKeyFor(providerId)));
+
+    private static bool IsUnreadableKey(string? value) => value?.StartsWith(EncryptedPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// The settings on disk, or defaults when there are none - or when the file cannot be read.
     /// Callers that are about to write should use <see cref="TryLoad"/> (or just call
     /// <see cref="Save"/>, which refuses to replace a file it cannot read).
     /// </summary>
@@ -73,7 +113,7 @@ public sealed class SettingsStore
 
     /// <summary>
     /// Reads the settings file. Returns true with defaults when there is no file (or an empty
-    /// one) — nothing has been saved yet. Returns false, with the reason, when a file exists
+    /// one) - nothing has been saved yet. Returns false, with the reason, when a file exists
     /// but could not be read or parsed: in that case <paramref name="settings"/> is defaults
     /// that say nothing about what the examiner had configured, and must not be written back.
     /// </summary>
@@ -95,8 +135,17 @@ public sealed class SettingsStore
             var loaded = JsonSerializer.Deserialize<CinderSettings>(text) ?? new CinderSettings();
             // Decrypt any AI-provider secrets on load. We mutate the dictionary in place so the
             // rest of the app never sees the ciphertext form.
+            // A hand-edited file can hold "null" where a list belongs.
+            loaded = loaded with
+            {
+                Theme = loaded.Theme ?? "Dark",
+                Density = loaded.Density ?? "Comfortable",
+                AiProvider = (loaded.AiProvider ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => p.Value),
+                CloudClientIds = (loaded.CloudClientIds ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => p.Value),
+                EnabledPlugins = [.. (loaded.EnabledPlugins ?? []).Where(p => p is not null)],
+            };
+            MoveLegacyApiKey(loaded.AiProvider);
             DecryptSecrets(loaded.AiProvider);
-            NormalizeApiKey(loaded.AiProvider);
             settings = loaded;
             return true;
         }
@@ -108,9 +157,12 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>Raised after settings are saved to disk so live services (AI, MCP) reload without restart.</summary>
+    public static event Action<CinderSettings>? SettingsSaved;
+
     /// <summary>
-    /// Writes the settings, atomically. Throws <see cref="SettingsUnreadableException"/> —
-    /// without touching the file — when a settings file exists but cannot be read: saving then
+    /// Writes the settings, atomically. Throws <see cref="SettingsUnreadableException"/> -
+    /// without touching the file - when a settings file exists but cannot be read: saving then
     /// would replace whatever the examiner had configured (API key, hash-set database,
     /// timestamp authority) with defaults plus one change, and they would never be told.
     /// </summary>
@@ -119,7 +171,7 @@ public sealed class SettingsStore
         ArgumentNullException.ThrowIfNull(settings);
         if (!TryLoad(out _, out var error))
         {
-            throw new SettingsUnreadableException(_path, error ?? "unknown error");
+            throw new SettingsUnreadableException(_storePathOrDefault(), error ?? "unknown error");
         }
 
         // Round-trip through a copy so we don't mutate the caller's dictionary when we encrypt.
@@ -127,37 +179,27 @@ public sealed class SettingsStore
         {
             AiProvider = new Dictionary<string, string>(settings.AiProvider),
         };
-        NormalizeApiKey(safe.AiProvider);
+        MoveLegacyApiKey(safe.AiProvider);
         EncryptSecrets(safe.AiProvider);
         // The file holds the AI provider API key, so on Unix it is created owner-only. On
         // Windows it already sits under %LOCALAPPDATA%, which is user-scoped by ACL.
         AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(safe, Json), ownerOnly: true);
+        SettingsSaved?.Invoke(settings);
     }
 
-    /// <summary>
-    /// Earlier builds saved the key as "api_key" while the AI tool read "apiKey", so a saved key
-    /// never loaded. Whatever spelling a file uses, the app sees (and writes) exactly one.
-    /// </summary>
-    private static void NormalizeApiKey(IDictionary<string, string> ai)
+    private string _storePathOrDefault() => _path;
+
+    /// <summary>Gives a key saved by an earlier build to the provider that was selected with it.</summary>
+    private static void MoveLegacyApiKey(Dictionary<string, string> ai)
     {
-        string? value = null;
-        foreach (var key in SecretAiKeys)
+        var value = LegacyApiKeys.Select(k => ai.GetValueOrDefault(k)).FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        foreach (var key in LegacyApiKeys)
         {
-            if (ai.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v))
-            {
-                value ??= v;
-            }
+            ai.Remove(key);
         }
-        foreach (var key in SecretAiKeys)
+        if (value is not null && ai.GetValueOrDefault("id") is { Length: > 0 } id && id != "disabled")
         {
-            if (key != ApiKeyName)
-            {
-                ai.Remove(key);
-            }
-        }
-        if (value is not null)
-        {
-            ai[ApiKeyName] = value;
+            ai.TryAdd(ApiKeyFor(id), value);
         }
     }
 
@@ -165,43 +207,43 @@ public sealed class SettingsStore
 
     // ============================================================ DPAPI helpers ========
 
-    private static void EncryptSecrets(IDictionary<string, string> dict)
+    private static void EncryptSecrets(Dictionary<string, string> dict)
     {
-        foreach (var key in SecretAiKeys)
+        foreach (var key in dict.Keys.Where(IsSecret).ToArray())
         {
-            if (dict.TryGetValue(key, out var plain) && !string.IsNullOrEmpty(plain) &&
-                !plain.StartsWith(EncryptedPrefix, StringComparison.Ordinal))
+            // Already encrypted means it was loaded and could not be read: it goes back untouched.
+            if (dict[key] is { Length: > 0 } plain && !IsUnreadableKey(plain))
             {
                 dict[key] = EncryptedPrefix + EncryptString(plain);
             }
         }
     }
 
-    private static void DecryptSecrets(IDictionary<string, string> dict)
+    private static void DecryptSecrets(Dictionary<string, string> dict)
     {
-        foreach (var key in SecretAiKeys)
+        foreach (var key in dict.Keys.Where(IsSecret).ToArray())
         {
-            if (dict.TryGetValue(key, out var stored) && !string.IsNullOrEmpty(stored) &&
-                stored.StartsWith(EncryptedPrefix, StringComparison.Ordinal))
+            if (!IsUnreadableKey(dict[key]))
             {
-                try
-                {
-                    dict[key] = DecryptString(stored[EncryptedPrefix.Length..]);
-                }
-                catch
-                {
-                    // Decryption failed (different user, different machine, or corrupt blob).
-                    // Surface as empty — the user will notice and re-enter.
-                    dict[key] = "";
-                }
+                continue;
+            }
+            try
+            {
+                dict[key] = DecryptString(dict[key][EncryptedPrefix.Length..]);
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+            {
+                // Another user, another machine or a damaged value. See HasUnreadableApiKey.
             }
         }
     }
 
+    private static bool IsSecret(string key) => key.StartsWith(ApiKeyPrefix, StringComparison.Ordinal);
+
     /// <summary>
-    /// Encrypt a string for at-rest storage. Uses Windows DPAPI when available — keys can only
+    /// Encrypt a string for at-rest storage. Uses Windows DPAPI when available - keys can only
     /// be decrypted by the same user on the same machine. On Linux / macOS we fall back to an
-    /// AES-GCM scheme with the key derived from the user's home path + machine ID — that's
+    /// AES-GCM scheme with the key derived from the user's home path + machine ID - that's
     /// obfuscation, not real protection, and we say so in SECURITY.md.
     /// </summary>
     private static string EncryptString(string plain)
@@ -229,7 +271,7 @@ public sealed class SettingsStore
     private static byte[] DeriveLinuxKey()
     {
         // Cross-platform fallback: derive a 256-bit key from a stable per-user-per-machine
-        // identifier. NOT real protection — anyone with read access to the user's home dir can
+        // identifier. NOT real protection - anyone with read access to the user's home dir can
         // decrypt. Documented in SECURITY.md.
         var seed = (Environment.MachineName + "::" + Environment.UserName + "::cinder.v1");
         return SHA256.HashData(Encoding.UTF8.GetBytes(seed));

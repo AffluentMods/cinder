@@ -19,7 +19,7 @@ namespace Cinder.Imaging.Ewf;
 /// images correctly.</para>
 ///
 /// <para>Every descriptor and every fixed-layout section carries the Adler-32 the format
-/// requires, so libewf, FTK Imager and EnCase accept the output — not only Cinder's own
+/// requires, so libewf, FTK Imager and EnCase accept the output - not only Cinder's own
 /// reader, which is more forgiving.</para>
 /// </summary>
 public sealed class EwfWriter : IDisposable
@@ -43,6 +43,17 @@ public sealed class EwfWriter : IDisposable
         public byte MediaType { get; init; } = 0x01;
         /// <summary>0x01 image file, 0x02 physical device (OR'd), 0x04 write-blocked.</summary>
         public byte MediaFlags { get; init; } = 0x02;
+
+        /// <summary>
+        /// Size of the media about to be written, when it is known. The writer checks it against
+        /// what the format can hold before creating anything, instead of failing hours later, and
+        /// uses larger chunks when the usual size would need more chunks than readers can index.
+        /// </summary>
+        public long? ExpectedMediaBytes { get; init; }
+
+        /// <summary>Chunks compressed at the same time. 1 compresses on the calling thread.</summary>
+        public int Parallelism { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, 16);
+
         public DateTimeOffset AcquisitionTime { get; init; } = DateTimeOffset.UtcNow;
 
         /// <summary>
@@ -57,13 +68,13 @@ public sealed class EwfWriter : IDisposable
         /// <summary>
         /// False (the default): the writer refuses to start, with
         /// <see cref="OutputExistsException"/>, if any file already sits at any segment name of
-        /// the target chain (<c>.E01</c> … <c>.EZZ</c>) or at its partial-suffixed name. An
+        /// the target chain (<c>.E01</c> to <c>.ZZZ</c>) or at its partial-suffixed name. An
         /// existing image is never replaced by accident, and a new, shorter image can never be
         /// left with the tail of an older one behind it.
         ///
         /// <para>True: existing segments are replaced, and when the image is finished any
-        /// higher-numbered segments still following it — the rest of the image that was
-        /// overwritten — are deleted and listed in <see cref="RemovedStaleSegments"/>, so that
+        /// higher-numbered segments still following it - the rest of the image that was
+        /// overwritten - are deleted and listed in <see cref="RemovedStaleSegments"/>, so that
         /// no reader can stitch them onto the new image.</para>
         /// </summary>
         public bool Overwrite { get; init; }
@@ -73,7 +84,21 @@ public sealed class EwfWriter : IDisposable
     private const int SectionHeaderLength = 76;
     private const int MaxTableEntries = 16375;              // EnCase 6 ceiling per table section
     private const long OffsetCeiling = 0x7FFF_FFFFL;        // table entries are 31-bit
-    private const int MaxSegments = 99 + 26 * 26;
+
+    /// <summary>Segments up to <c>.EZZ</c>, which every tool names the same way.</summary>
+    internal const int CommonSegmentLimit = 99 + 26 * 26;
+
+    /// <summary>
+    /// Segments up to <c>.ZZZ</c>: after <c>.EZZ</c> the first letter moves on to F, as EnCase and
+    /// libewf name them. The 16-bit segment number in each header has room for all of them.
+    /// </summary>
+    internal const int MaxSegments = 99 + 22 * 26 * 26;
+
+    /// <summary>Media handed to the compressing threads at a time.</summary>
+    private const int BatchBytes = 4 * 1024 * 1024;
+
+    private const long MinSegmentBytes = 4L * 1024 * 1024;
+    internal const long MaxSegmentSizeBytes = 2000L * 1024 * 1024;
 
     private readonly string _firstPath;
     private readonly Options _o;
@@ -104,9 +129,27 @@ public sealed class EwfWriter : IDisposable
         {
             throw new ArgumentOutOfRangeException(nameof(options), "sectors per chunk must be 1..65536");
         }
-        if (_o.MaxSegmentBytes < 4L * 1024 * 1024 || _o.MaxSegmentBytes > 2000L * 1024 * 1024)
+        if (_o.MaxSegmentBytes is < MinSegmentBytes or > MaxSegmentSizeBytes)
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "segment size must be between 4 MiB and 2000 MiB — table offsets are 31-bit");
+            throw new ArgumentOutOfRangeException(nameof(options), "segment size must be between 4 MiB and 2000 MiB: table offsets are 31-bit");
+        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(_o.Parallelism, 1, nameof(options));
+        if (!IsFirstSegmentName(firstSegmentPath))
+        {
+            throw new ArgumentException(
+                $"EWF: '{Path.GetFileName(firstSegmentPath)}' is not a usable name for an E01 image. The name must end in .E01: " +
+                "the later segments are named from it (.E02, .E03, ...) and no reader finds them otherwise.", nameof(firstSegmentPath));
+        }
+        if (_o.ExpectedMediaBytes is { } expected)
+        {
+            _o = _o with { SectorsPerChunk = ChooseSectorsPerChunk(expected, _o.BytesPerSector, _o.SectorsPerChunk) };
+            var needed = SegmentsNeeded(expected, _o.BytesPerSector * _o.SectorsPerChunk, _o.MaxSegmentBytes);
+            if (needed > MaxSegments)
+            {
+                throw new NotSupportedException(
+                    $"EWF: {expected:N0} bytes would need up to {needed:N0} segments of {_o.MaxSegmentBytes / (1024 * 1024):N0} MiB and the format has names for {MaxSegments:N0}. " +
+                    "Nothing was written. Use a larger segment size, or write a raw or AFF4 image.");
+            }
         }
         _firstPath = Path.GetFullPath(firstSegmentPath);
         _chunkSize = checked((int)(_o.BytesPerSector * _o.SectorsPerChunk));
@@ -117,6 +160,61 @@ public sealed class EwfWriter : IDisposable
             RefuseIfChainExists();
         }
         OpenSegment();
+    }
+
+    /// <summary>True for a name whose extension is a letter followed by 01 (<c>.E01</c>), which the segment names derive from.</summary>
+    public static bool IsFirstSegmentName(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ext.Length == 4 && char.IsAsciiLetter(ext[1]) && ext[2] == '0' && ext[3] == '1';
+    }
+
+    /// <summary>
+    /// The most segments an image of <paramref name="mediaBytes"/> can take: nothing compresses,
+    /// and every chunk carries its checksum and its entries in both tables.
+    /// </summary>
+    internal static long SegmentsNeeded(long mediaBytes, long chunkSize, long segmentBytes)
+    {
+        var chunks = (mediaBytes + chunkSize - 1) / chunkSize;
+        var perChunk = chunkSize + 4 + 2 * 4;
+        // Per segment: header metadata, geometry, the slack kept for trailing sections, and a
+        // table header plus three descriptors for every run of MaxTableEntries chunks.
+        var runs = segmentBytes / (chunkSize * MaxTableEntries) + 2;
+        var usable = segmentBytes - 16 * 1024 - runs * (3 * SectionHeaderLength + 2 * 28) - perChunk;
+        var chunksPerSegment = Math.Max(1, usable / perChunk);
+        return (chunks + chunksPerSegment - 1) / chunksPerSegment;
+    }
+
+    /// <summary>Doubles the chunk size until the chunk count fits a 31-bit index. Only media above 64 TiB is affected.</summary>
+    internal static uint ChooseSectorsPerChunk(long mediaBytes, uint bytesPerSector, uint sectorsPerChunk)
+    {
+        while (mediaBytes / ((long)bytesPerSector * sectorsPerChunk) >= int.MaxValue && sectorsPerChunk < 32768)
+        {
+            sectorsPerChunk *= 2;
+        }
+        return sectorsPerChunk;
+    }
+
+    /// <summary>
+    /// The segment size to use for media of a known size: the one asked for, unless that would
+    /// take the chain past <c>.EZZ</c>, where some tools stop looking. Then the smallest size
+    /// that avoids it, up to the 2000 MiB the format allows.
+    /// </summary>
+    internal static long ChooseSegmentBytes(long? mediaBytes, long requested)
+    {
+        if (mediaBytes is not { } media || SegmentsNeeded(media, 32 * 1024, requested) <= CommonSegmentLimit)
+        {
+            return requested;
+        }
+        const long Step = 100L * 1024 * 1024;
+        for (var size = requested / Step * Step + Step; size < MaxSegmentSizeBytes; size += Step)
+        {
+            if (SegmentsNeeded(media, 32 * 1024, size) <= CommonSegmentLimit)
+            {
+                return size;
+            }
+        }
+        return MaxSegmentSizeBytes;
     }
 
     /// <summary>
@@ -154,6 +252,18 @@ public sealed class EwfWriter : IDisposable
         }
         while (data.Length > 0)
         {
+            // Whole chunks straight from the caller's buffer are compressed side by side and
+            // written in order.
+            var whole = Math.Min(data.Length, Math.Max(BatchBytes, _chunkSize)) / _chunkSize;
+            if (_pendingLength == 0 && whole > 1 && _o.Parallelism > 1 && Compresses)
+            {
+                var batch = data[..(whole * _chunkSize)];
+                EmitChunks(batch);
+                _bytesWritten += batch.Length;
+                data = data[batch.Length..];
+                continue;
+            }
+
             var take = Math.Min(_chunkSize - _pendingLength, data.Length);
             data[..take].CopyTo(_pending.AsSpan(_pendingLength));
             _pendingLength += take;
@@ -187,7 +297,7 @@ public sealed class EwfWriter : IDisposable
     /// <summary>
     /// Flushes the last chunk, closes the open table, writes the digest / hash / error / done
     /// sections and patches the geometry recorded at the start of every segment. The digests are
-    /// the caller's — the writer does not hash, so the values the container records are the ones
+    /// the caller's - the writer does not hash, so the values the container records are the ones
     /// the imager computed over what it read.
     ///
     /// <para>The format stores whole sectors. If the bytes written do not end on a sector
@@ -195,7 +305,17 @@ public sealed class EwfWriter : IDisposable
     /// will then not match the stored media in any verifier. Callers with such a source must
     /// write the padding themselves and hash it, as <see cref="InProcessImager"/> does.</para>
     /// </summary>
-    public void Finish(byte[]? md5, byte[]? sha1)
+    public void Finish(byte[]? md5, byte[]? sha1) => Close(md5, sha1, takeFinalNames: true);
+
+    /// <summary>
+    /// Closes the container as it stands, for an acquisition that failed part way: tables,
+    /// geometry and the list of bad sectors are written, so what was acquired can be opened and
+    /// read, but no digest is recorded and the segments keep their partial names. Without this
+    /// the chunks of the last run would have no table and could not be found by any reader.
+    /// </summary>
+    public void FinishIncomplete() => Close(null, null, takeFinalNames: false);
+
+    private void Close(byte[]? md5, byte[]? sha1, bool takeFinalNames)
     {
         ObjectDisposedException.ThrowIf(_seg is null, this);
         if (_finished)
@@ -255,8 +375,12 @@ public sealed class EwfWriter : IDisposable
         _seg = null;
 
         PatchGeometry();
+        if (!takeFinalNames)
+        {
+            return;
+        }
 
-        // Only now do the segments take their real names.
+        // Only now, with every segment stored, do they take their real names.
         if (!string.IsNullOrEmpty(_o.PartialSuffix))
         {
             foreach (var path in _segmentPaths)
@@ -282,20 +406,7 @@ public sealed class EwfWriter : IDisposable
     /// <summary>Every existing file at a segment name of the target chain, or at its partial name.</summary>
     private void RefuseIfChainExists()
     {
-        var existing = new List<string>();
-        for (int n = 1; n <= MaxSegments; n++)
-        {
-            var path = SegmentPath(_firstPath, n);
-            if (File.Exists(path))
-            {
-                existing.Add(path);
-            }
-            var work = WorkPath(path);
-            if (work != path && File.Exists(work))
-            {
-                existing.Add(work);
-            }
-        }
+        var existing = ExistingChain(_firstPath, _o.PartialSuffix);
         if (existing.Count > 0)
         {
             throw new OutputExistsException(
@@ -306,14 +417,85 @@ public sealed class EwfWriter : IDisposable
     }
 
     /// <summary>
+    /// Every file that exists at a segment name of the chain starting at
+    /// <paramref name="firstSegmentPath"/>, or at such a name plus <paramref name="suffix"/>, in
+    /// segment order. The folder is listed once rather than probed for each of the thousands of
+    /// possible names, which matters on a network share.
+    /// </summary>
+    internal static IReadOnlyList<string> ExistingChain(string firstSegmentPath, string? suffix)
+    {
+        var first = Path.GetFullPath(firstSegmentPath);
+        var folder = Path.GetDirectoryName(first)!;
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var stem = Path.GetFileNameWithoutExtension(first) + ".";
+        var found = new List<(int Number, bool Work, string Path)>();
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith(stem, comparison))
+            {
+                continue;
+            }
+            var ext = name[stem.Length..];
+            var work = !string.IsNullOrEmpty(suffix) && ext.EndsWith(suffix, comparison);
+            if (work)
+            {
+                ext = ext[..^suffix!.Length];
+            }
+            if (SegmentNumber(Path.GetExtension(first), ext) is not { } number)
+            {
+                continue;
+            }
+            var path = SegmentPath(first, number);
+            if (string.Equals(Path.GetExtension(path), "." + ext, comparison))
+            {
+                found.Add((number, work, work ? path + suffix : path));
+            }
+        }
+        return [.. found.OrderBy(f => f.Number).ThenBy(f => f.Work).Select(f => f.Path)];
+    }
+
+    /// <summary>The segment number an extension (without its dot) stands for in the chain that starts with <paramref name="firstExtension"/>, or null.</summary>
+    private static int? SegmentNumber(string firstExtension, string ext)
+    {
+        if (ext.Length != 3 || firstExtension.Length != 4)
+        {
+            return null;
+        }
+        if (char.IsAsciiDigit(ext[1]) && char.IsAsciiDigit(ext[2]))
+        {
+            var n = (ext[1] - '0') * 10 + (ext[2] - '0');
+            return char.ToUpperInvariant(ext[0]) == char.ToUpperInvariant(firstExtension[1]) && n >= 1 ? n : null;
+        }
+        if (!char.IsAsciiLetter(ext[0]) || !char.IsAsciiLetter(ext[1]) || !char.IsAsciiLetter(ext[2]))
+        {
+            return null;
+        }
+        var lead = char.ToUpperInvariant(ext[0]) - char.ToUpperInvariant(firstExtension[1]);
+        if (lead < 0)
+        {
+            return null;
+        }
+        var number = 100 + lead * 26 * 26 + (char.ToUpperInvariant(ext[1]) - 'A') * 26 + (char.ToUpperInvariant(ext[2]) - 'A');
+        return number <= LastSegmentFor(firstExtension[1]) ? number : null;
+    }
+
+    /// <summary>The last segment number that has a name for a chain whose extensions start with this letter.</summary>
+    internal static int LastSegmentFor(char letter) => 99 + ('Z' - char.ToUpperInvariant(letter) + 1) * 26 * 26;
+
+    /// <summary>
     /// Deletes the run of segment files that directly follows this image's last segment. They
     /// belonged to the image the caller asked to overwrite; left in place they would be found
     /// by name and read as part of this one. The run stops at the first missing name, so files
-    /// beyond a gap — which no reader would attach to this chain — are not touched.
+    /// beyond a gap, which no reader would attach to this chain, are not touched.
     /// </summary>
     private void RemoveStaleTail()
     {
-        for (int n = _segmentNumber + 1; n <= MaxSegments; n++)
+        for (int n = _segmentNumber + 1; n <= LastSegment; n++)
         {
             var path = SegmentPath(_firstPath, n);
             var work = WorkPath(path);
@@ -342,25 +524,44 @@ public sealed class EwfWriter : IDisposable
 
     // ---- chunks ------------------------------------------------------------------------
 
+    private bool Compresses => _o.Compress && _o.Compression != CompressionLevel.NoCompression;
+
+    /// <summary>Encodes several whole chunks at once and writes them in order.</summary>
+    private void EmitChunks(ReadOnlySpan<byte> plain)
+    {
+        // A span cannot cross threads, so the batch is copied; that costs nothing next to zlib.
+        var buffer = plain.ToArray();
+        var encoded = new (byte[] Payload, bool Compressed)[buffer.Length / _chunkSize];
+        Parallel.For(0, encoded.Length, new ParallelOptions { MaxDegreeOfParallelism = _o.Parallelism },
+            i => encoded[i] = Encode(buffer.AsSpan(i * _chunkSize, _chunkSize)));
+        foreach (var (payload, compressed) in encoded)
+        {
+            AppendChunk(payload, compressed);
+        }
+    }
+
     private void EmitChunk(ReadOnlySpan<byte> plain)
     {
-        byte[] payload;
-        bool compressed;
-        if (_o.Compress && _o.Compression != CompressionLevel.NoCompression)
+        var (payload, compressed) = Encode(plain);
+        AppendChunk(payload, compressed);
+    }
+
+    /// <summary>A chunk as it is stored: zlib when that is smaller, otherwise raw with its Adler-32. Safe on any thread.</summary>
+    private (byte[] Payload, bool Compressed) Encode(ReadOnlySpan<byte> plain)
+    {
+        if (Compresses)
         {
-            payload = Deflate(plain, _o.Compression);
-            compressed = payload.Length < plain.Length + 4;
-            if (!compressed)
+            var packed = Deflate(plain, _o.Compression);
+            if (packed.Length < plain.Length + 4)
             {
-                payload = Stored(plain);
+                return (packed, true);
             }
         }
-        else
-        {
-            payload = Stored(plain);
-            compressed = false;
-        }
+        return (Stored(plain), false);
+    }
 
+    private void AppendChunk(byte[] payload, bool compressed)
+    {
         // Roll over when this chunk would push the segment past its limit, or the table is full.
         if (_sectorsDescriptorOffset >= 0 &&
             (_seg!.Position + payload.Length + 4096 > _o.MaxSegmentBytes || _tableEntries.Count >= MaxTableEntries))
@@ -546,9 +747,10 @@ public sealed class EwfWriter : IDisposable
     private void OpenSegment()
     {
         _segmentNumber++;
-        if (_segmentNumber > MaxSegments)
+        if (_segmentNumber > LastSegment)
         {
-            throw new InvalidOperationException("EWF: more than 775 segments; raise the segment size.");
+            _segmentNumber--;
+            throw new InvalidOperationException($"EWF: the image needs more than the {LastSegment:N0} segments the format has names for. Use a larger segment size.");
         }
         var path = SegmentPath(_firstPath, _segmentNumber);
         _seg = new FileStream(WorkPath(path), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20);
@@ -576,6 +778,8 @@ public sealed class EwfWriter : IDisposable
         }
     }
 
+    private int LastSegment => LastSegmentFor(Path.GetExtension(_firstPath)[1]);
+
     private void RollSegment()
     {
         CloseSectorsRun();
@@ -595,10 +799,16 @@ public sealed class EwfWriter : IDisposable
             using var f = new FileStream(WorkPath(path), FileMode.Open, FileAccess.Write, FileShare.None);
             f.Position = offset + SectionHeaderLength;
             f.Write(geometry);
+            // Every segment passes through here once, after its last byte was written, so this
+            // is where the whole chain reaches the medium.
+            Durable.FlushToDisk(f);
         }
     }
 
-    /// <summary><c>.E01 … .E99</c>, then <c>.EAA … .EZZ</c> — the order the reader discovers.</summary>
+    /// <summary>
+    /// <c>.E01</c> to <c>.E99</c>, then <c>.EAA</c> to <c>.EZZ</c>, then <c>.FAA</c> and on to
+    /// <c>.ZZZ</c>: the order EnCase and libewf use and the reader discovers.
+    /// </summary>
     public static string SegmentPath(string firstSegmentPath, int number)
     {
         var ext = Path.GetExtension(firstSegmentPath);
@@ -613,7 +823,8 @@ public sealed class EwfWriter : IDisposable
             return stem + "." + letter + number.ToString("D2", CultureInfo.InvariantCulture);
         }
         var idx = number - 100;
-        return stem + "." + letter + (char)('A' + idx / 26) + (char)('A' + idx % 26);
+        var a = char.IsAsciiLetterLower(letter) ? 'a' : 'A';
+        return stem + "." + (char)(letter + idx / (26 * 26)) + (char)(a + idx / 26 % 26) + (char)(a + idx % 26);
     }
 
     // ---- metadata ------------------------------------------------------------------------

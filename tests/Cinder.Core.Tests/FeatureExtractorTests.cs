@@ -46,7 +46,7 @@ public sealed class FeatureExtractorTests
     [Theory]
     [InlineData("4111111111111111", true)]
     [InlineData("79927398713", false)]        // valid Luhn but only 11 digits
-    [InlineData("0000000000000000", false)]   // repeated digit passes Luhn trivially — rejected
+    [InlineData("0000000000000000", false)]   // repeated digit passes Luhn trivially - rejected
     [InlineData("4111111111111112", false)]
     public void Luhn(string digits, bool expected) => FeatureExtractor.Luhn(digits).Should().Be(expected);
 
@@ -126,5 +126,22 @@ public sealed class FeatureExtractorTests
         var nasty = new string('1', 20_000) + new string('-', 20_000) + "x";
         Action act = () => { _ = FeatureExtractor.ExtractAll(nasty).ToList(); };
         act.ExecutionTime().Should().BeLessThan(TimeSpan.FromSeconds(10));
+    }
+    [Fact]
+    public void A_search_that_runs_out_of_time_is_recorded()
+    {
+        var slow = new FeaturePreset("slow", "Slow pattern", "", new System.Text.RegularExpressions.Regex(
+            @"x|(a|aa)+\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(20)));
+        var tail = new string('a', 60) + "!";
+        var first = new Cinder.Core.Evidence.ScanCompleteness();
+        var second = new Cinder.Core.Evidence.ScanCompleteness();
+
+        slow.IsMatch(tail, first).Should().BeFalse();
+        var hits = FeatureExtractor.Extract("x" + tail, slow, second).ToList();
+
+        first.IsComplete.Should().BeFalse();
+        first.Describe().Should().Contain("Slow pattern");
+        hits.Select(h => h.Value).Should().Equal(["x"], "what was found before the time ran out is kept");
+        second.IsComplete.Should().BeFalse();
     }
 }

@@ -6,7 +6,7 @@ using Xunit;
 namespace Cinder.Core.Tests;
 
 /// <summary>
-/// Smoke + structural tests for <see cref="DocxReportWriter"/>. We don't run Word — we open
+/// Smoke + structural tests for <see cref="DocxReportWriter"/>. We don't run Word - we open
 /// the produced .docx as the ZIP it really is, and check that the core OOXML parts exist and
 /// the document body contains the report text.
 /// </summary>

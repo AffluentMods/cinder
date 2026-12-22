@@ -9,8 +9,8 @@ namespace Cinder.Imaging.Tests;
 /// <summary>
 /// Coverage for the EWF container reader.
 ///
-/// Everything in an EWF header is attacker-controlled — a forensics tool opens images of
-/// unknown provenance by definition — so the malformed-input cases here are as important as
+/// Everything in an EWF header is attacker-controlled - a forensics tool opens images of
+/// unknown provenance by definition - so the malformed-input cases here are as important as
 /// the happy path. Each has a timeout: a parser that hangs on hostile input is as bad as one
 /// that crashes, and a hang would otherwise wedge the test host rather than fail.
 /// </summary>
@@ -156,8 +156,14 @@ public sealed class EwfReaderTests
 
         using var reader = new EwfReader(new MemoryStream(container));
         long last = 0;
-        await reader.VerifyAsync(new Progress<long>(b => last = Math.Max(last, b)));
-        last.Should().BeGreaterThan(0);
+        await reader.VerifyAsync(new Direct(b => last = Math.Max(last, b)));
+        last.Should().Be(media.Length);
+    }
+
+    /// <summary>Reports on the calling thread. <see cref="Progress{T}"/> posts, and can arrive after the assertion.</summary>
+    private sealed class Direct(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
     }
 
     // ------------------------------------------------------------ damaged input ----
@@ -315,7 +321,7 @@ public sealed class EwfReaderTests
     [Fact(Timeout = TimeoutMs)]
     public Task Tolerates_a_header_section_that_is_not_valid_zlib() => Guarded(() =>
     {
-        // Case metadata is not evidence — a broken header must not stop the image opening.
+        // Case metadata is not evidence - a broken header must not stop the image opening.
         var media = EwfBuilder.Media(8192);
         var container = EwfBuilder.Build(media);
         var headerAt = IndexOf(container, Encoding.ASCII.GetBytes("header2\0"));

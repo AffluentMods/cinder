@@ -24,7 +24,7 @@ public sealed class FileCarverFormatTests : IDisposable
         try { Directory.Delete(_out, recursive: true); } catch { }
     }
 
-    private static CarveSignature Default(string extension) => CarveSignatures.Defaults.Single(s => s.Extension == extension);
+    private static CarveSignature Default(string extension) => CarveSignatures.Defaults.First(s => s.Extension == extension);
 
     private static async Task<List<CarveHit>> Carve(Stream stream, IReadOnlyList<CarveSignature>? sigs, string? outDir = null, long? unsizedLimit = null)
     {
@@ -498,8 +498,8 @@ public sealed class FileCarverFormatTests : IDisposable
     // --------------------------------------------------------------------------- streams ----
 
     /// <summary>
-    /// A seekable stream of any length that is all zeros except where bytes were put — a
-    /// multi-gigabyte image without the memory — and that records how it was read.
+    /// A seekable stream of any length that is all zeros except where bytes were put - a
+    /// multi-gigabyte image without the memory - and that records how it was read.
     /// </summary>
     private sealed class SparseStream(long length) : Stream
     {

@@ -13,7 +13,7 @@ public sealed record TimestampResult(byte[] Token, DateTimeOffset Time, string? 
 /// Outcome of checking a token against the data it should cover. <see cref="SignatureValid"/>
 /// is the cryptographic fact: the token's message imprint matches the data and its CMS
 /// signature verifies under the certificate it carries. <see cref="ChainTrusted"/> is whether
-/// that certificate chains to a root this machine trusts — informational, because many TSAs
+/// that certificate chains to a root this machine trusts - informational, because many TSAs
 /// (including free ones) run their own roots that are not in system stores.
 /// </summary>
 public sealed record TimestampVerification(
@@ -26,7 +26,7 @@ public sealed record TimestampVerification(
 /// <summary>
 /// RFC 3161 client: ask a Time-Stamp Authority to bind a hash of some bytes to a time it
 /// vouches for. Applied to a custody attestation's signature, it closes the gap the examiner's
-/// own key leaves open — the examiner cannot backdate the attestation, because the time comes
+/// own key leaves open - the examiner cannot backdate the attestation, because the time comes
 /// from a third party's clock and signature rather than theirs.
 ///
 /// <para>The request carries a random nonce and asks for the signer's certificates so the
@@ -43,7 +43,7 @@ public static class Rfc3161Timestamper
         ArgumentNullException.ThrowIfNull(http);
         if (tsaUrl.Scheme != Uri.UriSchemeHttps && !tsaUrl.IsLoopback)
         {
-            // The token is signed, so transport does not protect its integrity — but a plain
+            // The token is signed, so transport does not protect its integrity - but a plain
             // http TSA URL is also how a network attacker substitutes a TSA of their choosing.
             throw new ArgumentException("The timestamp authority URL must use https.", nameof(tsaUrl));
         }

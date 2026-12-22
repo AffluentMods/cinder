@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Cinder.Core.Cases;
 using Dapper;
+using Microsoft.Data.Sqlite;
 
 namespace Cinder.Core.Custody;
 
@@ -31,6 +33,15 @@ public sealed record CustodyAttestation(
     /// neither (or has not been checked).
     /// </summary>
     public int PayloadVersion { get; init; }
+
+    /// <summary>The log entry that records this signature; null for one made before signing was logged.</summary>
+    public long? LogSequence { get; init; }
+
+    /// <summary>
+    /// Set on a new signature that is in the case but could not be added to this computer's
+    /// own record (see <see cref="SignedTipRecord"/>), with the reason.
+    /// </summary>
+    public string? RecordError { get; init; }
 }
 
 /// <summary>A public key the verifier accepts as belonging to a known examiner.</summary>
@@ -48,7 +59,7 @@ public sealed record AttestationVerification(
     /// <summary>
     /// True when the key that made the signature is one this verifier trusts: the local
     /// examiner key, a key in the trusted-keys directory, or one the caller supplied. False for
-    /// a key nobody vouched for — the signature may be mathematically perfect and still mean
+    /// a key nobody vouched for - the signature may be mathematically perfect and still mean
     /// nothing, because anyone who can write the case file can generate a key and sign with it.
     /// </summary>
     public bool KeyTrusted { get; init; }
@@ -70,8 +81,15 @@ public sealed record AttestationVerification(
     public bool SignedByUnknownKey => SignatureValid && !KeyTrusted;
 
     /// <summary>
-    /// Signature valid, made by a trusted key, chain unchanged at the attested point and —
-    /// when a timestamp is present — the timestamp holds.
+    /// Set when the signing time and the authority's time are too far apart to be one event,
+    /// which means the signing clock was wrong or the signature was stamped much later. The
+    /// authority's time is the one to rely on.
+    /// </summary>
+    public string? ClockNote { get; init; }
+
+    /// <summary>
+    /// Signature valid, made by a trusted key, chain unchanged at the attested point and -
+    /// when a timestamp is present - the timestamp holds.
     /// </summary>
     public bool Ok => SignatureValid && KeyTrusted && ChainMatches && (Timestamp is null || Timestamp.SignatureValid);
 }
@@ -84,7 +102,7 @@ public sealed record AttestationVerification(
 ///
 /// <para><b>Trust model.</b> Every attestation carries the public key that verifies it, and
 /// that key is stored in the case file next to the signature. A signature that verifies under
-/// its own embedded key therefore proves only that <em>someone</em> signed — an attacker who
+/// its own embedded key therefore proves only that <em>someone</em> signed - an attacker who
 /// rewrites the log can delete the examiner's attestation and insert one made with a key
 /// generated five minutes ago. What makes an attestation mean something is that its key is one
 /// the verifier already knows, from outside the case file. <see cref="VerifyAsync(Guid, CancellationToken)"/>
@@ -92,7 +110,7 @@ public sealed record AttestationVerification(
 /// <list type="number">
 /// <item>the local examiner key (the private key at <see cref="KeyPath"/>, or its <c>.pub</c>
 /// if only that is present);</item>
-/// <item>a public key file in <see cref="TrustedKeysDirectory"/> — the place to drop a
+/// <item>a public key file in <see cref="TrustedKeysDirectory"/> - the place to drop a
 /// colleague's <c>.pub</c> after checking its fingerprint with them over another channel;</item>
 /// <item>a key the caller passes explicitly, as base64 SPKI or as a fingerprint.</item>
 /// </list>
@@ -101,13 +119,16 @@ public sealed record AttestationVerification(
 /// <see cref="AttestationVerification.Ok"/>. Verification never creates a key.</para>
 ///
 /// <para>With a trusted key the guarantee is: nobody who lacks that key can alter the log up
-/// to the attested point without it showing. It is still not proof against the examiner
-/// themself; publishing the attestation (the JSON that <see cref="ExportAttestation"/>
+/// to the attested point without it showing. A signature can also simply be deleted, along with
+/// the entries around it, so signing leaves two more traces: an entry in the log itself, and a
+/// line in this computer's <see cref="SignedTipRecord"/>. <see cref="CheckAsync"/> compares them.
+/// Entries added after the last signature are not covered by any of this. It is still not proof against the examiner
+/// themself; publishing the attestation (the JSON that <see cref="ExportAttestation(CustodyAttestation)"/>
 /// produces) somewhere the examiner does not control is what closes that, and is a process
 /// decision rather than code.</para>
 ///
-/// <para><b>What is signed.</b> Payload version 2 —
-/// <c>cinder-custody-attestation/2|case_id|sequence|entry_hash|signed_utc|examiner</c> — binds
+/// <para><b>What is signed.</b> Payload version 2 -
+/// <c>cinder-custody-attestation/2|case_id|sequence|entry_hash|signed_utc|examiner</c> - binds
 /// the examiner name. Version 1 (<c>case_id|sequence|entry_hash|signed_utc</c>) did not, so the
 /// name on a version-1 attestation is unauthenticated; those still verify and are reported
 /// with <see cref="AttestationVerification.ExaminerBound"/> false. New attestations are always
@@ -122,17 +143,31 @@ public sealed class CustodySigner
 
     private readonly CaseStore _store;
     private readonly string _keyPath;
+    private readonly SignedTipRecord _record;
 
-    public CustodySigner(CaseStore store, string? keyPath = null)
+    /// <summary>
+    /// By default the key is the one in the examiner's profile, and this computer's record of
+    /// signatures is kept beside whichever key is used.
+    /// </summary>
+    public CustodySigner(CaseStore store, string? keyPath = null, string? recordPath = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _keyPath = keyPath ?? DefaultKeyPath();
-        _store.Migrate();
+        _record = new SignedTipRecord(recordPath
+            ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_keyPath))!, "signed-tips.jsonl"));
+        if (!_store.IsReadOnly)
+        {
+            _store.Migrate();
+        }
     }
 
     public static string DefaultKeyPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Cinder", "examiner-signing-key.p8");
+        ProfileDirectoryForTests
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinder"),
+        "examiner-signing-key.p8");
+
+    /// <summary>Set once by the test projects, so that no test can reach a real examiner key.</summary>
+    internal static string? ProfileDirectoryForTests { get; set; }
 
     public string KeyPath => _keyPath;
 
@@ -148,28 +183,45 @@ public sealed class CustodySigner
     {
         if (File.Exists(_keyPath))
         {
-            var key = ECDsa.Create();
-            try
-            {
-                key.ImportPkcs8PrivateKey(File.ReadAllBytes(_keyPath), out _);
-            }
-            catch
-            {
-                key.Dispose();
-                throw;
-            }
-            return key;
+            return ReadKey();
         }
 
         var created = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Directory.CreateDirectory(Path.GetDirectoryName(_keyPath)!);
-        File.WriteAllBytes(_keyPath, created.ExportPkcs8PrivateKey());
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_keyPath))!);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
         {
-            try { File.SetUnixFileMode(_keyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            // Set as the file is made: narrowing it afterwards leaves a moment when others can read it.
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+        try
+        {
+            using var file = new FileStream(_keyPath, options);
+            file.Write(created.ExportPkcs8PrivateKey());
+            file.Flush(flushToDisk: true);
+        }
+        catch (IOException) when (File.Exists(_keyPath))
+        {
+            created.Dispose();
+            return ReadKey();   // another window made it first
         }
         File.WriteAllBytes(_keyPath + ".pub", created.ExportSubjectPublicKeyInfo());
         return created;
+    }
+
+    private ECDsa ReadKey()
+    {
+        var key = ECDsa.Create();
+        try
+        {
+            key.ImportPkcs8PrivateKey(File.ReadAllBytes(_keyPath), out _);
+            return key;
+        }
+        catch
+        {
+            key.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Fingerprint of the current examiner key (SHA-256 over SPKI), for display.</summary>
@@ -183,7 +235,7 @@ public sealed class CustodySigner
     /// The keys <see cref="VerifyAsync(Guid, CancellationToken)"/> trusts on this workstation:
     /// the local examiner key, then every readable key in <see cref="TrustedKeysDirectory"/>,
     /// then <paramref name="additional"/> (each a base64 SPKI or a <c>SHA256:…</c>
-    /// fingerprint). Unreadable or malformed entries are skipped — a file that is not a public
+    /// fingerprint). Unreadable or malformed entries are skipped - a file that is not a public
     /// key grants no trust. Never creates a key.
     /// </summary>
     public IReadOnlyList<TrustedKey> GetTrustedKeys(IEnumerable<string>? additional = null)
@@ -224,7 +276,11 @@ public sealed class CustodySigner
         return keys;
     }
 
-    /// <summary>Signs the chain's current tip for <paramref name="caseId"/>. Throws if the chain is empty.</summary>
+    /// <summary>
+    /// Signs the chain's current tip, adds an entry to the log saying so, and notes the
+    /// signature in this computer's own record. Refuses an empty or broken chain: signing one
+    /// would vouch for a log that is already known to be wrong.
+    /// </summary>
     public async Task<CustodyAttestation> SignTipAsync(Guid caseId, string examiner, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(examiner);
@@ -235,6 +291,12 @@ public sealed class CustodySigner
         {
             throw new InvalidOperationException("The custody chain is empty; nothing to attest.");
         }
+        var chain = await log.VerifyAsync(caseId, ct).ConfigureAwait(false);
+        if (!chain.Ok)
+        {
+            throw new InvalidOperationException(
+                $"The custody log is broken at entry {chain.FirstBrokenSequence}, so it was not signed. {chain.Reason}");
+        }
         var tip = entries[^1];
         var signedUtc = DateTimeOffset.UtcNow;
 
@@ -243,10 +305,19 @@ public sealed class CustodySigner
         var signature = key.SignData(PayloadV2(caseId, tip.Sequence, tip.EntryHash, signedUtc, examiner), HashAlgorithmName.SHA256);
 
         await using var conn = _store.Open();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var logged = await log.AppendAsync(conn, tx, caseId, examiner, CustodyAction.CustodySigned, JsonSerializer.Serialize(new
+        {
+            SignedEntry = tip.Sequence,
+            tip.EntryHash,
+            SignedUtc = signedUtc.ToString("O", CultureInfo.InvariantCulture),
+            Key = Fingerprint(spki),
+            Signature = Convert.ToBase64String(signature),
+        }), ct).ConfigureAwait(false);
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(
             """
-            INSERT INTO custody_attestations (case_id, sequence, entry_hash, signed_utc, examiner, public_key_spki, signature)
-            VALUES (@CaseId, @Sequence, @EntryHash, @SignedUtc, @Examiner, @Spki, @Signature)
+            INSERT INTO custody_attestations (case_id, sequence, entry_hash, signed_utc, examiner, public_key_spki, signature, log_sequence)
+            VALUES (@CaseId, @Sequence, @EntryHash, @SignedUtc, @Examiner, @Spki, @Signature, @LogSequence)
             RETURNING id;
             """,
             new
@@ -258,14 +329,27 @@ public sealed class CustodySigner
                 Examiner = examiner,
                 Spki = Convert.ToBase64String(spki),
                 Signature = Convert.ToBase64String(signature),
+                LogSequence = logged.Sequence,
             },
+            transaction: tx,
             cancellationToken: ct)).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
 
-        return new CustodyAttestation(id, caseId, tip.Sequence, tip.EntryHash, signedUtc, examiner,
+        var attestation = new CustodyAttestation(id, caseId, tip.Sequence, tip.EntryHash, signedUtc, examiner,
             Convert.ToBase64String(spki), Convert.ToBase64String(signature), Fingerprint(spki))
         {
             PayloadVersion = 2,
+            LogSequence = logged.Sequence,
         };
+        try
+        {
+            _record.Add(attestation);
+            return attestation;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return attestation with { RecordError = ex.Message };
+        }
     }
 
     /// <summary>
@@ -278,12 +362,22 @@ public sealed class CustodySigner
     {
         await using var conn = _store.Open();
         var row = await conn.QuerySingleOrDefaultAsync<Row>(new CommandDefinition(
-            SelectColumns + " WHERE id = @Id;", new { Id = attestationId }, cancellationToken: ct)).ConfigureAwait(false)
+            SelectColumns(conn) + " WHERE id = @Id;", new { Id = attestationId }, cancellationToken: ct)).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"No attestation with id {attestationId}.");
         var a = row.ToAttestation();
 
         var stamp = await Rfc3161Timestamper.TimestampAsync(Convert.FromBase64String(a.SignatureBase64), tsaUrl, http, ct).ConfigureAwait(false);
 
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        // Logged so that a timestamp later stripped from the signature is missed.
+        await new CustodyLog(_store).AppendAsync(conn, tx, a.CaseId, a.Examiner, CustodyAction.CustodyTimestamped, JsonSerializer.Serialize(new
+        {
+            SignedEntry = a.Sequence,
+            Signature = a.SignatureBase64,
+            Authority = tsaUrl.ToString(),
+            Time = stamp.Time.ToString("O", CultureInfo.InvariantCulture),
+            TokenSha256 = Convert.ToHexStringLower(SHA256.HashData(stamp.Token)),
+        }), ct).ConfigureAwait(false);
         await conn.ExecuteAsync(new CommandDefinition(
             "UPDATE custody_attestations SET tsa_token = @Token, tsa_url = @Url, tsa_time = @Time WHERE id = @Id;",
             new
@@ -293,27 +387,134 @@ public sealed class CustodySigner
                 Time = stamp.Time.ToString("O", CultureInfo.InvariantCulture),
                 Id = attestationId,
             },
+            transaction: tx,
             cancellationToken: ct)).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
 
         return a with { TsaToken = stamp.Token, TsaUrl = tsaUrl.ToString(), TsaTime = stamp.Time };
     }
 
-    private const string SelectColumns =
-        """
-        SELECT id AS Id, case_id AS CaseId, sequence AS Sequence, entry_hash AS EntryHash, signed_utc AS SignedUtc,
-               examiner AS Examiner, public_key_spki AS Spki, signature AS Signature,
-               tsa_token AS TsaToken, tsa_url AS TsaUrl, tsa_time AS TsaTime
-        FROM custody_attestations
-        """;
+    /// <summary>
+    /// The columns this file has. One made before timestamps, or before signing was logged, is
+    /// read as having neither: a case that was only opened to look at must not be upgraded.
+    /// </summary>
+    private static string SelectColumns(SqliteConnection conn)
+    {
+        string Column(string name) => CaseStore.HasColumn(conn, "custody_attestations", name) ? name : "NULL";
+        return $"""
+            SELECT id AS Id, case_id AS CaseId, sequence AS Sequence, entry_hash AS EntryHash, signed_utc AS SignedUtc,
+                   examiner AS Examiner, public_key_spki AS Spki, signature AS Signature,
+                   {Column("tsa_token")} AS TsaToken, {Column("tsa_url")} AS TsaUrl, {Column("tsa_time")} AS TsaTime,
+                   {Column("log_sequence")} AS LogSequence
+            FROM custody_attestations
+            """;
+    }
 
     public async Task<IReadOnlyList<CustodyAttestation>> ListAsync(Guid caseId, CancellationToken ct = default)
     {
         await using var conn = _store.Open();
+        if (!CaseStore.HasColumn(conn, "custody_attestations", "id"))
+        {
+            return [];   // from before signing existed
+        }
         var rows = await conn.QueryAsync<Row>(new CommandDefinition(
-            SelectColumns + " WHERE case_id = @CaseId ORDER BY sequence ASC, id ASC;",
+            SelectColumns(conn) + " WHERE case_id = @CaseId ORDER BY sequence ASC, id ASC;",
             new { CaseId = caseId.ToString("D") },
             cancellationToken: ct)).ConfigureAwait(false);
         return [.. rows.Select(r => r.ToAttestation())];
+    }
+
+    /// <summary>
+    /// The full check: the chain, every signature in the file, signatures kept outside it, and
+    /// signatures that ought to be in the file and are not. Reads only.
+    ///
+    /// <para><paramref name="supplied"/> are attestations the caller kept from an earlier time,
+    /// for example a file mailed to a supervisor on the day. Each must match this log as it
+    /// stands now.</para>
+    /// </summary>
+    public async Task<CustodyCheck> CheckAsync(
+        Guid caseId, IEnumerable<string>? trustedKeys = null, IEnumerable<CustodyAttestation>? supplied = null, CancellationToken ct = default)
+    {
+        var log = new CustodyLog(_store);
+        var entries = await log.ListAsync(caseId, ct).ConfigureAwait(false);
+        var chain = await log.VerifyAsync(caseId, ct).ConfigureAwait(false);
+        var trusted = GetTrustedKeys(trustedKeys);
+        var inFile = await ListAsync(caseId, ct).ConfigureAwait(false);
+
+        return new CustodyCheck(
+            chain,
+            [.. inFile.Select(a => Verify(a, caseId, entries, chain, trusted))],
+            [.. (supplied ?? []).Select(a => Verify(a, caseId, entries, chain, trusted))],
+            FindMissing(caseId, entries, inFile));
+    }
+
+    private List<string> FindMissing(Guid caseId, IReadOnlyList<CustodyEntry> entries, IReadOnlyList<CustodyAttestation> inFile)
+    {
+        var missing = new List<string>();
+        var signatures = inFile.ToLookup(a => a.SignatureBase64, StringComparer.Ordinal);
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var e in entries)
+        {
+            var detail = e.Action is CustodyAction.CustodySigned or CustodyAction.CustodyTimestamped ? SigningDetail.Read(e.DetailsJson) : null;
+            if (detail?.Signature is not { } signature)
+            {
+                continue;
+            }
+            if (e.Action == CustodyAction.CustodySigned && !signatures.Contains(signature))
+            {
+                reported.Add(signature);
+                missing.Add($"Entry {e.Sequence} says the log was signed at entry {detail.SignedEntry}, but that signature is no longer in the file.");
+            }
+            else if (e.Action == CustodyAction.CustodyTimestamped && signatures.Contains(signature)
+                && !signatures[signature].Any(a => a.HasTimestamp && Convert.ToHexStringLower(SHA256.HashData(a.TsaToken!)) == detail.TokenSha256))
+            {
+                missing.Add($"Entry {e.Sequence} says the signature at entry {detail.SignedEntry} was timestamped, but that timestamp is no longer in the file.");
+            }
+        }
+
+        foreach (var a in inFile)
+        {
+            if (a.LogSequence is { } at && !entries.Any(e => e.Sequence == at && e.Action == CustodyAction.CustodySigned))
+            {
+                missing.Add($"The signature at entry {a.Sequence} was recorded as entry {at}, which is no longer in the log. Entries have been removed from the end.");
+            }
+        }
+
+        try
+        {
+            var (recorded, unreadable) = _record.ForCase(caseId);
+            foreach (var a in recorded)
+            {
+                var when = a.SignedUtc.ToString("u", CultureInfo.InvariantCulture);
+                if (!entries.Any(e => e.Sequence == a.Sequence && e.EntryHash == a.EntryHash))
+                {
+                    missing.Add($"This computer signed entry {a.Sequence} of this log on {when}, and that entry is not in the file as it was signed. The log was cut back or rewritten, or this is an older copy.");
+                }
+                else if (!signatures.Contains(a.SignatureBase64) && reported.Add(a.SignatureBase64))
+                {
+                    missing.Add($"This computer signed entry {a.Sequence} of this log on {when}, and that signature is not in the file. It was removed, or this is an older copy.");
+                }
+            }
+            if (unreadable > 0)
+            {
+                missing.Add($"{unreadable} line{(unreadable == 1 ? "" : "s")} of this computer's own signing record cannot be read, so a missing signature may go unnoticed ({_record.FilePath}).");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            missing.Add($"This computer's own signing record could not be read, so a missing signature may go unnoticed: {ex.Message}");
+        }
+        return missing;
+    }
+
+    private sealed record SigningDetail(long SignedEntry, string? Signature, string? TokenSha256)
+    {
+        public static SigningDetail? Read(string json)
+        {
+            try { return JsonSerializer.Deserialize<SigningDetail>(json); }
+            catch (JsonException) { return null; }
+        }
     }
 
     /// <summary>
@@ -332,73 +533,91 @@ public sealed class CustodySigner
     /// <paramref name="trustedKeys"/>: each a base64 SubjectPublicKeyInfo (the
     /// <c>public_key_spki</c> of an exported attestation, or the contents of a <c>.pub</c>
     /// file) or a <c>SHA256:…</c> fingerprint as Cinder displays it. Only pass keys whose
-    /// origin has been checked outside the case file being verified — a key copied out of
+    /// origin has been checked outside the case file being verified - a key copied out of
     /// that file proves nothing about it.
     /// </summary>
     public async Task<IReadOnlyList<AttestationVerification>> VerifyAsync(
         Guid caseId, IEnumerable<string>? trustedKeys, CancellationToken ct = default)
     {
+        var log = new CustodyLog(_store);
         var attestations = await ListAsync(caseId, ct).ConfigureAwait(false);
-        var entries = await new CustodyLog(_store).ListAsync(caseId, ct).ConfigureAwait(false);
-        var bySequence = new Dictionary<long, string>();
-        foreach (var e in entries)
-        {
-            bySequence.TryAdd(e.Sequence, e.EntryHash);   // a duplicated sequence is the chain's problem, not a crash here
-        }
+        var entries = await log.ListAsync(caseId, ct).ConfigureAwait(false);
+        var chain = await log.VerifyAsync(caseId, ct).ConfigureAwait(false);
         var trusted = GetTrustedKeys(trustedKeys);
+        return [.. attestations.Select(a => Verify(a, caseId, entries, chain, trusted))];
+    }
 
-        var results = new List<AttestationVerification>(attestations.Count);
-        foreach (var a in attestations)
+    /// <summary>How far the signing clock and the time authority may differ: clock drift plus a slow request.</summary>
+    private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(10);
+
+    private static AttestationVerification Verify(
+        CustodyAttestation a, Guid caseId, IReadOnlyList<CustodyEntry> entries, CustodyVerificationResult chain, IReadOnlyList<TrustedKey> trusted)
+    {
+        var sigOk = a.PayloadVersion > 0;
+        var trust = sigOk ? trusted.FirstOrDefault(k => string.Equals(k.Fingerprint, a.KeyFingerprint, StringComparison.OrdinalIgnoreCase)) : null;
+        var entry = entries.FirstOrDefault(e => e.Sequence == a.Sequence);
+        var hashOk = a.CaseId == caseId && entry is not null && string.Equals(entry.EntryHash, a.EntryHash, StringComparison.Ordinal);
+        // The attested hash can still be there with something before it edited: the chain is what
+        // carries the signature back to the first entry.
+        var brokenBefore = !chain.Ok && (chain.FirstBrokenSequence ?? 0) <= a.Sequence;
+
+        TimestampVerification? ts = null;
+        string? clockNote = null;
+        if (a.HasTimestamp)
         {
-            ct.ThrowIfCancellationRequested();
-            var sigOk = a.PayloadVersion > 0;
-            var trust = sigOk ? trusted.FirstOrDefault(k => string.Equals(k.Fingerprint, a.KeyFingerprint, StringComparison.OrdinalIgnoreCase)) : null;
-            var chainOk = bySequence.TryGetValue(a.Sequence, out var hash) && string.Equals(hash, a.EntryHash, StringComparison.Ordinal);
-
-            TimestampVerification? ts = null;
-            if (a.HasTimestamp)
+            ts = TryDecodeBase64(a.SignatureBase64) is { } signatureBytes
+                ? Rfc3161Timestamper.Verify(a.TsaToken!, signatureBytes)
+                : new TimestampVerification(false, false, null, null, "the attestation's signature is not valid base64, so the timestamp cannot be checked against it");
+            if (ts is { SignatureValid: true, Time: { } stamped } && (stamped - a.SignedUtc).Duration() > ClockTolerance)
             {
-                ts = TryDecodeBase64(a.SignatureBase64) is { } signatureBytes
-                    ? Rfc3161Timestamper.Verify(a.TsaToken!, signatureBytes)
-                    : new TimestampVerification(false, false, null, null, "the attestation's signature is not valid base64, so the timestamp cannot be checked against it");
+                clockNote = $"the signing computer said {a.SignedUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture)}, "
+                    + $"but the time authority saw it at {stamped.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture)}. Rely on the authority's time";
             }
-
-            var reasons = new List<string>();
-            if (!sigOk)
-            {
-                reasons.Add("signature does not verify under the embedded public key");
-            }
-            else
-            {
-                if (trust is null)
-                {
-                    reasons.Add($"signed by a key this workstation does not trust ({a.KeyFingerprint}) — the signature is valid, but it only means something once that fingerprint is confirmed with the examiner and their public key is added to the trusted keys");
-                }
-                if (!chainOk)
-                {
-                    reasons.Add(bySequence.ContainsKey(a.Sequence)
-                        ? $"entry {a.Sequence} now hashes differently from what was attested — the log was altered after signing"
-                        : $"chain no longer has an entry at sequence {a.Sequence}");
-                }
-                if (ts is { SignatureValid: false } && ts.Reason is not null)
-                {
-                    reasons.Add(ts.Reason);
-                }
-            }
-
-            results.Add(new AttestationVerification(a, sigOk, chainOk, reasons.Count == 0 ? null : string.Join("; ", reasons), ts)
-            {
-                KeyTrusted = trust is not null,
-                KeyTrustSource = trust?.Source,
-            });
         }
-        return results;
+
+        var reasons = new List<string>();
+        if (!sigOk)
+        {
+            reasons.Add("signature does not verify under the embedded public key");
+        }
+        else
+        {
+            if (trust is null)
+            {
+                reasons.Add($"signed by a key this workstation does not trust ({a.KeyFingerprint}). The signature is valid, but it only means something once that fingerprint is confirmed with the examiner and their public key is added to the trusted keys");
+            }
+            if (a.CaseId != caseId)
+            {
+                reasons.Add($"it was made for another case ({a.CaseId:D})");
+            }
+            else if (!hashOk)
+            {
+                reasons.Add(entry is not null
+                    ? $"entry {a.Sequence} now hashes differently from what was attested: the log was altered after signing"
+                    : $"the log no longer has an entry {a.Sequence}: entries were removed after signing");
+            }
+            else if (brokenBefore)
+            {
+                reasons.Add($"the log is broken at entry {chain.FirstBrokenSequence}, which this signature covers");
+            }
+            if (ts is { SignatureValid: false } && ts.Reason is not null)
+            {
+                reasons.Add(ts.Reason);
+            }
+        }
+
+        return new AttestationVerification(a, sigOk, hashOk && !brokenBefore, reasons.Count == 0 ? null : string.Join("; ", reasons), ts)
+        {
+            KeyTrusted = trust is not null,
+            KeyTrustSource = trust?.Source,
+            ClockNote = clockNote,
+        };
     }
 
     /// <summary>
     /// True when the signature verifies under the attestation's own embedded public key, for
     /// either payload version. This is the cryptographic check only: it says nothing about
-    /// whose key that is — see <see cref="AttestationVerification.KeyTrusted"/>.
+    /// whose key that is - see <see cref="AttestationVerification.KeyTrusted"/>.
     /// </summary>
     public static bool VerifySignature(CustodyAttestation a) => VerifiedPayloadVersion(a) > 0;
 
@@ -430,15 +649,17 @@ public sealed class CustodySigner
 
     /// <summary>
     /// The attestation as a self-contained JSON document. Publish it somewhere outside the
-    /// examiner's control — mail it to a supervisor, a ticket, a WORM share — and the chain
+    /// examiner's control - mail it to a supervisor, a ticket, a WORM share - and the chain
     /// gains an anchor that even the examiner cannot move.
     /// </summary>
-    public static string ExportAttestation(CustodyAttestation a)
+    public static string ExportAttestation(CustodyAttestation a) => ExportAttestation(a, indented: true);
+
+    internal static string ExportAttestation(CustodyAttestation a, bool indented)
     {
         var version = a.PayloadVersion > 0 ? a.PayloadVersion : VerifiedPayloadVersion(a);
-        return System.Text.Json.JsonSerializer.Serialize(new
+        return JsonSerializer.Serialize(new
         {
-            format = "cinder-custody-attestation/1",
+            format = ExportFormat,
             case_id = a.CaseId,
             sequence = a.Sequence,
             entry_hash = a.EntryHash,
@@ -451,7 +672,7 @@ public sealed class CustodySigner
             payload_version = version,
             signed_payload = version >= 2
                 ? PayloadV2Prefix + "|case_id|sequence|entry_hash|signed_utc|examiner (UTF-8, ISO 8601 round-trip)"
-                : "case_id|sequence|entry_hash|signed_utc (UTF-8, ISO 8601 round-trip) — the examiner name is not covered by the signature",
+                : "case_id|sequence|entry_hash|signed_utc (UTF-8, ISO 8601 round-trip); the examiner name is not covered by the signature",
             rfc3161_timestamp = a.HasTimestamp
                 ? new
                 {
@@ -461,7 +682,50 @@ public sealed class CustodySigner
                     covers = "SHA-256 of the signature bytes",
                 }
                 : null,
-        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+        }, new JsonSerializerOptions { WriteIndented = indented, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+    }
+
+    private const string ExportFormat = "cinder-custody-attestation/1";
+
+    /// <summary>
+    /// Reads back what <see cref="ExportAttestation(CustodyAttestation)"/> wrote. The signature is
+    /// checked again from the fields; nothing the file says about itself is believed.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The text is not an exported attestation.</exception>
+    public static CustodyAttestation ParseAttestation(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            string Text(string name) => root.GetProperty(name).GetString() ?? throw new FormatException($"{name} is empty.");
+            if (Text("format") != ExportFormat)
+            {
+                throw new InvalidDataException("This is not a Cinder custody signature file.");
+            }
+            var spki = Text("public_key_spki");
+            byte[]? token = null;
+            string? tsaUrl = null;
+            DateTimeOffset? tsaTime = null;
+            if (root.TryGetProperty("rfc3161_timestamp", out var ts) && ts.ValueKind == JsonValueKind.Object)
+            {
+                token = Convert.FromBase64String(ts.GetProperty("token_der").GetString() ?? "");
+                tsaUrl = ts.TryGetProperty("tsa_url", out var u) ? u.GetString() : null;
+                tsaTime = ts.TryGetProperty("time", out var t) && t.GetString() is { } time ? ParseTime(time) : null;
+            }
+            var a = new CustodyAttestation(
+                0, Guid.Parse(Text("case_id")), root.GetProperty("sequence").GetInt64(), Text("entry_hash"), ParseTime(Text("signed_utc")),
+                Text("examiner"), spki, Text("signature"), TryDecodeBase64(spki) is { } key ? Fingerprint(key) : "(unreadable public key)",
+                token, tsaUrl, tsaTime);
+            return a with { PayloadVersion = VerifiedPayloadVersion(a) };
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
+        {
+            throw new InvalidDataException("This is not a Cinder custody signature file, or it is damaged: " + ex.Message, ex);
+        }
+
+        static DateTimeOffset ParseTime(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     }
 
     /// <summary>Payload version 1: does not cover the examiner name. Verified for old attestations, never signed.</summary>
@@ -581,6 +845,7 @@ public sealed class CustodySigner
         public byte[]? TsaToken { get; set; }
         public string? TsaUrl { get; set; }
         public string? TsaTime { get; set; }
+        public long? LogSequence { get; set; }
 
         /// <summary>
         /// Never throws on a malformed row. The case file is evidence-adjacent and may have
@@ -598,7 +863,7 @@ public sealed class CustodySigner
 
             var a = new CustodyAttestation(Id, caseId, Sequence, EntryHash, signedUtc, Examiner, Spki, Signature, fingerprint,
                 TsaToken, TsaUrl, tsaTime);
-            return a with { PayloadVersion = VerifiedPayloadVersion(a) };
+            return a with { PayloadVersion = VerifiedPayloadVersion(a), LogSequence = LogSequence };
         }
     }
 }

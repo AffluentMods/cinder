@@ -10,8 +10,8 @@ namespace Cinder.Core.Tests;
 /// <summary>
 /// A report is built from bookmarks, and a bookmark is a row out of evidence: a page title, a
 /// file name, a registry value. These tests feed the exporters the strings an adversary would
-/// plant and assert that the output stays inert — no markup, no script, no fetch, no forged
-/// table cell — and that an unprintable byte does not fail the export.
+/// plant and assert that the output stays inert - no markup, no script, no fetch, no forged
+/// table cell - and that an unprintable byte does not fail the export.
 /// </summary>
 public sealed partial class ReportHostileContentTests : IDisposable
 {
@@ -89,7 +89,7 @@ public sealed partial class ReportHostileContentTests : IDisposable
             value.Should().NotStartWithEquivalentOf("javascript:").And.NotStartWithEquivalentOf("data:").And.NotStartWithEquivalentOf("file:");
         }
 
-        // The hostile strings are still there for the reader — as text.
+        // The hostile strings are still there for the reader - as text.
         html.Should().Contain("&lt;script&gt;fetch(");
         html.Should().Contain("&lt;img src=x onerror=alert(");
     }
@@ -159,12 +159,15 @@ public sealed partial class ReportHostileContentTests : IDisposable
     [InlineData(@"C:\Users\x\AppData\Roaming\[1].exe")]
     [InlineData("&lt;already&gt; &amp; entity &#x3c;")]
     [InlineData("# heading ## {#id .cls onclick=x} $math$ ^sup^")]
+    [InlineData("std::string::npos and ::hidden:: and :::note")]
+    [InlineData("https://evil.example/a_b?c=*d* www.evil.example mallory@evil.example")]
+    [InlineData("\"\"cited\"\" ^^footer $5 and $6")]
     public void EscapeInline_renders_back_as_the_original_text(string evidence)
     {
         var html = ReportMarkdown.ToSafeHtml("Value: " + ReportMarkdown.EscapeInline(evidence) + " :end");
 
-        // The only elements are the paragraph and, at most, an autolink for a bare http(s) URL.
-        OpeningTag().Matches(html).Select(m => m.Groups[1].Value).Should().OnlyContain(t => t == "p" || t == "a");
+        // This used to allow a link for a bare URL. An address out of evidence must not be one.
+        OpeningTag().Matches(html).Select(m => m.Groups[1].Value).Should().OnlyContain(t => t == "p");
 
         var text = WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", "")).Trim();
         text.Should().Be("Value: " + evidence + " :end");

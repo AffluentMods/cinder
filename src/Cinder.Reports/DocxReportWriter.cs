@@ -6,15 +6,21 @@ using DocumentFormat.OpenXml.Wordprocessing;
 namespace Cinder.Reports;
 
 /// <summary>
-/// Real DOCX export for Cinder reports. Built on top of the official DocumentFormat.OpenXml
-/// SDK so the output is a structurally valid Word document — Word, Pages, LibreOffice, and
-/// Google Docs all open it cleanly. Layout mirrors the QuestPDF PDF: cover metadata block,
-/// per-section bodies (paragraphs + bullets), exhibit cards inline with their parent section,
-/// and a final Exhibit Index table.
+/// Word export, built on the Open XML SDK so that Word, LibreOffice and Google Docs all open it.
+/// The same content as the PDF: a cover block, each section's text, tables and exhibits, and an
+/// exhibit index. Headings use real styles, so Word's navigation pane and table of contents work.
 /// </summary>
 internal static class DocxReportWriter
 {
-    public static void Write(Report report, string markdown, string outputPath)
+    private const string Accent = "FF7A1A";
+    private const string Muted = "666666";
+    private const string MonoFont = "Consolas";
+    private const int BulletList = 1;
+
+    /// <summary>Text width in twips: Letter paper with one-inch margins.</summary>
+    private const int TextWidth = 12240 - (2 * 1440);
+
+    public static void Write(Report report, string outputPath)
     {
         ArgumentNullException.ThrowIfNull(report);
         var dir = Path.GetDirectoryName(outputPath);
@@ -27,56 +33,253 @@ internal static class DocxReportWriter
         var main = doc.AddMainDocumentPart();
         main.Document = new Document();
         var body = main.Document.AppendChild(new Body());
+        main.AddNewPart<StyleDefinitionsPart>().Styles = BuildStyles();
+        main.AddNewPart<NumberingDefinitionsPart>().Numbering = BuildNumbering();
 
-        // ---- Core properties (Word's "File → Info → Properties" panel).
-        var corePart = doc.AddCoreFilePropertiesPart();
-        WriteCoreProps(corePart, report);
+        // Word's File > Info > Properties panel.
+        WriteCoreProps(doc.AddCoreFilePropertiesPart(), report);
 
-        // ---- Cover header (title + metadata).
-        AppendHeading(body, report.Title, level: 0);
-        AppendParagraph(body, $"Template · {ResolveTemplateName(report.TemplateId)}", italic: true);
-        AppendParagraph(body, "");
-        AppendMetadataRow(body, "Case", report.CaseName);
-        AppendMetadataRow(body, "Examiner", report.Examiner);
-        AppendMetadataRow(body, "Created (UTC)", report.CreatedUtc.ToString("u", CultureInfo.InvariantCulture));
-        AppendParagraph(body, "");
+        AppendStyled(body, "Title", ReportText.Visible(report.Title));
+        AppendPlain(body, $"Template: {ReportTemplates.NameOf(report.TemplateId)}", muted: true);
+        AppendField(body, new ReportField("Case", report.CaseName));
+        AppendField(body, new ReportField("Examiner", report.Examiner));
+        AppendField(body, new ReportField("Created", ReportText.Utc(report.CreatedUtc)));
 
-        // ---- Sections.
         foreach (var section in report.Sections)
         {
-            AppendHeading(body, section.Title, level: 1);
-            foreach (var (kind, text) in BlocksFromMarkdown(section.MarkdownBody))
+            AppendStyled(body, "Heading1", ReportText.Visible(section.Title));
+            AppendMarkdown(body, section.MarkdownBody);
+            foreach (var table in section.Tables ?? [])
             {
-                switch (kind)
-                {
-                    case BlockKind.Bullet:
-                        AppendBullet(body, text);
-                        break;
-                    case BlockKind.Heading:
-                        AppendHeading(body, text, level: 2);
-                        break;
-                    default:
-                        AppendParagraph(body, text);
-                        break;
-                }
+                AppendStyled(body, "Heading2", ReportText.Visible(table.Title));
+                AppendTable(body, table.Headers, table.Rows);
             }
             foreach (var exhibit in section.Exhibits)
             {
-                AppendExhibitCard(body, exhibit, report.Examiner);
+                AppendStyled(body, "Heading2", ReportText.Visible($"{exhibit.Id}: {exhibit.Title}"));
+                AppendMarkdown(body, exhibit.Description);
+                foreach (var field in ReportBuilder.FieldsOf(exhibit, report.Examiner))
+                {
+                    AppendField(body, field);
+                }
             }
         }
 
-        // ---- Exhibit Index.
-        var allExhibits = report.Sections.SelectMany(s => s.Exhibits).ToList();
-        if (allExhibits.Count > 0)
+        var exhibits = report.Sections.SelectMany(s => s.Exhibits).ToList();
+        if (exhibits.Count > 0)
         {
-            AppendHeading(body, "Exhibit Index", level: 1);
-            AppendExhibitTable(body, allExhibits);
+            AppendStyled(body, "Heading1", "Exhibit Index");
+            AppendTable(body, ["ID", "Title", "Type", "Recorded", "SHA-256"],
+                [.. exhibits.Select(e => (IReadOnlyList<string>)[e.Id, e.Title, e.Kind.ToString(), ReportText.Utc(e.CapturedUtc), e.Sha256 ?? "none"])]);
         }
 
-        // Footer-ish closer.
-        AppendParagraph(body, $"Generated by Cinder · github.com/AffluentMods/cinder · {DateTimeOffset.UtcNow:u}", italic: true);
+        AppendPlain(body, $"Generated by Cinder, github.com/AffluentMods/cinder, {ReportText.Utc(DateTimeOffset.UtcNow)}", muted: true);
+        body.AppendChild(new SectionProperties(
+            new PageSize { Width = 12240, Height = 15840 },
+            new PageMargin { Top = 1440, Right = 1440, Bottom = 1440, Left = 1440, Header = 720, Footer = 720, Gutter = 0 }));
         main.Document.Save();
+    }
+
+    private static Styles BuildStyles()
+    {
+        var styles = new Styles(
+            new DocDefaults(
+                new RunPropertiesDefault(new RunPropertiesBaseStyle(
+                    new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri", EastAsia = "Microsoft YaHei", ComplexScript = "Arial" },
+                    new FontSize { Val = "22" })),
+                new ParagraphPropertiesDefault(new ParagraphPropertiesBaseStyle(
+                    new SpacingBetweenLines { After = "120" }))),
+            new Style(new StyleName { Val = "Normal" }) { Type = StyleValues.Paragraph, StyleId = "Normal", Default = true });
+        foreach (var (id, name, size, level) in new[] { ("Title", "Title", "44", -1), ("Heading1", "heading 1", "32", 0), ("Heading2", "heading 2", "26", 1), ("Heading3", "heading 3", "24", 2) })
+        {
+            var paragraph = new StyleParagraphProperties(new KeepNext(), new SpacingBetweenLines { Before = "240", After = "120" });
+            if (level >= 0)
+            {
+                paragraph.Append(new OutlineLevel { Val = level });
+            }
+            styles.Append(new Style(
+                new StyleName { Val = name },
+                new BasedOn { Val = "Normal" },
+                new NextParagraphStyle { Val = "Normal" },
+                new PrimaryStyle(),
+                paragraph,
+                new StyleRunProperties(new Bold(), new Color { Val = Accent }, new FontSize { Val = size }))
+            {
+                Type = StyleValues.Paragraph,
+                StyleId = id,
+            });
+        }
+        return styles;
+    }
+
+    private static Numbering BuildNumbering()
+    {
+        var bullets = new AbstractNum(new MultiLevelType { Val = MultiLevelValues.HybridMultilevel }) { AbstractNumberId = 0 };
+        for (var level = 0; level < 9; level++)
+        {
+            bullets.Append(new Level(
+                new StartNumberingValue { Val = 1 },
+                new NumberingFormat { Val = NumberFormatValues.Bullet },
+                new LevelText { Val = "\u2022" },
+                new LevelJustification { Val = LevelJustificationValues.Left },
+                new PreviousParagraphProperties(Indent(level + 1)))
+            {
+                LevelIndex = level,
+            });
+        }
+        return new Numbering(bullets, new NumberingInstance(new AbstractNumId { Val = 0 }) { NumberID = BulletList });
+    }
+
+    private static Indentation Indent(int depth) =>
+        new() { Left = (360 * depth).ToString(CultureInfo.InvariantCulture), Hanging = "360" };
+
+    private static void AppendMarkdown(Body body, string? markdown)
+    {
+        foreach (var block in ReportBlocks.Parse(markdown))
+        {
+            if (block.TableRows is { Count: > 0 } rows)
+            {
+                AppendTable(body, rows[0], [.. rows.Skip(1)]);
+                continue;
+            }
+            var properties = new ParagraphProperties();
+            var runs = block.Runs;
+            switch (block.Kind)
+            {
+                case BlockKind.Heading:
+                    // Section titles are level 1, so a heading inside a section starts below that.
+                    properties.Append(new ParagraphStyleId { Val = block.Level <= 2 ? "Heading2" : "Heading3" });
+                    break;
+                case BlockKind.ListItem when block.Marker == "\u2022":
+                    properties.Append(new NumberingProperties(
+                        new NumberingLevelReference { Val = Math.Min(block.Level, 9) - 1 }, new NumberingId { Val = BulletList }));
+                    break;
+                case BlockKind.ListItem:
+                    // The number is written as text so that it is the one the examiner wrote.
+                    properties.Append(Indent(block.Level));
+                    runs = [new TextRun(block.Marker + "\t"), .. runs];
+                    break;
+                case BlockKind.Quote:
+                    properties.Append(new Indentation { Left = "360" });
+                    break;
+                case BlockKind.Rule:
+                    properties.Append(new ParagraphBorders(new BottomBorder { Val = BorderValues.Single, Size = 4, Space = 1, Color = "999999" }));
+                    break;
+                default:
+                    if (block.Level > 0)
+                    {
+                        properties.Append(new Indentation { Left = (360 * block.Level).ToString(CultureInfo.InvariantCulture) });
+                    }
+                    break;
+            }
+            body.AppendChild(new Paragraph([properties, .. runs.Select(RunOf)]));
+        }
+    }
+
+    private static Run RunOf(TextRun text)
+    {
+        var properties = new RunProperties();
+        if (text.Code)
+        {
+            properties.Append(new RunFonts { Ascii = MonoFont, HighAnsi = MonoFont });
+        }
+        if (text.Bold)
+        {
+            properties.Append(new Bold());
+        }
+        if (text.Italic)
+        {
+            properties.Append(new Italic());
+        }
+        return BuildRun(properties, text.Text);
+    }
+
+    /// <summary>
+    /// A run whose line breaks and tabs are Word's own. A newline inside a text element is
+    /// treated as a space, which ran an exhibit's lines together into one paragraph.
+    /// </summary>
+    private static Run BuildRun(RunProperties properties, string text)
+    {
+        var run = new Run(properties);
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0)
+            {
+                run.Append(new Break());
+            }
+            var parts = lines[i].Split('\t');
+            for (var j = 0; j < parts.Length; j++)
+            {
+                if (j > 0)
+                {
+                    run.Append(new TabChar());
+                }
+                if (parts[j].Length > 0)
+                {
+                    run.Append(SafeText(parts[j]));
+                }
+            }
+        }
+        return run;
+    }
+
+    private static void AppendStyled(Body body, string style, string text) =>
+        body.AppendChild(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = style }), BuildRun(new RunProperties(), text)));
+
+    private static void AppendPlain(Body body, string text, bool muted) =>
+        body.AppendChild(new Paragraph(BuildRun(muted ? new RunProperties(new Italic(), new Color { Val = Muted }) : new RunProperties(), text)));
+
+    /// <summary>A label and its value, each value exactly as it was found.</summary>
+    private static void AppendField(Body body, ReportField field) =>
+        body.AppendChild(new Paragraph(
+            new ParagraphProperties(new SpacingBetweenLines { After = "40" }),
+            BuildRun(new RunProperties(new Bold(), new Color { Val = Muted }), ReportText.Visible(field.Name) + ": "),
+            BuildRun(new RunProperties(), ReportText.Visible(field.Value))));
+
+    private static void AppendTable(Body body, IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        var columns = Math.Max(1, Math.Max(headers.Count, rows.Count == 0 ? 0 : rows.Max(r => r.Count)));
+        var width = (TextWidth / columns).ToString(CultureInfo.InvariantCulture);
+        var table = new Table(
+            new TableProperties(
+                new TableWidth { Width = "5000", Type = TableWidthUnitValues.Pct },
+                new TableBorders(
+                    new TopBorder { Val = BorderValues.Single, Size = 4 },
+                    new LeftBorder { Val = BorderValues.Single, Size = 4 },
+                    new BottomBorder { Val = BorderValues.Single, Size = 4 },
+                    new RightBorder { Val = BorderValues.Single, Size = 4 },
+                    new InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
+                    new InsideVerticalBorder { Val = BorderValues.Single, Size = 4 }),
+                new TableLayout { Type = TableLayoutValues.Autofit }),
+            new TableGrid(Enumerable.Range(0, columns).Select(_ => new GridColumn { Width = width })));
+
+        table.Append(BuildRow(headers, columns, header: true));
+        foreach (var row in rows)
+        {
+            table.Append(BuildRow(row, columns, header: false));
+        }
+        body.AppendChild(table);
+        body.AppendChild(new Paragraph());   // without one, Word joins two tables that follow each other
+    }
+
+    private static TableRow BuildRow(IReadOnlyList<string> cells, int columns, bool header)
+    {
+        var row = new TableRow();
+        if (header)
+        {
+            row.Append(new TableRowProperties(new TableHeader()));   // repeated at the top of each page
+        }
+        for (var i = 0; i < columns; i++)
+        {
+            var properties = header
+                ? new RunProperties(new Bold(), new Color { Val = Accent }, new FontSize { Val = "18" })
+                : new RunProperties(new FontSize { Val = "18" });
+            row.Append(new TableCell(new Paragraph(
+                new ParagraphProperties(new SpacingBetweenLines { After = "0" }),
+                BuildRun(properties, ReportText.Visible(i < cells.Count ? cells[i] : "")))));
+        }
+        return row;
     }
 
     private static void WriteCoreProps(CoreFilePropertiesPart corePart, Report report)
@@ -103,7 +306,7 @@ internal static class DocxReportWriter
     /// A text run that is safe to serialise. Evidence strings routinely carry C0 control
     /// characters (an ESC in a file name, a NUL in a registry value, a lone surrogate from a
     /// truncated UTF-16 buffer). XML 1.0 cannot represent them at all, and the Open XML SDK
-    /// throws on save — one such character in one bookmark used to fail the whole export.
+    /// throws on save - one such character in one bookmark used to fail the whole export.
     /// </summary>
     private static Text SafeText(string? text) =>
         new(XmlSafe(text)) { Space = SpaceProcessingModeValues.Preserve };
@@ -145,163 +348,4 @@ internal static class DocxReportWriter
         }
         return sb?.ToString() ?? text;
     }
-
-    private static void AppendHeading(Body body, string text, int level)
-    {
-        var run = new Run(SafeText(text));
-        var runProps = new RunProperties(
-            new Bold(),
-            new FontSize { Val = level switch { 0 => "44", 1 => "32", _ => "26" } },
-            new Color { Val = "FF7A1A" });
-        run.PrependChild(runProps);
-        var para = new Paragraph(run);
-        para.PrependChild(new ParagraphProperties(
-            new SpacingBetweenLines { Before = "240", After = "120" }));
-        body.AppendChild(para);
-    }
-
-    private static void AppendParagraph(Body body, string text, bool italic = false)
-    {
-        var run = new Run(SafeText(text));
-        if (italic)
-        {
-            run.PrependChild(new RunProperties(new Italic(), new Color { Val = "666666" }));
-        }
-        var para = new Paragraph(run);
-        para.PrependChild(new ParagraphProperties(new SpacingBetweenLines { After = "120" }));
-        body.AppendChild(para);
-    }
-
-    private static void AppendBullet(Body body, string text)
-    {
-        var para = new Paragraph(new Run(SafeText(text)));
-        para.PrependChild(new ParagraphProperties(
-            new Indentation { Left = "360" },
-            new NumberingProperties(new NumberingLevelReference { Val = 0 }, new NumberingId { Val = 1 })));
-        body.AppendChild(para);
-    }
-
-    private static void AppendMetadataRow(Body body, string label, string value)
-    {
-        var labelRun = new Run(SafeText(label + ": "));
-        labelRun.PrependChild(new RunProperties(new Bold(), new Color { Val = "9CA0AB" }));
-        var valueRun = new Run(SafeText(value));
-        body.AppendChild(new Paragraph(labelRun, valueRun));
-    }
-
-    private static void AppendExhibitCard(Body body, Exhibit e, string defaultExaminer)
-    {
-        AppendHeading(body, $"{e.Id} · {e.Title}", level: 2);
-        if (!string.IsNullOrEmpty(e.Description))
-        {
-            AppendParagraph(body, e.Description);
-        }
-        if (!string.IsNullOrEmpty(e.FilePath))
-        {
-            AppendMetadataRow(body, "File", e.FilePath);
-        }
-        if (e.FileSize.HasValue)
-        {
-            AppendMetadataRow(body, "Size", $"{e.FileSize.Value:N0} bytes");
-        }
-        if (!string.IsNullOrEmpty(e.Sha256))
-        {
-            AppendMetadataRow(body, "SHA-256", e.Sha256);
-        }
-        AppendMetadataRow(body, "Captured", $"{e.CapturedUtc:u} by {e.Examiner ?? defaultExaminer}");
-    }
-
-    private static void AppendExhibitTable(Body body, IReadOnlyList<Exhibit> exhibits)
-    {
-        var table = new Table();
-        var tableProps = new TableProperties(
-            new TableBorders(
-                new TopBorder { Val = BorderValues.Single, Size = 4 },
-                new BottomBorder { Val = BorderValues.Single, Size = 4 },
-                new LeftBorder { Val = BorderValues.Single, Size = 4 },
-                new RightBorder { Val = BorderValues.Single, Size = 4 },
-                new InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
-                new InsideVerticalBorder { Val = BorderValues.Single, Size = 4 }),
-            new TableLayout { Type = TableLayoutValues.Autofit });
-        table.AppendChild(tableProps);
-
-        // Header row.
-        table.AppendChild(BuildRow(["ID", "Title", "Type", "Captured", "SHA-256"], header: true));
-        foreach (var e in exhibits)
-        {
-            table.AppendChild(BuildRow(
-                [e.Id, e.Title, e.Kind.ToString(),
-                 e.CapturedUtc.ToString("u", CultureInfo.InvariantCulture),
-                 e.Sha256 ?? "—"]));
-        }
-        body.AppendChild(table);
-    }
-
-    private static TableRow BuildRow(IReadOnlyList<string> cells, bool header = false)
-    {
-        var row = new TableRow();
-        foreach (var c in cells)
-        {
-            var run = new Run(SafeText(c));
-            if (header)
-            {
-                run.PrependChild(new RunProperties(new Bold(), new Color { Val = "FF7A1A" }));
-            }
-            var cellPara = new Paragraph(run);
-            var cell = new TableCell(cellPara);
-            row.AppendChild(cell);
-        }
-        return row;
-    }
-
-    private enum BlockKind { Paragraph, Bullet, Heading }
-
-    private static IEnumerable<(BlockKind, string)> BlocksFromMarkdown(string md)
-    {
-        if (string.IsNullOrWhiteSpace(md)) yield break;
-        var paragraph = new System.Text.StringBuilder();
-        foreach (var raw in md.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = raw.TrimEnd();
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return (BlockKind.Paragraph, paragraph.ToString().Trim());
-                    paragraph.Clear();
-                }
-                continue;
-            }
-            if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return (BlockKind.Paragraph, paragraph.ToString().Trim());
-                    paragraph.Clear();
-                }
-                yield return (BlockKind.Bullet, line[2..].Trim());
-                continue;
-            }
-            if (line.StartsWith("# ", StringComparison.Ordinal) ||
-                line.StartsWith("## ", StringComparison.Ordinal) ||
-                line.StartsWith("### ", StringComparison.Ordinal))
-            {
-                if (paragraph.Length > 0)
-                {
-                    yield return (BlockKind.Paragraph, paragraph.ToString().Trim());
-                    paragraph.Clear();
-                }
-                yield return (BlockKind.Heading, line.TrimStart('#', ' '));
-                continue;
-            }
-            paragraph.AppendLine(line);
-        }
-        if (paragraph.Length > 0)
-        {
-            yield return (BlockKind.Paragraph, paragraph.ToString().Trim());
-        }
-    }
-
-    private static string ResolveTemplateName(string id) =>
-        ReportTemplates.All.FirstOrDefault(t => t.Id == id)?.Name ?? id;
 }

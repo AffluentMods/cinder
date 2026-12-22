@@ -5,8 +5,8 @@ namespace Cinder.Carving;
 /// <summary>
 /// Built-in carving rules for the forensically common formats.
 ///
-/// <para>A header pattern alone is weak evidence — "MZ" and "BM" each occur about once in
-/// every 64 KiB of compressed data — and a fixed maximum length is no length at all. So every
+/// <para>A header pattern alone is weak evidence - "MZ" and "BM" each occur about once in
+/// every 64 KiB of compressed data - and a fixed maximum length is no length at all. So every
 /// rule here that can do better does: it checks the structure behind the pattern before
 /// anything is read (<see cref="CarveSignature.Probe"/> returning
 /// <see cref="CarveProbeResult.NotThisFormat"/> drops the hit), and it takes the object's size
@@ -31,10 +31,11 @@ public static class CarveSignatures
     [
         // ---- images -------------------------------------------------------------------------
         new("JPEG", "jpg", [0xFF, 0xD8, 0xFF], [0xFF, 0xD9], 30 * MiB) { Probe = ProbeJpeg },
-        new("PNG", "png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82], 80 * MiB) { FooterRequired = true },
+        new("PNG", "png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], null, 80 * MiB) { Probe = ProbePng },
         new("GIF", "gif", "GIF8"u8.ToArray(), null, 10 * MiB) { Probe = ProbeGif },
         new("BMP", "bmp", "BM"u8.ToArray(), null, 50 * MiB) { Probe = ProbeBmp },
         new("TIFF", "tiff", [0x49, 0x49, 0x2A, 0x00], null, 100 * MiB) { Probe = ProbeTiff },
+        new("TIFF (big-endian)", "tiff", [0x4D, 0x4D, 0x00, 0x2A], null, 100 * MiB) { Probe = ProbeTiff },
         new("WebP", "webp", "WEBPVP8"u8.ToArray(), null, 50 * MiB) { HeaderOffset = 8, Probe = ProbeRiff },
         new("HEIC", "heic", "ftypheic"u8.ToArray(), null, 100 * MiB) { HeaderOffset = 4, Probe = ProbeIsoBmff },
 
@@ -44,17 +45,18 @@ public static class CarveSignatures
         new("OLE Compound (DOC/XLS/PPT/MSG/MSI)", "doc", [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1], null, 100 * MiB) { Probe = ProbeOle },
 
         // ---- archives -----------------------------------------------------------------------
-        // The end-of-central-directory record is the footer; 18 more bytes complete it.
-        new("ZIP (incl. DOCX/XLSX/JAR/APK)", "zip", [0x50, 0x4B, 0x03, 0x04], [0x50, 0x4B, 0x05, 0x06], 500 * MiB)
-            { Probe = ProbeZip, FooterRequired = true, FooterTrailerBytes = 18 },
+        new("ZIP (incl. DOCX/XLSX/JAR/APK)", "zip", [0x50, 0x4B, 0x03, 0x04], null, 4 * GiB) { Probe = ProbeZip },
         new("RAR", "rar", [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07], null, GiB) { Probe = ProbeRar },
         new("7Z", "7z", [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C], null, GiB) { Probe = Probe7z },
 
         // ---- audio / video ------------------------------------------------------------------
-        new("MP3", "mp3", "ID3"u8.ToArray(), null, 50 * MiB) { Probe = ProbeId3 },
+        new("MP3", "mp3", "ID3"u8.ToArray(), null, 50 * MiB) { Probe = ProbeId3, Group = "mp3" },
+        new("MP3 (no tag)", "mp3", [0xFF, 0xFB], null, 50 * MiB) { Probe = ProbeMp3Frames, Group = "mp3" },
+        new("MP3 (no tag, checksummed)", "mp3", [0xFF, 0xFA], null, 50 * MiB) { Probe = ProbeMp3Frames, Group = "mp3" },
+        new("MP3 (no tag, low sample rate)", "mp3", [0xFF, 0xF3], null, 50 * MiB) { Probe = ProbeMp3Frames, Group = "mp3" },
         new("MP4", "mp4", "ftyp"u8.ToArray(), null, 4 * GiB) { HeaderOffset = 4, Probe = ProbeMp4 },
-        new("WAV", "wav", "WAVEfmt "u8.ToArray(), null, 500 * MiB) { HeaderOffset = 8, Probe = ProbeRiff },
-        new("AVI", "avi", "AVI LIST"u8.ToArray(), null, 4 * GiB) { HeaderOffset = 8, Probe = ProbeRiff },
+        new("WAV", "wav", "WAVE"u8.ToArray(), null, 500 * MiB) { HeaderOffset = 8, Probe = ProbeRiff },
+        new("AVI", "avi", "AVI LIST"u8.ToArray(), null, 16 * GiB) { HeaderOffset = 8, Probe = ProbeAvi },
         new("Matroska/WebM", "mkv", [0x1A, 0x45, 0xDF, 0xA3], null, 10 * GiB) { Probe = ProbeMatroska },
 
         // ---- executables --------------------------------------------------------------------
@@ -72,6 +74,9 @@ public static class CarveSignatures
 
         // ---- network captures ---------------------------------------------------------------
         new("PCAP", "pcap", [0xD4, 0xC3, 0xB2, 0xA1], null, 4 * GiB) { Probe = ProbePcap },
+        new("PCAP (big-endian)", "pcap", [0xA1, 0xB2, 0xC3, 0xD4], null, 4 * GiB) { Probe = ProbePcap },
+        new("PCAP (nanosecond)", "pcap", [0x4D, 0x3C, 0xB2, 0xA1], null, 4 * GiB) { Probe = ProbePcap },
+        new("PCAP (nanosecond, big-endian)", "pcap", [0xA1, 0xB2, 0x3C, 0x4D], null, 4 * GiB) { Probe = ProbePcap },
         new("PCAPNG", "pcapng", [0x0A, 0x0D, 0x0D, 0x0A], null, 4 * GiB) { Probe = ProbePcapNg },
     ];
 
@@ -118,15 +123,16 @@ public static class CarveSignatures
         Span<byte> b = stackalloc byte[2];
         byte[]? scratch = null;
         long pos = 2;
+        long scan = -1;                     // where the first picture data starts
         for (int segments = 0; segments < 8192; segments++)
         {
             if (pos + 2 > limit || !src.TryRead(pos, b))
             {
-                return Damaged;
+                return DamagedJpeg(src, scan, pos);
             }
             if (b[0] != 0xFF)
             {
-                return Damaged;
+                return DamagedJpeg(src, scan, pos);
             }
             var marker = b[1];
             if (marker == 0xFF)
@@ -143,18 +149,22 @@ public static class CarveSignatures
                 pos += 2;                   // stand-alone markers carry no length
                 continue;
             }
-            if (marker < 0xC0)
+            // 02..BF are not markers. A start-of-image is another file. Once picture data has
+            // begun only tables, comments and further scans may follow; anything else is the
+            // content of whatever overwrote the rest of this one.
+            if (marker < 0xC0 || marker == 0xD8
+                || (scan >= 0 && marker is not (0xC4 or 0xCC or (>= 0xDA and <= 0xDD) or (>= 0xE0 and <= 0xEF) or 0xFE)))
             {
-                return Damaged;
+                return DamagedJpeg(src, scan, pos);
             }
             if (pos + 4 > limit || !src.TryRead(pos + 2, b))
             {
-                return Damaged;
+                return DamagedJpeg(src, scan, pos);
             }
             var length = (b[0] << 8) | b[1];
             if (length < 2)
             {
-                return Damaged;
+                return DamagedJpeg(src, scan, pos);
             }
             pos += 2 + length;
 
@@ -163,14 +173,155 @@ public static class CarveSignatures
                 // Entropy-coded data: FF is always followed by 00 (stuffing) or a restart
                 // marker, so the next FF xx that is neither is the next real marker.
                 scratch ??= new byte[32 * 1024];
+                scan = scan < 0 ? pos : scan;
                 pos = NextJpegMarker(src, pos, limit, scratch);
                 if (pos < 0)
                 {
-                    return Damaged;
+                    return DamagedJpeg(src, scan, limit);
                 }
             }
         }
+        return DamagedJpeg(src, scan, pos);
+    }
+
+    /// <summary>
+    /// A JPEG whose picture data has begun can be shown down to where it breaks off, so that
+    /// much is offered as a partial file. Data that runs into a wiped area ends where it starts.
+    /// </summary>
+    private static long DamagedJpeg(CarveSource src, long scan, long end)
+    {
+        const int smallest = 256;
+        if (scan < 0 || end - scan < smallest)
+        {
+            return Damaged;
+        }
+        end = FirstZeroRun(src, scan, Math.Min(end, src.Limit));
+        if (end - scan >= smallest)
+        {
+            src.SoundBytes = end;
+        }
         return Damaged;
+    }
+
+    /// <summary>Where the first 4 KiB run of zeros in [from, to) starts, or <paramref name="to"/>.</summary>
+    private static long FirstZeroRun(CarveSource src, long from, long to)
+    {
+        const int run = 4096;
+        var block = new byte[32 * 1024];
+        var pos = from;
+        long zerosFrom = -1;
+        while (pos < to)
+        {
+            var got = src.Read(pos, block.AsSpan(0, (int)Math.Min(block.Length, to - pos)));
+            if (got <= 0)
+            {
+                return zerosFrom >= 0 ? zerosFrom : pos;
+            }
+            for (var i = 0; i < got; i++)
+            {
+                if (block[i] != 0)
+                {
+                    zerosFrom = -1;
+                }
+                else
+                {
+                    zerosFrom = zerosFrom < 0 ? pos + i : zerosFrom;
+                    if (pos + i - zerosFrom + 1 >= run)
+                    {
+                        return zerosFrom;
+                    }
+                }
+            }
+            pos += got;
+        }
+        return to;
+    }
+
+    /// <summary>
+    /// Walks the chunks from IHDR to IEND. Searching for the IEND bytes instead runs, when the
+    /// end of this picture has been overwritten, to the end of the next one, and takes that
+    /// picture with it. Every chunk carries a CRC: a mismatch in an otherwise whole chain means
+    /// the length is right but the content is not, which the examiner is told.
+    /// </summary>
+    internal static long ProbePng(CarveSource src)
+    {
+        Span<byte> b = stackalloc byte[8];
+        var limit = src.Limit;
+        var block = new byte[32 * 1024];
+        long pos = 8;
+        long good = 0;                      // end of the last chunk whose CRC matched
+        var hasPicture = false;
+        var badChunks = 0;
+        for (var chunks = 0; chunks < 1_000_000; chunks++)
+        {
+            if (pos + 12 > limit || !src.TryRead(pos, b))
+            {
+                break;
+            }
+            var length = U32Be(b, 0);
+            var type = b.Slice(4, 4);
+            var isHeader = type.SequenceEqual("IHDR"u8);
+            if ((chunks == 0) != isHeader || (isHeader && length != 13) || !IsAsciiLetters(type) || pos + 12L + length > limit)
+            {
+                break;
+            }
+
+            var crc = new System.IO.Hashing.Crc32();
+            crc.Append(type);
+            var at = pos + 8;
+            var end = at + length;
+            while (at < end)
+            {
+                var got = src.Read(at, block.AsSpan(0, (int)Math.Min(block.Length, end - at)));
+                if (got <= 0)
+                {
+                    break;
+                }
+                crc.Append(block.AsSpan(0, got));
+                at += got;
+            }
+            if (at < end || !src.TryReadUInt32BigEndian(end, out var stored))
+            {
+                break;
+            }
+            pos = end + 4;
+            if (stored == crc.GetCurrentHashAsUInt32())
+            {
+                good = pos;
+            }
+            else
+            {
+                badChunks++;
+            }
+            if (type.SequenceEqual("IEND"u8))
+            {
+                if (badChunks > 0)
+                {
+                    src.Remark = $"complete, but {badChunks} part{(badChunks == 1 ? "" : "s")} of it failed the checksum: some of the picture may be wrong";
+                }
+                return pos;
+            }
+            hasPicture |= type.SequenceEqual("IDAT"u8);
+        }
+
+        if (hasPicture)
+        {
+            src.SoundBytes = pos;
+            src.SettledBytes = good;        // a chunk that fails its CRC may span the next file
+        }
+        return Damaged;
+    }
+
+    private static bool IsAsciiLetters(ReadOnlySpan<byte> s)
+    {
+        foreach (var b in s)
+        {
+            if (!char.IsAsciiLetter((char)b))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static long NextJpegMarker(CarveSource src, long pos, long limit, byte[] scratch)
@@ -231,8 +382,8 @@ public static class CarveSignatures
     }
 
     /// <summary>
-    /// Walks the GIF block structure to the trailer byte. The bytes <c>00 3B</c> — a block
-    /// terminator followed by the trailer — are what a GIF ends with, but the same two bytes
+    /// Walks the GIF block structure to the trailer byte. The bytes <c>00 3B</c> - a block
+    /// terminator followed by the trailer - are what a GIF ends with, but the same two bytes
     /// turn up inside compressed image data about once in every 64 KiB, so cutting at their
     /// first occurrence truncates most images of any size. Image data is a chain of length-
     /// prefixed sub-blocks; following the lengths steps over it without looking inside.
@@ -350,23 +501,45 @@ public static class CarveSignatures
         {
             return No;
         }
-        var ifd = U32(h, 4);
+        var big = h[0] == (byte)'M';        // "MM": big-endian, "II": little-endian
+        var ifd = big ? U32Be(h, 4) : U32(h, 4);
         if (ifd < 8 || (ifd & 1) != 0)
         {
             return No;                      // IFDs start on a word boundary, after the header
         }
-        if (!src.TryReadUInt16LittleEndian(ifd, out var entries) || entries is 0 or > 4096)
+        Span<byte> b = stackalloc byte[2];
+        if (!src.TryRead(ifd, b) || (big ? U16Be(b, 0) : U16(b, 0)) is 0 or > 4096)
         {
             return No;
         }
         return Unknown;                     // TIFF has no overall length field
     }
 
+    /// <summary>
+    /// AVI. The size field is 32 bits and many writers stop a RIFF chunk at 1 GiB, so a longer
+    /// recording continues in further <c>RIFF size AVIX</c> chunks right after the first
+    /// (OpenDML). They are part of the same file.
+    /// </summary>
+    internal static long ProbeAvi(CarveSource src)
+    {
+        var end = ProbeRiff(src);
+        Span<byte> b = stackalloc byte[12];
+        while (end > 0 && end + 12 <= src.Limit && src.TryRead(end, b)
+            && b[..4].SequenceEqual("RIFF"u8) && b[8..].SequenceEqual("AVIX"u8) && U32(b, 4) >= 4)
+        {
+            var size = U32(b, 4);
+            end += 8L + size + (size & 1);
+        }
+        return end;
+    }
+
     /// <summary>RIFF: <c>"RIFF" size32 form</c>; the size counts everything after itself.</summary>
     private static long ProbeRiff(CarveSource src)
     {
         var h = src.Head;
-        if (h.Length < 12 || !h[..4].SequenceEqual("RIFF"u8))
+        // The first chunk need not be the one everybody expects: a broadcast WAV opens with
+        // "bext" or "JUNK" and only then "fmt ".
+        if (h.Length < 16 || !h[..4].SequenceEqual("RIFF"u8) || !IsFourCc(h.Slice(12, 4)))
         {
             return No;
         }
@@ -429,7 +602,7 @@ public static class CarveSignatures
             }
             else if (size == 0)
             {
-                // "Extends to the end of the file" — which carving cannot know.
+                // "Extends to the end of the file" - which carving cannot know.
                 return boxes >= 1 ? Unknown : No;
             }
             else if (size < 8)
@@ -474,15 +647,15 @@ public static class CarveSignatures
     /// <summary>
     /// Finds the end-of-file marker that ends the document, which is often not the first one.
     ///
-    /// <para>A PDF saved incrementally keeps its old content and appends a new section — more
-    /// objects, a cross-reference table, <c>startxref</c>, <c>%%EOF</c> — for every save; a
+    /// <para>A PDF saved incrementally keeps its old content and appends a new section - more
+    /// objects, a cross-reference table, <c>startxref</c>, <c>%%EOF</c> - for every save; a
     /// linearised ("fast web view") PDF has an <c>%%EOF</c> after its first-page section, a few
     /// hundred bytes in; and a PDF attached inside another brings its own. Stopping at the
     /// first marker carves, respectively, an outdated revision, a stub, or half a file.</para>
     ///
     /// <para>Each <c>%%EOF</c> is preceded by <c>startxref N</c>, where N is the offset, from
     /// the start of the file, of that section's cross-reference data. A marker belongs to this
-    /// document when the bytes at N — counted from this object's first byte — are in fact a
+    /// document when the bytes at N - counted from this object's first byte - are in fact a
     /// cross-reference table or an object. The walk goes from marker to marker for as long as
     /// what follows still reads as PDF syntax, and the document ends at the last marker that
     /// belongs. The next file's <c>%PDF-</c> header, or anything that is not PDF, stops it.</para>
@@ -526,7 +699,12 @@ public static class CarveSignatures
         {
             return Damaged;     // a header and no end within the limit
         }
-        return verified >= 0 ? verified : first;
+        if (verified < 0)
+        {
+            src.LengthIsUnverified = true;      // the marker may be the next document's
+            return first;
+        }
+        return verified;
     }
 
     private static bool IsPdfWhitespace(byte c) => c is 0x00 or 0x09 or 0x0A or 0x0C or 0x0D or 0x20;
@@ -721,7 +899,13 @@ public static class CarveSignatures
         return (sectors + 1) * sector;      // + the header sector
     }
 
-    private static long ProbeZip(CarveSource src)
+    /// <summary>
+    /// Walks the archive the way it was written: entry after entry, the central directory, the
+    /// end record with its comment. Searching for the first end record instead stops inside an
+    /// archive stored in the archive, and, when the end of this one was overwritten, runs to the
+    /// end of the next one.
+    /// </summary>
+    internal static long ProbeZip(CarveSource src)
     {
         var h = src.Head;
         if (h.Length < 30)
@@ -736,8 +920,206 @@ public static class CarveSignatures
         {
             return No;                      // compression method
         }
-        var nameLength = U16(h, 26);
-        return nameLength is 0 or > 1024 ? No : Unknown;
+        if (U16(h, 26) is 0 or > 1024)
+        {
+            return No;                      // name length
+        }
+
+        var limit = src.Limit;
+        Span<byte> b = stackalloc byte[46];
+        long pos = 0;
+        long directory = -1;
+        long lastEntry = 0;
+        var entries = 0;
+        for (var records = 0; records < 10_000_000; records++)
+        {
+            if (pos + 4 > limit || !src.TryRead(pos, b[..4]))
+            {
+                break;
+            }
+            long next;
+            switch (U32(b, 0))
+            {
+                case 0x04034B50 when directory < 0:             // an entry
+                    next = ZipEntryEnd(src, pos, limit);
+                    if (next >= 0 && next <= limit)
+                    {
+                        lastEntry = pos;
+                        entries++;
+                    }
+                    break;
+
+                case 0x08064B50 when directory < 0:             // archive extra data
+                    next = src.TryReadUInt32LittleEndian(pos + 4, out var extra) ? pos + 8 + extra : -1;
+                    break;
+
+                case 0x02014B50:                                // the central directory
+                    directory = directory < 0 ? pos : directory;
+                    next = src.TryRead(pos, b) ? pos + 46 + U16(b, 28) + U16(b, 30) + U16(b, 32) : -1;
+                    break;
+
+                case 0x05054B50:                                // directory signature
+                    next = src.TryReadUInt16LittleEndian(pos + 4, out var signature) ? pos + 6 + signature : -1;
+                    break;
+
+                case 0x06064B50:                                // zip64 end record
+                    next = src.TryRead(pos, b[..12]) && U64(b, 4) < 1 << 20 ? pos + 12 + (long)U64(b, 4) : -1;
+                    break;
+
+                case 0x07064B50:                                // zip64 locator
+                    next = pos + 20;
+                    break;
+
+                case 0x06054B50:                                // the end record, then the comment
+                    if (!src.TryRead(pos, b[..22]))
+                    {
+                        next = -1;
+                        break;
+                    }
+                    var recorded = U32(b, 16);
+                    if (directory >= 0 && recorded != 0xFFFFFFFF && recorded != directory)
+                    {
+                        // Usual for a self-extracting archive; otherwise the first entries are gone.
+                        src.Remark = "length from the archive's own records; its offsets count from another byte, so something was in front of it";
+                    }
+                    return pos + 22 + U16(b, 20);
+
+                default:
+                    next = directory < 0 ? ApkSigningBlockEnd(src, pos) : -1;
+                    break;
+            }
+            if (next < 0 || next > limit)
+            {
+                break;
+            }
+            pos = next;
+        }
+
+        if (entries > 0)
+        {
+            // Archive tools recover whole entries without a directory. The last entry's size was
+            // not confirmed by a record right after it, so another file may start inside it.
+            src.SoundBytes = pos;
+            src.SettledBytes = directory >= 0 ? pos : lastEntry + 1;
+        }
+        return Damaged;
+    }
+
+    /// <summary>Where the entry at <paramref name="pos"/> ends, or -1 when it cannot be told.</summary>
+    private static long ZipEntryEnd(CarveSource src, long pos, long limit)
+    {
+        Span<byte> b = stackalloc byte[30];
+        if (!src.TryRead(pos, b) || U16(b, 26) is 0 or > 4096)
+        {
+            return -1;
+        }
+        var nameLength = U16(b, 26);
+        var extraLength = U16(b, 28);
+        var data = pos + 30 + nameLength + extraLength;
+        if ((U16(b, 6) & 8) != 0)
+        {
+            return StreamedZipEntryEnd(src, data, U16(b, 8) == 0, limit);
+        }
+        long size = U32(b, 18);
+        if (size == 0xFFFFFFFF)
+        {
+            // Zip64: the real sizes are in extra field 1, uncompressed first.
+            var extra = new byte[extraLength];
+            if (!src.TryRead(pos + 30 + nameLength, extra))
+            {
+                return -1;
+            }
+            size = -1;
+            for (var i = 0; i + 4 <= extra.Length; i += 4 + U16(extra, i + 2))
+            {
+                if (U16(extra, i) == 1 && i + 20 <= extra.Length && U64(extra, i + 12) < long.MaxValue / 2)
+                {
+                    size = (long)U64(extra, i + 12);
+                    break;
+                }
+            }
+            if (size < 0)
+            {
+                return -1;
+            }
+        }
+        return data + size;
+    }
+
+    /// <summary>
+    /// An entry written to a stream has its sizes after the data, in a descriptor with or
+    /// without a signature. It ends where a descriptor states exactly the distance covered.
+    /// </summary>
+    private static long StreamedZipEntryEnd(CarveSource src, long data, bool stored, long limit)
+    {
+        const int before = 20;              // longest descriptor without a signature
+        var block = new byte[64 * 1024];
+        Span<byte> d = stackalloc byte[24];
+        var pos = data;
+        while (pos + 4 <= limit)
+        {
+            var got = src.Read(pos, block.AsSpan(0, (int)Math.Min(block.Length, limit - pos)));
+            if (got < 4)
+            {
+                return -1;
+            }
+            var i = 0;
+            while (i + 4 <= got)
+            {
+                var found = block.AsSpan(i, got - i).IndexOf("PK"u8);
+                if (found < 0 || i + found + 4 > got)
+                {
+                    break;
+                }
+                i += found;
+                var at = pos + i;
+                switch (U32(block, i))
+                {
+                    case 0x08074B50:
+                        var have = src.Read(at, d);
+                        if (have >= 16 && at - data <= uint.MaxValue && U32(d, 8) == (uint)(at - data)
+                            && (have < 18 || d.Slice(16, 2).SequenceEqual("PK"u8)))
+                        {
+                            return at + 16;
+                        }
+                        if (have == 24 && U64(d, 8) == (ulong)(at - data))
+                        {
+                            return at + 24;
+                        }
+                        break;
+
+                    case 0x04034B50 or 0x02014B50:
+                        var from = Math.Max(data, at - before);
+                        var tail = d[..(int)(at - from)];
+                        if (src.TryRead(from, tail)
+                            && ((tail.Length >= 12 && U32(tail, tail.Length - 8) == at - 12 - data)
+                                || (tail.Length >= 20 && U64(tail, tail.Length - 16) == (ulong)(at - 20 - data))))
+                        {
+                            return at;
+                        }
+                        if (!stored)
+                        {
+                            return -1;      // compressed data does not hold these by chance: another file starts here
+                        }
+                        break;
+                }
+                i += 2;
+            }
+            pos += got - 3;                 // so a signature across two blocks is seen
+        }
+        return -1;
+    }
+
+    /// <summary>Android puts a signing block between the last entry and the central directory.</summary>
+    private static long ApkSigningBlockEnd(CarveSource src, long pos)
+    {
+        Span<byte> b = stackalloc byte[16];
+        if (!src.TryRead(pos, b[..8]) || U64(b, 0) is < 24 or > 64UL << 20)
+        {
+            return -1;
+        }
+        var end = pos + 8 + (long)U64(b, 0);
+        return src.TryRead(end - 16, b) && b.SequenceEqual("APK Sig Block 42"u8) ? end : -1;
     }
 
     private static long ProbeRar(CarveSource src)
@@ -747,7 +1129,7 @@ public static class CarveSignatures
         {
             return No;
         }
-        // "Rar!\x1A\x07\x00" (v1.5–4) or "Rar!\x1A\x07\x01\x00" (v5).
+        // "Rar!\x1A\x07\x00" (v1.5-4) or "Rar!\x1A\x07\x01\x00" (v5).
         return h[6] == 0x00 || (h[6] == 0x01 && h[7] == 0x00) ? Unknown : No;
     }
 
@@ -776,12 +1158,82 @@ public static class CarveSignatures
         {
             return No;
         }
-        // Version 2.2–2.4, no undefined flag bits, and a "syncsafe" size: four 7-bit bytes.
+        // Version 2.2-2.4, no undefined flag bits, and a "syncsafe" size: four 7-bit bytes.
         if (h[3] is < 2 or > 4 || h[4] == 0xFF || (h[5] & 0x0F) != 0)
         {
             return No;
         }
-        return (h[6] | h[7] | h[8] | h[9]) < 0x80 ? Unknown : No;
+        if ((h[6] | h[7] | h[8] | h[9]) >= 0x80)
+        {
+            return No;
+        }
+
+        // The tag states its own size; the sound follows, sometimes after some padding.
+        long pos = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9]) + ((h[5] & 0x10) != 0 ? 10 : 0);
+        Span<byte> b = stackalloc byte[1];
+        for (var padding = 0; padding < 8192 && src.TryRead(pos, b) && b[0] == 0; padding++)
+        {
+            pos++;
+        }
+        var end = Mp3FramesEnd(src, pos, out var frames);
+        return frames >= 2 ? end : Unknown;
+    }
+
+    /// <summary>
+    /// An MP3 with no tag in front starts at its first frame. Two bytes are weak evidence, so a
+    /// run of frames must follow, each starting exactly where the one before says it ends.
+    /// </summary>
+    private static long ProbeMp3Frames(CarveSource src)
+    {
+        const int enough = 32;              // under a second of sound
+        var end = Mp3FramesEnd(src, 0, out var frames);
+        return frames >= enough ? end : No;
+    }
+
+    private static ReadOnlySpan<short> Mp3BitratesV1 => [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    private static ReadOnlySpan<short> Mp3BitratesV2 => [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+    /// <summary>Follows layer III frames of one version and sample rate, then a trailing tag.</summary>
+    private static long Mp3FramesEnd(CarveSource src, long pos, out int frames)
+    {
+        frames = 0;
+        Span<byte> b = stackalloc byte[16];
+        var kind = -1;
+        while (pos + 4 <= src.Limit && src.TryRead(pos, b[..4]))
+        {
+            var version = (b[1] >> 3) & 3;  // 3: MPEG 1, 2: MPEG 2, 0: MPEG 2.5
+            var bitrate = b[2] >> 4;
+            var rate = (b[2] >> 2) & 3;
+            if (b[0] != 0xFF || (b[1] & 0xE0) != 0xE0 || version == 1 || ((b[1] >> 1) & 3) != 1 || bitrate is 0 or 15 || rate == 3)
+            {
+                break;
+            }
+            if (kind >= 0 && kind != version * 4 + rate)
+            {
+                break;
+            }
+            kind = version * 4 + rate;
+            var hertz = (rate switch { 0 => 44100, 1 => 48000, _ => 32000 }) >> (version switch { 3 => 0, 2 => 1, _ => 2 });
+            var length = version == 3
+                ? 144_000 * Mp3BitratesV1[bitrate] / hertz
+                : 72_000 * Mp3BitratesV2[bitrate] / hertz;
+            length += (b[2] >> 1) & 1;
+            if (pos + length > src.Limit)
+            {
+                break;
+            }
+            pos += length;
+            frames++;
+        }
+        if (frames > 0 && src.TryRead(pos, b) && b[..8].SequenceEqual("APETAGEX"u8) && U32(b, 12) < 16 * MiB)
+        {
+            pos += 32 + U32(b, 12);
+        }
+        if (frames > 0 && pos + 128 <= src.Limit && src.TryRead(pos, b[..3]) && b[..3].SequenceEqual("TAG"u8))
+        {
+            pos += 128;
+        }
+        return pos;
     }
 
     /// <summary>EBML header, then one Segment whose size (when declared) covers the rest of the file.</summary>
@@ -1053,7 +1505,23 @@ public static class CarveSignatures
         {
             return No;                      // header size, header block size
         }
-        var chunks = U16(h, 0x2A);
+        long chunks = U16(h, 0x2A);
+        if (chunks == 0 || (U32(h, 0x78) & 1) != 0)
+        {
+            // Bit 0: the log was not closed cleanly. The header may not have been written back
+            // yet, so its count can be behind; the chunks say for themselves how many there are.
+            Span<byte> magic = stackalloc byte[8];
+            long found = 0;
+            while (4096 + (found + 1) * 65536 <= src.Limit && src.TryRead(4096 + found * 65536, magic) && magic.SequenceEqual("ElfChnk\0"u8))
+            {
+                found++;
+            }
+            if (found > chunks)
+            {
+                src.Remark = $"the log was not closed cleanly: its header counts {chunks} chunk{(chunks == 1 ? "" : "s")}, {found} are there and were kept";
+                chunks = found;
+            }
+        }
         return chunks == 0 ? Unknown : 4096L + chunks * 65536L;
     }
 
@@ -1063,12 +1531,21 @@ public static class CarveSignatures
     private static long ProbePcap(CarveSource src)
     {
         var h = src.Head;
-        if (h.Length < 24 || U16(h, 4) != 2 || U16(h, 6) != 4)
+        if (h.Length < 24)
+        {
+            return No;
+        }
+        // The first four bytes give the byte order of the whole file and the unit of the
+        // second timestamp field: A1B2C3D4 is microseconds, A1B23C4D nanoseconds.
+        var big = h[0] == 0xA1;
+        var fractionLimit = h[big ? 3 : 0] == 0x4D ? 1_000_000_000u : 1_000_000u;
+        uint R32(ReadOnlySpan<byte> s, int o) => big ? U32Be(s, o) : U32(s, o);
+        if ((big ? U16Be(h, 4) : U16(h, 4)) != 2 || (big ? U16Be(h, 6) : U16(h, 6)) != 4)
         {
             return No;                      // version 2.4
         }
-        var snapLength = U32(h, 16);
-        if (snapLength is 0 or > 0x4000000 || (U32(h, 20) & 0x0FFFFFFF) > 1000)
+        var snapLength = R32(h, 16);
+        if (snapLength is 0 or > 0x4000000 || (R32(h, 20) & 0x0FFFFFFF) > 1000)
         {
             return No;                      // link type
         }
@@ -1079,10 +1556,10 @@ public static class CarveSignatures
         var packets = 0;
         while (packets < 50_000_000 && pos + 16 <= src.Limit && src.TryRead(pos, record))
         {
-            var microseconds = U32(record, 4);
-            var captured = U32(record, 8);
-            var original = U32(record, 12);
-            if (microseconds >= 1_000_000 || captured > maxPacket || captured > original || original > 0x4000000)
+            var fraction = R32(record, 4);
+            var captured = R32(record, 8);
+            var original = R32(record, 12);
+            if (fraction >= fractionLimit || captured > maxPacket || captured > original || original > 0x4000000)
             {
                 break;
             }

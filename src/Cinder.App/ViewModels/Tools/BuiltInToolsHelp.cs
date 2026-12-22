@@ -11,7 +11,7 @@
 // misled, and help text is the easiest place to do that by accident. When a tool changes,
 // change its help in the same commit. Each block ends with "## Limits" where there are any.
 //
-// Light "## Section" markers are interpreted by the help flyout — a line starting with
+// Light "## Section" markers are interpreted by the help flyout - a line starting with
 // "## " becomes a heading; "- " and "1. " become list items; blank lines break paragraphs.
 // =====================================================================================
 namespace Cinder.App.ViewModels.Tools;
@@ -30,23 +30,25 @@ you look at them directly without any program interpreting them first.
 When a file won't open in its normal program, when you suspect a file has been altered,
 when you need to find something a parser missed, or when you want to confirm a file's
 type by its first few bytes (its "magic number"). It's also the safest way to peek at
-suspicious files — no code is executed.
+suspicious files - no code is executed.
 
 ## How to use it in Cinder
 1. Click "Open file" or press Ctrl+O, then pick any file. Each file opens in its own tab.
-2. The bytes appear on the left in hex (00–FF), with their text representation on the
+2. The bytes appear on the left in hex (00-FF), with their text representation on the
    right.
 3. Click any byte to place the caret. The Inspector pane decodes the bytes there as the
    common integer, float and date types so you can spot timestamps and structure.
    Ctrl+Shift+B shows or hides the Inspector.
 4. Press Ctrl+F to search for text, UTF-16 text, a byte pattern (`50 4B 03 04`) or a
    regular expression. Enter runs the search; F3 and Shift+F3 step through the hits.
+   A regular expression sees each byte as one character; matches longer than 64 KiB may
+   be cut short.
 5. Press Ctrl+G to jump to an offset (hex with 0x, or decimal).
-6. Click and drag to select a range. Ctrl+C copies the selection as hex.
+6. Click and drag to select a range. Ctrl+C copies the selection as hex, up to 8 MiB.
 7. Ctrl+D bookmarks the caret position so you can jump back to it.
 
 ## Tip
-The first 2–8 bytes of nearly every file format are a unique "signature." If the file
+The first 2-8 bytes of nearly every file format are a unique "signature." If the file
 starts with `50 4B 03 04` it's a ZIP (or an Office document). If it starts with `25 50
 44 46` it's a PDF, whatever its extension says.
 """;
@@ -56,7 +58,7 @@ public sealed partial class StringsTool
 {
     public override string HelpMarkdown => """
 ## What this is
-A scanner that pulls every readable word out of a file — usernames, URLs, file paths,
+A scanner that pulls every readable word out of a file - usernames, URLs, file paths,
 error messages, anything that looks like human text. Even compiled programs and disk
 images contain thousands of these strings.
 
@@ -67,32 +69,35 @@ corrupted document, finding evidence of a program's purpose, or extracting paths
 program touched.
 
 ## How to use it in Cinder
-1. Click "Pick file…" and select any file — executable, image, memory dump, whatever.
+1. Click "Pick file…" and select any file - executable, image, memory dump, whatever.
 2. The picker at the left of the filter row sets how the filter is applied:
    "Contains text" is a plain substring, "Regex" is a .NET regular expression, and
-   the rest are presets — email addresses, URLs, IP addresses, domain names, payment
+   the rest are presets - email addresses, URLs, IP addresses, domain names, payment
    card numbers, phone numbers, cryptocurrency addresses, hashes, Windows paths and
    more. Pick a preset and the list shows only strings containing one; type in the
    box as well to narrow within it ("Email addresses" + "example.com").
 3. The Export menu writes whatever the list currently shows.
 4. "Hide gibberish" suppresses short runs that are almost certainly coincidence from
    compressed bytes. Leave it on for readable output; turn it off if you're hunting
-   for tiny tokens.
+   for tiny tokens. While a filter or preset is set nothing is hidden, so a search
+   never leaves a match out.
 5. "Min length" controls how long a run of printable bytes has to be before it
    counts. 6 is a sensible default; raise it to cut noise, lower it to catch shorter
-   tokens. Use "Scan again" after changing it.
+   tokens. Use "Scan again" after changing it. "Stop" ends a long scan.
 6. Each row shows the offset, the encoding (ASCII or UTF-16) and the string itself.
 
 ## Heads-up on compressed files
 If you open a `.docx`, `.xlsx`, `.zip`, `.gz`, `.pdf` and similar, a banner explains
-that the strings shown are container metadata — the actual document body lives inside
+that the strings shown are container metadata - the actual document body lives inside
 compressed streams and is not readable from raw bytes. For a Word document, use the
 Documents tool instead.
 
 ## Limits
 Only ASCII and UTF-16 (little-endian) text is found; text in other encodings is not.
 A scan stops after 50,000 strings, so on a large image the list can cover only the
-start of the file.
+start of the file. A run of text longer than 65,536 characters is listed in pieces.
+Disk images (E01, AFF4, VHD) are read as the disk they hold, so offsets are offsets on
+that disk; the Hex Viewer shows the image file itself and cannot jump to them.
 """;
 }
 
@@ -120,6 +125,8 @@ was taken and embedded dates that show when.
   line says so; pick a subfolder to see the others.
 - Formats Cinder cannot draw (HEIC, AVIF) are listed without a thumbnail or preview,
   but their embedded details are still read where possible.
+- A picture of more than 210 million pixels is listed but not drawn: a small file can
+  claim a size that would use up the computer's memory.
 - "Modified" is the file's last-modified time on disk, which copying a file can
   change. The camera's own date is in the details list.
 """;
@@ -140,11 +147,13 @@ file when the program that made it is not installed.
 1. Click "Pick document…" and choose a PDF, Word, Excel, PowerPoint, OpenDocument,
    EPUB, rich-text or plain-text file.
 2. The text appears in the tool. If nothing can be extracted, the tool says why.
+   Slides come in the order they are shown, and sheets in the order of their tabs with
+   their names; hidden sheets are marked. Empty cells keep their place in a row.
 
 ## Limits
 Text only: there is no page layout, no pictures, and no display of author details,
 comments or tracked changes. Scanned documents that are pictures of text contain no
-text to extract.
+text to extract. Very long documents are cut, and a banner says so.
 """;
 }
 
@@ -162,33 +171,42 @@ This is usually the first thing you do with a disk image: list it and look aroun
 
 ## How to use it in Cinder
 1. Pick a disk image (.dd, .raw, .E01, .aff4, .vhd, .vhdx, .iso).
-2. Cinder detects the filesystem — or, for a whole-disk image, walks each partition —
-   and lists every file and folder. The Kind column says which each row is; files
-   have a size and every entry has its timestamps.
+2. Cinder detects the filesystem (or, for a whole-disk image, goes through each
+   partition) and lists every file and folder, hidden and system ones included. The
+   Kind column says which each row is; files have a size and every entry has its
+   timestamps. On NTFS an alternate data stream is a row of its own, named
+   `file.txt:stream`, with Stream in the Kind column.
 3. On NTFS volumes it then reads the $MFT for records that are no longer in use and
-   appends them under a `[deleted]/` path with "deleted" in the Deleted column and
-   their MFT record number in the Inode column. Windows deletes a file by clearing
-   one bit; the name, size and timestamps stay in the record until it is reused.
-   Type `deleted` in the filter box to see only these.
+   appends them under `[deleted]`, in the folder they were in, with "deleted" in the
+   Deleted column. Windows deletes a file by clearing one bit; the name, folder, size
+   and timestamps stay in the record until it is reused. Type `deleted` in the filter
+   box to see only these.
 4. The filter box narrows by any column. The Export menu writes the rows shown.
 5. Known-file filtering: turn on "Hash files during filesystem enumeration" in
    Settings and choose the hash-set database from the Hash sets tool. Every file
-   then gets a SHA-1 and a Verdict — the verdict from the hash set, or Unknown.
+   then gets a SHA-1 and a Verdict - the verdict from the hash set, or Unknown.
    Type `Unknown` in the filter box and the catalogued files disappear. Files over
    the size limit are noted as skipped rather than left blank.
 6. Select a row and choose "Bookmark" to keep it as a finding; Reports turns
    bookmarks into exhibits.
 
 ## Limits
-- The listing stops at a fixed number of entries on large volumes. A banner says so
-  when it does, and the export then holds only the rows shown.
+- The grid shows 100,000 entries and 50,000 deleted ones at a time. When there are more,
+  a banner says so and its Next rows button goes on. Export writes the page on screen.
+- The same banner counts what could not be read: folders, damaged file records, and
+  partitions that are encrypted or hold a filesystem Cinder does not support.
+- NTFS's own metafiles ($MFT, $LogFile, $Extend and the like) are not listed.
+- NTFS times are read from the file's own record, to the 100 nanoseconds. FnCreated and
+  FnModified are a second set that Windows keeps with the file's name. Programs that
+  forge a file's times do not normally reach those, so a Created time well before
+  FnCreated deserves a closer look (copying or unpacking a file also causes it).
 - A few rows are notes rather than files, with "Note" in the Kind column:
   `[image details]`, `[deleted entries]` and `[hashing]` rows carry information
   about the image or the run.
-- A column appears only when it has something to show. Inode is listed when the
-  filesystem gives entries a record number Cinder can read: today that is deleted
-  NTFS entries only, so live files have an empty Inode cell. Verdict and Sha1
-  appear only when file hashing is switched on in Settings.
+- A column appears only when it has something to show. Inode is the MFT record number on
+  NTFS and the inode on ext; FAT and ISO 9660 have none. Changed, FnCreated and
+  FnModified are for NTFS. Verdict and Sha1 appear only when file hashing is switched on
+  in Settings.
 - An empty cell means "not known" or "does not apply" (a folder has no size). It
   never means zero.
 - On FAT volumes, times are the device's local clock with no time zone. They are
@@ -222,7 +240,10 @@ conveniently; this tool shows everything.
 ## Limits
 - The grid stops at 25,000 values and at 8 levels of key nesting. A banner says so
   when either limit is reached; a large SOFTWARE hive is always cut short.
-- Value data longer than 256 characters is shortened with "…".
+- Value data is shown in full, however long it is.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Deleted keys and values are not recovered.
 """;
 }
@@ -231,8 +252,8 @@ public sealed partial class EventLogTool
 {
     public override string HelpMarkdown => """
 ## What this is
-Windows records what happens on a computer — sign-ins, services starting, programs
-crashing, security events — in event log files with the extension .evtx. They live
+Windows records what happens on a computer - sign-ins, services starting, programs
+crashing, security events - in event log files with the extension .evtx. They live
 in `Windows\System32\winevt\Logs`.
 
 ## When you'd use it
@@ -243,13 +264,17 @@ shutdowns; many programs have a log of their own.
 ## How to use it in Cinder
 1. Pick an .evtx file.
 2. Each row is one event: time (UTC), channel, provider, event ID, level, computer,
-   user and a short description.
+   user, a short description, and the data stored in the event itself (which account,
+   from which address, which program).
 3. Type an event ID or any text in the filter box to narrow the list. For example
    4624 is a successful sign-in and 1102 is the security log being cleared.
 
 ## Limits
-The grid stops at 100,000 events and says so. To see the same events alongside
-other evidence in time order, ingest the folder in the Super-timeline tool.
+- The description comes from a short list of well-known events built into Cinder. For
+  any other event it is blank. The Data column always shows what the event holds, so
+  nothing is left out for want of a description.
+- The grid stops at 100,000 events and says so. To see the same events alongside
+  other evidence in time order, ingest the folder in the Super-timeline tool.
 """;
 }
 
@@ -272,7 +297,7 @@ been deleted.
 
 ## Limits
 - At most 5,000 files are read from one folder; a banner says so if there are more.
-- Subfolders are not searched.
+- Subfolders are searched too.
 - A file that cannot be parsed stays in the list with the reason in its Note column.
 - Prefetch files from Windows 10 and 11 are compressed in a way that can only be
   read when Cinder runs on Windows.
@@ -284,7 +309,7 @@ public sealed partial class ShellbagsTool
     public override string HelpMarkdown => """
 ## What this is
 Windows remembers how each folder window was laid out. To do that it keeps a record
-of every folder a user has opened in File Explorer — including folders on USB sticks
+of every folder a user has opened in File Explorer - including folders on USB sticks
 and network shares, and folders that have since been deleted.
 
 ## When you'd use it
@@ -301,6 +326,9 @@ Showing that a user browsed to a particular folder, or that a folder existed.
   always, when the folder was last opened.
 - Folder names are rebuilt from the stored records; a record in a form Cinder does
   not recognise shows whatever readable text it contains, or the key's number.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - The grid stops at 25,000 folders and says so.
 """;
 }
@@ -371,7 +399,7 @@ Brave and Opera keep it in a file named History; Firefox uses places.sqlite.
 Seeing what a user looked at and searched for, and when they last visited it.
 
 ## How to use it in Cinder
-1. Pick a browser profile folder — or the folder above several profiles — or a
+1. Pick a browser profile folder - or the folder above several profiles - or a
    single History or places.sqlite file.
 2. Each row is one address: the browser, which database it came from (so two
    profiles can be told apart), the last visit time (UTC), the address, the page
@@ -395,7 +423,7 @@ public sealed partial class UsbHistoryTool
     public override string HelpMarkdown => """
 ## What this is
 Windows keeps a record of every USB storage device that has been connected: its
-maker, model and — for most devices — its serial number. The record is in the
+maker, model and - for most devices - its serial number. The record is in the
 SYSTEM registry hive.
 
 ## When you'd use it
@@ -412,6 +440,9 @@ Showing that a particular USB stick or drive was connected to a particular compu
   or last connection time, and recent versions of Windows rewrite these keys during
   updates. Connection times need other sources, such as the setup log and event
   logs, which this tool does not read.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Drive letters and the user who connected the device are not shown.
 - An instance name with "&" as its second character was generated by Windows because
   the device has no serial number of its own; it does not identify one device.
@@ -429,8 +460,8 @@ in the SOFTWARE registry hive. Each profile has the network's name and the dates
 computer first and most recently connected to it.
 
 ## When you'd use it
-Showing that a computer was connected to a particular network — a home network, a
-hotel, a company guest network — and when.
+Showing that a computer was connected to a particular network - a home network, a
+hotel, a company guest network - and when.
 
 ## How to use it in Cinder
 1. Pick the SOFTWARE hive (`Windows\System32\config\SOFTWARE`).
@@ -444,6 +475,9 @@ hotel, a company guest network — and when.
   no time zone. They are shown exactly as stored; work out the zone from the SYSTEM
   hive before comparing them with UTC times.
 - The access point's hardware address (BSSID) and the security type are not shown.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - A hive that is not a SOFTWARE hive is reported as an error.
 """;
 }
@@ -459,7 +493,7 @@ month of history.
 
 ## When you'd use it
 Showing that a program ran or moved data on a given day, even if the program is
-gone — for example how many bytes a file-transfer tool sent.
+gone - for example how many bytes a file-transfer tool sent.
 
 ## How to use it in Cinder
 1. Pick SRUDB.dat.
@@ -476,6 +510,7 @@ gone — for example how many bytes a file-transfer tool sent.
 - A database copied from a running computer may be marked as not cleanly shut down
   and refuse to open. The error says so; repair a copy with `esentutl /p` and open
   the repaired copy.
+- "not recorded" means the row holds no value, which is not the same as zero.
 - Other SRUM tables (network connections, push notifications) are not read.
 """;
 }
@@ -490,7 +525,7 @@ each file's path, SHA-1 hash, publisher and version. It lives at
 
 ## When you'd use it
 Confirming a program file was present on the computer and identifying exactly which
-file it was by its hash — even after the file has been deleted.
+file it was by its hash - even after the file has been deleted.
 
 ## How to use it in Cinder
 1. Pick Amcache.hve.
@@ -505,6 +540,9 @@ file it was by its hash — even after the file has been deleted.
   first appeared.
 - Windows hashes only the first 31 MB of a large file, so the SHA-1 of a bigger file
   will not match a hash of the whole file.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - At most 25,000 entries are shown; a banner says so if there are more.
 """;
 }
@@ -532,6 +570,9 @@ since been deleted and files on drives that are no longer attached.
   to the cache. On Windows 10 and 11 an entry does not prove the program was run.
 - The cache is written to the hive when Windows shuts down, so activity since the
   last shutdown is missing from a hive taken from a running computer.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Windows 8, 8.1, 10 and 11 are supported. A cache from an older version of Windows
   is reported as one that could not be decoded.
 """;
@@ -547,7 +588,7 @@ records where the item came from, how big it was and when it was deleted. The
 content itself sits beside it under the same name starting with `$R`.
 
 ## When you'd use it
-Showing what a user deleted, from where and when — including when the content has
+Showing what a user deleted, from where and when - including when the content has
 since been emptied but the `$I` record has been recovered.
 
 ## How to use it in Cinder
@@ -557,6 +598,8 @@ since been emptied but the `$I` record has been recovered.
    (UTC), and whether the matching `$R` content is present beside it.
 
 ## Limits
+- A folder with no `$I` files and no user folders is reported as not being a Recycle
+  Bin, rather than as one with nothing deleted.
 - The owner is shown as a security identifier, not a user name.
 - The tool lists deletion records. It does not open or restore the deleted content.
 - A record that cannot be read stays in the list with the reason in its Note column.
@@ -569,7 +612,7 @@ public sealed partial class EmailTool
 ## What this is
 A list of the messages in a mail file: who sent each one, to whom, the subject and
 when. It reads single messages (.msg from Outlook, .eml from most other programs),
-MBOX mailboxes, and — with an optional extra component — Outlook .pst and .ost
+MBOX mailboxes, and - with an optional extra component - Outlook .pst and .ost
 mailboxes.
 
 ## When you'd use it
@@ -578,8 +621,9 @@ what, and when.
 
 ## How to use it in Cinder
 1. Pick a .msg, .eml, .mbox, .pst or .ost file.
-2. Each row is one message: sender, recipients (To and Cc), subject, sent time, and
-   for single messages the file size and number of attachments.
+2. Each row is one message: sender, recipients (To and Cc), subject, the time it was
+   sent, the time it was received (Outlook files only), and for single messages the
+   file size and number of attachments.
 3. Filter by any text, export the list, or bookmark a row.
 
 ## Limits
@@ -587,7 +631,8 @@ what, and when.
   saved from here.
 - .pst and .ost files need Python with the libpff-python package installed. Without
   it the tool says what to install. For these mailboxes the list shows folder,
-  sender name, subject, delivery time and attachment count; recipients are not read.
+  sender name, subject, sent and received times and attachment count; recipients are
+  not read. Folders and messages that are damaged are counted in a banner.
 - For an MBOX file the sent time is the message's Date header exactly as written,
   including its time zone; it is not converted to UTC.
 - At most 50,000 messages are shown; a banner says so if there are more.
@@ -607,30 +652,36 @@ Investigating a Linux server or workstation: who signed in and from where, what
 commands they ran, which accounts exist.
 
 ## How to use it in Cinder
-1. Pick the top folder of a mounted Linux filesystem or a triage collection — the
-   folder that contains `var`, `etc` and `home` — or pick a single log file.
+1. Pick the top folder of a mounted Linux filesystem or a triage collection - the
+   folder that contains `var`, `etc` and `home` - or pick a single log file.
 2. From a folder, Cinder reads these files when they are present: `var/log/auth.log`
    or `secure`, `var/log/syslog` or `messages`, `var/log/wtmp` and `btmp` (sign-ins
    and failed sign-ins), `etc/crontab`, `etc/passwd`, `etc/shadow`,
    `etc/ssh/ssh_known_hosts`, and the bash, zsh, fish and Python history of every
-   user under `home` and of root.
+   user under `home` and of root. Older copies kept beside a log (`auth.log.1`,
+   `auth.log.2.gz`, `secure-20240101`) are read too.
 3. Each row is one line or record: the file it came from, a category, the time, what
    kind of time that is, the user where known, and the text.
 
 ## Reading the time columns
-- "UTC" — the record carried a time zone or is stored in UTC, and has been converted.
-- "log's local time" — a full date and time with no zone: the clock of the computer
+- "UTC": the record carried a time zone or is stored in UTC, and has been converted.
+- "log's local time": a full date and time with no zone: the clock of the computer
   that wrote the log.
-- "no year in log" — older log formats write only month, day and time. Cinder shows
+- "no year in log": older log formats write only month, day and time. Cinder shows
   them as `MM-DD HH:MM:SS` and does not guess the year.
-- Shell history, account files and scheduled-task files have no time per line.
+- fish history has a time (UTC) for each command. Other shell history, account files
+  and scheduled-task files have no time per line.
 
 ## Limits
 - All files are shown in one list; use the filter box (for example the category
   name) to look at one kind.
-- The systemd journal, rotated or compressed logs, per-user scheduled tasks, package
-  manager logs and the trash folder are not read.
-- At most 50,000 rows are shown; a banner says so if there are more.
+- The systemd journal, per-user scheduled tasks, package manager logs and the trash
+  folder are not read. Logs compressed with gzip are; xz, bzip2 and zstd files are
+  listed as not read.
+- Symbolic links are not followed, because they can lead onto your own disk. Each one
+  has a "link" row that says where it points.
+- At most 50,000 rows are read from each file and 500,000 in all, and lines longer
+  than 16,384 characters are cut. A banner says so when any of these is reached.
 """;
 }
 
@@ -645,7 +696,7 @@ memory analysis program.
 
 ## When you'd use it
 Looking for a process that should not be there, or an ordinary process started by an
-unusual parent — a command prompt started by a document viewer, for example.
+unusual parent - a command prompt started by a document viewer, for example.
 
 ## How to use it in Cinder
 1. Install Volatility 3 for the Python that Cinder uses:
@@ -660,6 +711,7 @@ unusual parent — a command prompt started by a document viewer, for example.
   code and credential extraction are not offered here; run Volatility directly for
   those.
 - Windows memory images only.
+- An empty cell means Volatility gave no value; it does not mean zero.
 - The first run on an image can take several minutes, and Volatility may need
   internet access to download symbol files. Use "Stop" to end a run.
 - If Volatility fails, its own error message is shown.
@@ -678,7 +730,8 @@ Seeing which addresses a computer talked to, on which ports and when.
 
 ## How to use it in Cinder
 1. Pick a .pcap or .pcapng file.
-2. Each row is one packet: its number in the file, time (UTC), protocol, source and
+2. Each row is one packet: its number in the file, time (UTC, to the
+   microsecond), protocol, source and
    destination address and port, size, and for TCP the flags that were set.
 3. Filter by an address or port to follow one conversation.
 
@@ -686,6 +739,8 @@ Seeing which addresses a computer talked to, on which ports and when.
 - This is a packet list. Conversations are not reassembled, and web requests, name
   lookups and transferred files are not extracted.
 - At most 50,000 packets are shown; a banner says so if the capture holds more.
+- A packet that cannot be decoded stays in the list as "not decoded" and is counted
+  in the banner.
 - If the file is cut short or damaged part-way, the packets before the damage are
   shown under a banner that says how many were read and that the rest is missing.
 
@@ -704,8 +759,8 @@ A list of the files held inside a phone or tablet backup: an iPhone or iPad back
 folder made by Finder or iTunes, or an Android backup file (.ab) made with adb.
 
 ## When you'd use it
-Finding out what a backup contains — which apps have data in it, and where a
-particular database or file is — before extracting anything.
+Finding out what a backup contains - which apps have data in it, and where a
+particular database or file is - before extracting anything.
 
 ## How to use it in Cinder
 1. For an iPhone or iPad, pick the backup folder: the one that contains Manifest.db.
@@ -719,6 +774,8 @@ particular database or file is — before extracting anything.
 - This is a listing. Messages, call logs and app data are not decoded, and files are
   not extracted.
 - Encrypted backups cannot be opened; the tool says so.
+- If an Android backup is cut short, the files before the break are listed under a
+  banner that says so.
 - At most 50,000 files are listed; a banner says so if the backup holds more.
 """;
 }
@@ -759,8 +816,8 @@ Bin deletions (T1070.004). Type a prefix such as `T1053` in the ATT&CK box to se
 every matching event. A generic process-creation event is deliberately not tagged.
 
 ## Export
-The Export menu writes every event matching the filter the grid is showing — all of
-them, not just the rows on screen — as Timesketch JSONL, Timesketch CSV, or the
+The Export menu writes every event matching the filter the grid is showing - all of
+them, not just the rows on screen - as Timesketch JSONL, Timesketch CSV, or the
 Sleuth Kit body format that mactime reads. If you have changed a filter box without
 applying it, the export still uses the applied filter and says so. Every export is
 recorded in the case's custody log.
@@ -768,6 +825,12 @@ recorded in the case's custody log.
 ## Limits
 - The grid shows the first 5,000 matching events, earliest first, and the status
   line says how many matched in all.
+- Each case has its own timeline. Opening another case shows that case's events, and
+  closing a case drops them.
+- A banner under the toolbar says what was not read: folders that could not be opened,
+  damaged files, and limits that were reached.
+- Event data longer than 4,096 characters is cut in the summary; open the log in the
+  Event Log tool to see it whole.
 - The timeline lives in memory. It is not saved in the case; ingest the folders
   again after restarting Cinder.
 - Ingesting the same folder twice adds its events twice. "Clear the timeline" in the
@@ -801,7 +864,11 @@ Placing a device at a location at a time, from the pictures taken with it.
 - This tool lists positions; it does not draw a map.
 - Only photo GPS data is read. Positions from Wi-Fi networks, browsers or cell towers
   are not collected.
-- One folder adds at most 25,000 points, and the status line says so when it stops.
+- One folder adds at most 25,000 points, and a banner says so when it stops. Adding the
+  same folder again carries on after the photos already listed; no photo is added twice.
+- Photos that could not be read, and positions of exactly 0,0 (usually a camera without
+  a fix), are counted in the banner.
+- The list belongs to the case that was open when it was started.
 """;
 }
 
@@ -827,8 +894,11 @@ in contact with a particular address.
 ## Limits
 - Lists, not a drawn graph.
 - Mail files only: chat logs and Outlook .pst mailboxes are not read.
-- One folder adds at most 25,000 sender-to-recipient links, and the status line says
-  so when it stops.
+- One folder adds at most 25,000 sender-to-recipient links, and a banner says so when it
+  stops. Adding the same folder again carries on after the messages already read; no
+  message is counted twice.
+- Mail files that could not be read are counted in the banner.
+- The list belongs to the case that was open when it was started.
 """;
 }
 
@@ -845,19 +915,32 @@ folder of evidence at once.
 
 ## How to use it in Cinder
 1. Click "Index a folder…", choose the folder to read, and choose an empty folder to
-   keep the index in. Documents are indexed by their text; other files by the
-   readable strings inside them.
-2. Type what you are looking for and press Enter. Use "quotes" for a phrase and
-   AND / OR between words.
-3. Each result shows the file, where it is, and the matching text. An index built
-   earlier can be reopened with "Open existing index…".
+   keep the index in. Documents are indexed by their text, other files by the
+   readable text inside them, and every file by its name and path.
+2. Type what you are looking for and press Enter. A file has to contain every word
+   you type. Use "quotes" for a phrase, OR between two words for either of them, and
+   * for any ending (`invoic*`). Addresses, paths, file names and times can be typed
+   or pasted as they are: `evil.com` also finds mail.evil.com/login.
+3. Each result shows the file, where it is, and the text around the match. The text
+   is empty when only the name or path matched. An index built earlier can be
+   reopened with "Open existing index…".
+4. Tick "Lucene syntax" for queries such as `path:downloads AND NOT tags:exe`,
+   `word~` (similar spelling) or `/regular expression/`.
 
 ## Limits
-- Only the folders you index are searched. Rows shown in other tools — registry
-  values, event log entries, browser history — are not in the index unless the
+- Only the folders you index are searched. Rows shown in other tools (registry
+  values, event log entries, browser history) are not in the index unless the
   files they came from are in a folder you indexed, and then only as raw text.
-- Very large files are skipped, and the status line reports how many.
-- A search shows a limited number of results and says so when there are more.
+- Files inside a .zip or other archive are not unpacked.
+- Files over 2 GB are in the index by name and path only. Of a Word, Excel,
+  PowerPoint, OpenDocument, EPUB or PDF file, the first 2,000,000 characters are
+  searched, and nothing but its name if it is over 50 MB or has a password. The
+  status line reports such files, and an empty result repeats it.
+- In programs and other binary files, text shorter than 5 characters (4 in UTF-16)
+  is passed over, and Chinese, Japanese or Korean text is found only if it is UTF-8.
+- An index built by an older version of Cinder cannot be opened. Index the folder
+  again.
+- A search shows a limited number of files and says so when there are more.
 """;
 }
 
@@ -875,7 +958,9 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
 ## How to use it in Cinder
 1. "New hash set…" creates a database file; "Open hash set…" opens one you made
    earlier. Cinder remembers the choice.
-2. "Import NSRL list…" reads an NSRL minimal CSV file into it.
+2. "Import NSRL list…" reads an NSRL list into it. The first line of the file has to
+   name the columns; Cinder looks for SHA-1, MD5 and SHA-256. Lines without a valid
+   hash are left out and counted. An import that is stopped or fails adds nothing.
 3. Paste a hash and choose "Look up" to see whether it is in the database.
 4. To use the database on a whole disk image, turn on "Hash files during filesystem
    enumeration" in Settings. The Filesystem tool then gives every file a SHA-1 and a
@@ -883,7 +968,8 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
    knows.
 
 ## Limits
-Only the NSRL minimal CSV layout can be imported. A lookup needs the exact hash.
+Only comma-separated lists with named columns can be imported, not the database (.db)
+form NSRL also publishes. A lookup needs the exact hash.
 """;
 }
 
@@ -891,8 +977,8 @@ public sealed partial class IocMatchTool
 {
     public override string HelpMarkdown => """
 ## What this is
-Takes a list of indicators — file hashes, IP addresses, domains, URLs, email
-addresses, file names, any text — and checks all of them against a folder of
+Takes a list of indicators - file hashes, IP addresses, domains, URLs, email
+addresses, file names, any text - and checks all of them against a folder of
 evidence at once, four ways: file hashes, file paths, text inside files (both ASCII
 and UTF-16), and the timestamped events the timeline can read from the folder.
 
@@ -923,6 +1009,9 @@ attributed to the folder.
 
 ## Limits
 - Files over 256 MB are not hashed and files over 512 MB are not searched for text.
+- File paths are compared from the folder you picked downwards, so the name of your
+  own evidence folder never matches.
+- Hidden files are included; symbolic links are not followed.
 - The scan stops at 200,000 files and 50,000 matches, and says so.
 - A hash indicator must be the exact hash.
 - Changing the list or the folder stops a running scan and clears the results; run
@@ -954,6 +1043,9 @@ write down.
   strings (`any of them`, `all of them`, `2 of them`, `$a and $b`). Regular
   expressions, modules, file-size tests and other conditions are not supported; a
   rule that needs them is skipped and listed as skipped.
+- A `global` rule that does not match keeps every other rule from matching, as in YARA,
+  and the results say so. A `private` rule is evaluated but not listed as a match. An
+  `include` line is not loaded; it is listed as skipped.
 - One file at a time. Memory and unallocated space can be scanned only as a file.
 - A scan stops after a fixed number of matches and says so.
 """;
@@ -963,7 +1055,7 @@ public sealed partial class VirusTotalTool
 {
     public override string HelpMarkdown => """
 ## What this is
-A lookup that sends a file's hash — never the file — to VirusTotal and shows how
+A lookup that sends a file's hash - never the file - to VirusTotal and shows how
 many antivirus products there have flagged a file with that hash.
 
 ## When you'd use it
@@ -981,41 +1073,13 @@ Checking whether a suspicious file is already known, without uploading anything.
   is safe.
 - Free API keys allow only a few lookups a minute and a limited number a day.
 
+## What is recorded
+Every hash that was sent, with the answer, is written to the open case's custody log.
+The API key never is.
+
 ## Privacy
 Only the hash leaves your computer. The hash itself can reveal that you hold a
 particular file, which matters when the file is unique to your case.
-""";
-}
-
-public sealed partial class AiCopilotTool
-{
-    public override string HelpMarkdown => """
-## What this is
-A chat window connected to a language model that you provide: one running on your
-own computer through Ollama or LM Studio, or a hosted service that offers an
-OpenAI-compatible interface.
-
-## When you'd use it
-As a research aid for unfamiliar material: "what does event 4769 mean?", "what does
-this PowerShell command do?". Paste the text you are asking about into the question.
-
-## How to use it in Cinder
-1. Choose where the model runs, enter its address in full (for example
-   `http://localhost:11434`) and the model name. A hosted service also needs your
-   API key.
-2. "Test connection" checks that the address answers.
-3. Type a question and choose "Send". The conversation so far is sent with each
-   question, so follow-up questions work.
-
-## Limits
-- Cinder does not send evidence to the model by itself. The model sees only what you
-  type or paste.
-- A language model can be confidently wrong. Check anything it tells you against the
-  evidence before relying on it.
-
-## Privacy
-With a model on your own computer nothing leaves it. With a hosted service,
-everything you type or paste is sent to that service under its terms.
 """;
 }
 
@@ -1038,34 +1102,48 @@ the original.
    source for reading only, but it does not stop Windows or other programs from
    writing to a drive that is connected without one.
 2. Give the source: a device (`\\.\PhysicalDrive1` on Windows, `/dev/sdb` on
-   Linux — both need Administrator / root), a plain file, or an E01 (which is
-   decoded as it is read, so this doubles as E01 → raw conversion).
+   Linux; both need Administrator / root), a plain file, or an E01 (which is
+   decoded as it is read, so this doubles as conversion from E01 to raw).
+   "List drives" shows the drives of this computer with model, serial number and
+   size, so that you can match them with the label on the drive.
 3. Pick the destination and format.
    - **Raw**: MD5 / SHA-1 / SHA-256 are computed as the bytes are read, a `.sha256`
      companion file (sha256sum format, so the Verify tool reads it) and a
      `.log.json` acquisition log are written beside the image, and the run is
      recorded in the custody log.
-   - **E01**: EnCase 6 layout, 32 KiB chunks, zlib compression, 1.5 GB segments
-     (`.E01`, `.E02`, …), case details in the header, MD5 + SHA-1 in the
+   - **E01**: EnCase 6 layout, 32 KiB chunks, zlib compression, 2 GB segments
+     (`.E01`, `.E02` and so on; larger for a very large drive), case details in the header, MD5 + SHA-1 in the
      container, unreadable sectors in its error section.
    - **AFF4**: AFF4 Standard v1.0 ZIP volume, zlib-compressed 32 KiB chunks,
      MD5 / SHA-1 / SHA-256 and case details recorded inside.
    - **VHD / VHDX**: dynamic virtual disks that Hyper-V or Disk Management can
      attach. These need the source size up front, so a device that does not
      report one must go to raw or E01.
-4. Read errors: Cinder retries, then re-reads the failing block one sector at a
-   time so a bad sector costs 512 zero bytes rather than a megabyte. Every
-   zero-filled sector is counted, and its offset is listed in the log.
-
-5. Stopping and failures: while it runs, the image is written under the output
+4. Read errors: Cinder retries, then re-reads the failing block in smaller pieces
+   down to one sector, so a bad sector costs 512 zero bytes rather than a
+   megabyte. Every zero-filled sector is counted, and its offset is listed in the
+   log. After a number of unreadable megabytes in a row (64 unless you change it)
+   the drive is taken to have failed and imaging ends.
+5. When the image is complete it is read back and compared with the hashes, unless
+   you turn that off. Stopping during this check leaves a finished image that has
+   not been checked, and the result says so.
+6. Stopping and failures: while it runs, the image is written under the output
    name plus `.partial` and renamed when it finishes, so nothing unfinished
-   ever sits at the final name. **Stop** deletes the partial file. If the source
-   stops responding (a failing or unplugged disk), imaging ends, the partial
-   file is kept, and the log beside it is marked incomplete: it is real data
-   from a dying disk, but it is not a full image and must not be treated as one.
+   ever sits at the final name. **Stop** deletes the partial file unless you ticked
+   "Keep what was read when I stop". If the source stops responding (a failing or
+   unplugged disk), imaging ends, the partial file is kept, and the log beside it is
+   marked incomplete: it is real data from a dying disk, but it is not a full image
+   and must not be treated as one.
+7. Continuing: an unfinished **raw** image has a `.map` file beside it that says
+   which areas were read. Choose the same output and "Continue the unfinished
+   image" to read the missing areas and try the unreadable ones again. Cinder first
+   checks that it is the same source. The other formats have to be started again.
+
+Cinder refuses to write an image over its own source, or onto the drive that is
+being imaged.
 
 ## What the hashes mean
-They are the hash of what was *written*, which — if there were bad sectors — is
+They are the hash of what was *written*, which - if there were bad sectors - is
 the hash of the zero-filled image, not of the original media. The log says how
 many sectors were substituted; put that number in your report.
 
@@ -1097,22 +1175,31 @@ sat on slow storage for a while.
    that reference is the MD5 / SHA-1 the acquisition tool wrote inside the
    container; for an AFF4 container it is the MD5 / SHA-1 / SHA-256 recorded
    inside it; for a raw image it is a .sha256 / .sha1 / .md5 companion file, or a
-   SHA256SUMS line naming the image, sitting next to it.
+   SHA256SUMS line naming the image, sitting next to it. A raw image split into
+   .001, .002 and so on is read as the one image it is.
 
 ## Reading the result
 There are three distinct outcomes, and the difference matters.
 
-- Verified — a reference hash existed and the bytes on disk reproduce it.
-- VERIFICATION FAILED — a reference existed and the bytes do not match it, or
+- Verified: a reference hash existed and the bytes on disk reproduce it.
+- VERIFICATION FAILED: a reference existed and the bytes do not match it, or
   chunks were too damaged to decode. Treat the image as unreliable and go back
   to the source media.
-- Unverifiable — there was nothing to compare against. This is not a pass. It
+- Unverifiable: there was nothing to compare against. This is not a pass. It
   means the container recorded no acquisition hash and no companion file was
   found, so nothing about the image's integrity has been established.
 
+Warnings are listed under the outcome whatever it is: a missing segment, a damaged
+table, or areas that the acquisition itself could not read. An image can match its
+hash and still hold filler where the original drive had bad sectors.
+
+Right after imaging, part of the image may be read from memory instead of from the
+drive it was saved to. Verify again later, or on another computer, to prove that the
+stored copy is good.
+
 ## Why the recorded hash isn't enough
 The Filesystem tool shows an E01's recorded MD5 and SHA-1 in its metadata row,
-marked UNVERIFIED. Those are the hashes the container claims about itself — an
+marked UNVERIFIED. Those are the hashes the container claims about itself - an
 assertion written by whatever produced the file, which a tampered or corrupt
 image will keep displaying. Only this tool re-reads the media and turns that
 claim into a finding.
@@ -1134,11 +1221,12 @@ When you need to run another program that cannot read forensic image formats.
 2. The tool shows where the image was mounted.
 
 ## Limits
-- Which image formats can be mounted depends on what is installed on this computer:
-  Windows can attach VHD, VHDX and ISO files by itself; other formats need extra
-  software, and the tool reports it when the mount fails.
-- Cinder cannot unmount the image again. Detach it with the operating system's own
-  tools (Disk Management or "Eject" on Windows, `umount` on Linux).
+- Windows can attach VHD, VHDX and ISO files. Linux can attach raw images. Both need
+  Administrator or root. Convert any other format first.
+- "Unmount image" detaches what this screen attached. An image that was already
+  attached by you or another program is refused and left alone.
+- An image stays attached when Cinder is closed. Detach it with the operating
+  system's own tools then (Disk Management or "Eject" on Windows, `umount` on Linux).
 - Mounting is not available on macOS.
 """;
 }
@@ -1147,7 +1235,7 @@ public sealed partial class ConvertTool
 {
     public override string HelpMarkdown => """
 ## What this is
-Conversion between forensic image formats — raw, E01, AFF4, VHD, VHDX — in any
+Conversion between forensic image formats - raw, E01, AFF4, VHD, VHDX - in any
 direction. The source is read through whichever reader understands it, hashed as it
 is read, and written in the target format; the finished output is then re-read and
 checked against that hash.
@@ -1157,7 +1245,7 @@ When the tool you need next only understands raw images and your evidence arrive
 as E01; or when a raw `.dd` has to travel as a compressed, self-hashing E01 instead.
 
 ## How to use it in Cinder
-1. Pick the source (for an E01, its first segment — the rest are followed) and the
+1. Pick the source (for an E01, its first segment - the rest are followed) and the
    target format.
 2. Pick the output path. A `.log.json` is written beside it; raw output also gets
    a `.sha256`.
@@ -1177,6 +1265,7 @@ public sealed partial class ShadowCopyTool
     public override string HelpMarkdown => """
 ## What this is
 Windows periodically takes a snapshot of a drive, called a Volume Shadow Copy.
+On Linux, btrfs, LVM and ZFS can take snapshots.
 Snapshots often still contain files that have since been changed or deleted.
 
 ## When you'd use it
@@ -1189,8 +1278,11 @@ when it was created.
 
 ## Limits
 - Lists the snapshots of this computer only. Snapshots inside a disk image are not
-  read, and a snapshot cannot be opened or mounted from here.
-- Listing snapshots may need Cinder to be run as Administrator.
+  read.
+- A snapshot with a device name can be imaged: give that name as the source in the
+  Disk imager.
+- Windows shows snapshots to administrators only. Without those rights the tool says
+  so instead of reporting that there are none.
 """;
 }
 
@@ -1205,7 +1297,7 @@ running programs, network connections, passwords held in memory.
 Cinder cannot capture memory yet. This screen does not capture anything.
 
 ## What to do instead
-Capture memory with a dedicated program — WinPmem on Windows, LiME on Linux — run
+Capture memory with a dedicated program - WinPmem on Windows, LiME on Linux - run
 from removable media so nothing is written to the suspect drive. Then open the
 resulting file in the Memory tool.
 """;
@@ -1226,14 +1318,21 @@ dump or any other file.
 ## How to use it in Cinder
 1. Pick what to carve from, and an empty folder to save recovered files in. Do not
    save onto the evidence drive.
-2. Click "Carve". Each recovered file is listed with its type, where in the source
+2. Tick "Free space only" to leave out files that are still on the disk. Cinder then
+   searches the free clusters of NTFS, FAT and ext volumes and whatever lies outside
+   the partitions. The unused end of a file's last cluster is not free space and is
+   not searched.
+3. Click "Carve". Each recovered file is listed with its type, where in the source
    it was found, its size and the name it was saved under.
+
+A picture or archive whose end was overwritten is saved as far as it is intact, with
+".partial" in its name. The Note column says how much was kept.
 
 ## Limits
 - All built-in file types are searched for; there is no way to choose a subset.
 - A file stored in separate pieces on the disk is recovered only up to the end of
   its first piece, and may not open.
-- A run stops after a fixed number of recovered files and says so.
+- A run stops after 10,000 results and says so.
 - Recovered files have no original names, folders or timestamps.
 """;
 }
@@ -1275,8 +1374,14 @@ At the start of an examination, and each time you come back to it.
    reopening.
 3. The open case is shown at the top of the window. Several cases can be open at
    once; tools record their activity in whichever case is selected there.
+4. To hand a case over, type a passphrase twice and "Save an encrypted copy…". The
+   copy is one file (.cinderbundle), and making it is recorded in the custody log
+   with its SHA-256. To open one you were sent, type its passphrase and "Open an
+   encrypted copy…": it is unpacked into a new folder beside the file.
 
 ## Limits
+- An encrypted copy is only as strong as its passphrase, and nobody can open it
+  without. Once unpacked, the files are ordinary files again.
 - Evidence is not copied into the case. The case records which files were examined
   and what was found, so keep the evidence where the paths in the log still lead.
 - Without an open case nothing is logged and rows cannot be bookmarked.
@@ -1297,12 +1402,24 @@ At the end of an examination, to produce the document you hand over.
 1. Pick a template. It sets the section headings; add or remove sections freely.
    Changing the template keeps the text you have already written.
 2. Write each section. Plain text works; Markdown is supported.
-3. With "Include in the report" ticked, the open case's bookmarks become an Exhibits
+3. With "Bookmarks as exhibits" ticked, the open case's bookmarks become an Exhibits
    section: one numbered exhibit per bookmark, with your note, every column of the
-   row, who bookmarked it and when. The bookmarks are read from the open case when
-   you open this tool, when you switch case, and again immediately before each
-   export.
-4. "Update preview" shows the report as Markdown. Export writes the file.
+   row, who bookmarked it and when, and whether it still matches what the custody
+   log recorded.
+4. With "Chain of custody" ticked, the report says whether the log holds and how far
+   it is signed, and lists the evidence hashes, the signatures and the log.
+5. "What was not covered" is always added when a case is open. It lists every
+   recorded run that skipped files, met damage or stopped at a limit.
+6. "Update preview" shows the report as Markdown. Export writes the file and records
+   its SHA-256 in the custody log.
+
+The case is read again immediately before each export. If it cannot be read, nothing
+is exported.
+
+## Where your text is kept
+In the case file, a moment after you stop typing. Each case has its own report, and
+opening another case shows that case's. What you write with no case open is kept only
+until Cinder closes.
 
 ## About the PDF
 The PDF option writes PDF/A-2b, the archival form of PDF: fonts are embedded and the
@@ -1311,9 +1428,9 @@ and whenever it is opened. If a PDF/A-2b file cannot be produced, the export fai
 and says why. Cinder does not write an ordinary PDF in its place.
 
 ## Limits
-- The custody log is not included in the report. Each export is recorded in the
-  log; view and check the log in Chain of custody.
-- The text you write is not saved in the case. Export before closing Cinder.
+- The report can only name gaps that were recorded. Work done with no case open, or
+  outside Cinder, is not in it.
+- A long custody log is cut to its last 1,000 entries in the report, which says so.
 - Whether a report is fit for a court or a client is your judgement, not Cinder's:
   read the exported document before you sign it.
 """;
@@ -1335,15 +1452,16 @@ inserted breaks the chain and the check says so.
 - Every mount, every data export (which tool, format, path, row count) and every
   report export (title, template, format, sections).
 - Bookmarks added or deleted, and manual hashes from the Hash dialog.
+- Every signature and timestamp on the log itself, and every encrypted copy made.
 
 Nothing is recorded while no case is open.
 
 ## How to use it in Cinder
 1. "Check the open case" (or "Check a case file…") recomputes the chain and lists
-   every entry.
+   every entry. The file is opened read-only: checking never changes it.
 2. "Sign the log" at milestones: the end of a session, before handing the case
-   over, before writing the report. Cinder signs the latest entry — its sequence
-   number, hash and the time — with an ECDSA P-256 key created on first use in your
+   over, before writing the report. Cinder signs the latest entry - its sequence
+   number, hash and the time - with an ECDSA P-256 key created on first use in your
    user profile. The signature, public key included, is stored in the case file.
 3. Optional but recommended: set a Time-Stamp Authority in Settings. Signing then
    also sends a SHA-256 of the signature to that RFC 3161 service and stores its
@@ -1351,6 +1469,9 @@ Nothing is recorded while no case is open.
    later than when, from a clock you do not control.
 4. "Export signature…" writes the signature to a file. Send it somewhere you cannot
    edit afterwards, such as an email to a supervisor or the case ticket.
+5. "Compare with a signature…" checks the log against a signature exported earlier.
+   This is the strongest check: whatever was done to the case file, it cannot have
+   changed the copy you kept.
 
 ## What it proves
 The chain alone catches accidental corruption and naive tampering. It does not
@@ -1359,8 +1480,12 @@ entries, so anyone who can write the case file can recompute the whole chain and
 the check will still say "intact".
 
 A signature changes that. After a rewrite the entry at the signed sequence no
-longer carries the signed hash, and re-signing needs the private key — so nobody
+longer carries the signed hash, and re-signing needs the private key - so nobody
 without your key can alter the log up to that point without the signature failing.
+Entries cut from the end, or a signature removed, are noticed on the computer that
+signed, which keeps its own record of what it signed. Elsewhere they are noticed only
+if the cut leaves a trace in the file, or if you compare with an exported signature.
+Entries made after the last signature are not covered by it.
 The remaining gap is you, the key holder; that is what sending the exported
 signature out of your own reach is for. SECURITY.md has the full reasoning.
 """;
@@ -1374,29 +1499,34 @@ A workflow is a saved list of steps that Cinder runs in order, so the same routi
 can be repeated on every case. Workflows are JSON files.
 
 ## When you'd use it
-For work you do the same way every time — hash the image, list its files, carve it,
-write a summary — and want to be able to show was done the same way.
+For work you do the same way every time - hash the image, list its files, carve it,
+write a summary - and want to be able to show was done the same way.
 
 ## How to use it in Cinder
 1. "Open workflow…" loads a workflow file and lists its steps in the order they
-   will run.
-2. "Run" executes them. Each step that completes adds a line with what it did.
+   will run, with the file each one reads and what it writes.
+2. If a step writes files, "Output folder…" picks where. A step can only write
+   inside that folder, and never over something that is already there.
+3. Check the Reads and Writes columns, most of all when somebody else wrote the
+   workflow. "Run" then executes the steps. Each step that completes adds a line
+   with what it did.
 
 ## Steps available
-- open-image — checks that a file exists and passes it to later steps.
-- hash — SHA-256 of a file.
-- registry — opens a registry hive and counts the keys under its root.
-- fs-enumerate — counts the files and folders in a disk image.
-- carve — recovers files by signature into a folder.
-- report — writes a short Markdown file listing what each step returned.
-- index — adds each step's result to a search index.
-- ai-summary — not available yet; it is reported as skipped.
+- open-image: checks that a file exists and passes it to later steps.
+- hash: SHA-256 of a file.
+- registry: opens a registry hive and counts the keys under its root.
+- fs-enumerate: counts the files and folders in a disk image.
+- carve: recovers files by signature into a folder.
+- report: writes a short Markdown file listing what each step returned.
+- index: adds each step's result to a search index.
+- ai-summary: not available yet; it is reported as skipped.
 
 ## Limits
 - There is no editor: workflow files are written by hand.
 - If a step cannot do its work the run stops there, and the message names the step
   and the reason. Later steps do not run.
-- Results are not written to the case's custody log.
+- With a case open, every run is written to its custody log: the workflow file and
+  its SHA-256, what each step read and wrote, and how the run ended.
 """;
 }
 
@@ -1428,7 +1558,7 @@ public sealed partial class SettingsTool
 ## What this is
 Where Cinder's preferences are kept: the theme, the hash-set database and the
 file-hashing options used by the Filesystem tool, the time-stamp service used when
-signing the custody log, and which language model the AI Copilot uses.
+signing the custody log, and which language model the assistant uses.
 
 ## When you'd use it
 Once on first use, and whenever you add something Cinder needs to know about.

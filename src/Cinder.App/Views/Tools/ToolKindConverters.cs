@@ -8,7 +8,7 @@ public static class ToolKindConverters
 {
     private static readonly HashSet<string> Specialized = new(StringComparer.Ordinal)
     {
-        "hex", "reports", "timeline", "search", "ai",
+        "hex", "reports", "timeline", "search",
     };
 
     public static readonly IValueConverter IsGeneric = new FuncValueConverter<ToolViewModel?, bool>(

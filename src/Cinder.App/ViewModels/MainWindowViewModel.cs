@@ -17,6 +17,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public TimelineToolViewModel Timeline { get; } = new();
     public SearchToolViewModel Search { get; } = new();
     public AiCopilotToolViewModel Ai { get; } = new();
+    public Cinder.AI.WorkspaceTelemetryBus TelemetryBus { get; } = new();
+    public Cinder.AI.CinderToolRegistry ToolRegistry { get; }
+    public WorkspaceAiBridge AiBridge { get; }
+    public McpHostService McpHost { get; }
 
     /// <summary>One <see cref="HexViewModel"/> per open file. <see cref="Hex"/> is the active one.</summary>
     public ObservableCollection<HexViewModel> OpenBuffers { get; } = new();
@@ -87,7 +91,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>
     /// All cases currently "open" in the shell (i.e. shown as tabs). The user can have several
-    /// at once — useful for comparing two laptops in the same investigation, or for keeping a
+    /// at once - useful for comparing two laptops in the same investigation, or for keeping a
     /// reference case open beside an active one.
     /// </summary>
     public ObservableCollection<CaseSession> OpenCases { get; } = new();
@@ -101,11 +105,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isRailOpen = true;
 
-    /// <summary>Inspector pane requested (Ctrl+Shift+B). It only ever shows for the hex viewer.</summary>
+    /// <summary>Right dock pane visible (Ctrl+Shift+B). Hosts the Hex Inspector and AI Assistant.</summary>
     [ObservableProperty]
     private bool _isInspectorOpen = true;
 
-    public bool ShowInspector => IsInspectorOpen && Workspace.IsHexSelected;
+    /// <summary>
+    /// "ai" shows the assistant beside every tool. "inspector" shows the Hex Inspector, which
+    /// only the Hex Viewer has, so the dock is closed everywhere else.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHexInspectorTab))]
+    [NotifyPropertyChangedFor(nameof(IsAiDockTab))]
+    [NotifyPropertyChangedFor(nameof(ShowHexInspectorInDock))]
+    [NotifyPropertyChangedFor(nameof(ShowAiInDock))]
+    [NotifyPropertyChangedFor(nameof(ShowInspector))]
+    private string _rightDockTab = "inspector";
+
+    public bool ShowInspector => IsInspectorOpen && (ShowHexInspectorInDock || ShowAiInDock);
+
+    public bool IsHexInspectorTab => RightDockTab == "inspector";
+    public bool IsAiDockTab => RightDockTab != "inspector";
+    public bool ShowHexInspectorInDock => Workspace.IsHexSelected && IsHexInspectorTab;
+    public bool ShowAiInDock => IsAiDockTab;
 
     partial void OnIsInspectorOpenChanged(bool value) => OnPropertyChanged(nameof(ShowInspector));
 
@@ -113,7 +134,46 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private void ToggleRail() => IsRailOpen = !IsRailOpen;
 
     [RelayCommand]
-    private void ToggleInspector() => IsInspectorOpen = !IsInspectorOpen;
+    private void ToggleInspector()
+    {
+        if (ShowInspector)
+        {
+            IsInspectorOpen = false;
+            return;
+        }
+        if (!Workspace.IsHexSelected)
+        {
+            RightDockTab = "ai";
+        }
+        IsInspectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void ShowInspectorTab()
+    {
+        RightDockTab = "inspector";
+        IsInspectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void SelectAiTab()
+    {
+        RightDockTab = "ai";
+        IsInspectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void ShowAiDock()
+    {
+        if (IsInspectorOpen && ShowAiInDock)
+        {
+            // Back to the inspector in the Hex Viewer, closed anywhere else.
+            RightDockTab = "inspector";
+            return;
+        }
+        RightDockTab = "ai";
+        IsInspectorOpen = true;
+    }
 
     /// <summary>The case tab strip only earns its row when there is more than one case to switch between.</summary>
     public bool HasMultipleCases => OpenCases.Count > 1;
@@ -154,12 +214,38 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         };
         Reports = new ReportsToolViewModel(() => ActiveCaseName ?? "Untitled case");
 
+        ToolRegistry = new Cinder.AI.CinderToolRegistry(TelemetryBus, (req, ct) => Ai.RequestApprovalAsync(req, ct),
+            WorkspaceAiBridge.AuditAsync, () => ActiveCaseContext.Current);
+        AiBridge = new WorkspaceAiBridge(this, TelemetryBus);
+        AiBridge.RegisterAll(ToolRegistry);
+        AiBridge.AttachShellTelemetry();
+        McpHost = new McpHostService(ToolRegistry, TelemetryBus);
+        Ai.AttachWorkspace(AiBridge, TelemetryBus, ToolRegistry, McpHost);
+        Ai.ApprovalRequested += () =>
+        {
+            RightDockTab = "ai";
+            IsInspectorOpen = true;
+        };
+        SettingsStore.SettingsSaved += s => _ = McpHost.ApplySettingsAsync(s);
+        try
+        {
+            var initialSettings = SettingsStore.OpenDefault().Load();
+            if (initialSettings.McpEnabled)
+            {
+                _ = McpHost.ApplySettingsAsync(initialSettings);
+            }
+        }
+        catch { /* settings load failure handled elsewhere */ }
+
         OpenCases.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasMultipleCases));
         Workspace.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(WorkspaceViewModel.SelectedTool))
             {
                 OnPropertyChanged(nameof(ShowInspector));
+                OnPropertyChanged(nameof(ShowHexInspectorInDock));
+                OnPropertyChanged(nameof(ShowAiInDock));
+                Ai.RefreshContextBadge();
             }
         };
 
@@ -231,6 +317,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         Hex = slot;
         Workspace.Dashboard.NoteEvidenceOpened(path);
         Announce($"Opened {System.IO.Path.GetFileName(path)}");
+        // Reading a file byte by byte is looking at evidence like any tool run is. Logged once,
+        // when the file is opened, not each time its tab is brought back.
+        _ = Services.ActiveCaseContext.LogRunAsync(
+            Services.ActiveCaseContext.Current, "hex", full, "opened", rows: 0,
+            detail: new { Bytes = slot.Buffer?.Length });
         return true;
     }
 
@@ -271,7 +362,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         if (OpenBuffers.Count <= 1)
         {
-            // Last tab — empty it instead of removing.
+            // Last tab - empty it instead of removing.
             buffer.Dispose();
             return;
         }
@@ -346,7 +437,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     public void OpenCase(Guid id, string name, string examiner, string? path)
     {
-        var existing = OpenCases.FirstOrDefault(c => c.Id == id);
+        var (existing, copyOf) = MatchOpenCase(OpenCases, id, path);
         var newlyOpened = existing is null;
         if (existing is null)
         {
@@ -355,6 +446,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         ActiveCase = existing;
         Workspace.Dashboard.NoteCaseOpened(id, name, examiner, path);
+        if (copyOf is not null)
+        {
+            AnnounceNotice(DescribeCopy(copyOf));
+        }
 
         if (newlyOpened)
         {
@@ -369,6 +464,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             });
         }
     }
+
+    /// <summary>
+    /// Finds a case among the open tabs. Matched on the file as well as the id: a copy of a case
+    /// shares the id of the original, and treating it as already open would send its work to the
+    /// wrong file. <c>CopyOf</c> is the open case this one is a copy of, if any.
+    /// </summary>
+    internal static (CaseSession? Same, CaseSession? CopyOf) MatchOpenCase(IEnumerable<CaseSession> open, Guid id, string? path)
+    {
+        var sameId = open.Where(c => c.Id == id).ToList();
+        var same = sameId.Find(c => CaseSession.IsSameFile(c.Path, path));
+        return (same, same is null ? sameId.FirstOrDefault() : null);
+    }
+
+    internal static string DescribeCopy(CaseSession original) =>
+        $"This is a copy of \"{original.Name}\", which is already open from {original.Path}. " +
+        "The two files keep separate bookmarks and custody logs. Work done now goes into this one.";
 
     [RelayCommand]
     private void SelectCase(CaseSession? session)
@@ -394,6 +505,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 ? null
                 : OpenCases[Math.Max(0, Math.Min(idx, OpenCases.Count - 1))];
         }
+        Timeline.Forget(session);
     }
 
     [RelayCommand]
@@ -459,7 +571,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private void CloseHelp() => IsHelpOpen = false;
 
     /// <summary>
-    /// Reopen a case the user already worked on. Skips the file picker — uses the path
+    /// Reopen a case the user already worked on. Skips the file picker - uses the path
     /// recorded with the recent-case entry. If the file is gone, OpenCaseFromPathAsync
     /// announces a friendly error.
     /// </summary>
@@ -535,6 +647,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             var store = new Cinder.Core.Cases.CaseStore(casePath);
             var custody = new Cinder.Core.Custody.CustodyLog(store);
             var svc = new Cinder.Core.Cases.CaseService(store, custody);
+            // Opening a case to work in upgrades an older one. Anything that is not a Cinder case
+            // is refused by this call before it is written to.
+            store.EnsureIsCase();
+            store.Migrate();
             var c = await svc.GetFirstAsync();
             if (c is null)
             {
@@ -544,8 +660,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 ActiveCaseName = c.Name;
-                OpenCase(c.Id, c.Name, c.Examiner, casePath);
+                // Said first, so a warning that this is a copy of an open case is what stays on screen.
                 Announce($"Case opened: {c.Name}");
+                OpenCase(c.Id, c.Name, c.Examiner, casePath);
             });
         }
         catch (Exception ex)
@@ -557,12 +674,37 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
 /// <summary>
 /// One open case in the top-of-window tab strip. Holds just enough to display and switch back
-/// to — the actual case database is reopened on demand by services that need it.
+/// to - the actual case database is reopened on demand by services that need it.
 /// </summary>
 public sealed record CaseSession(
     Guid Id,
     string Name,
     string Examiner,
     string? Path,
-    DateTimeOffset OpenedUtc);
+    DateTimeOffset OpenedUtc)
+{
+    /// <summary>
+    /// True when both are the same case file. The id alone is not enough: a copy of a .cinder
+    /// file has the same id, but its own bookmarks and its own custody log.
+    /// </summary>
+    public bool IsSameCase(CaseSession? other) => other is not null && Id == other.Id && IsSameFile(Path, other.Path);
+
+    /// <summary>True when two case paths name the same file, however they are written.</summary>
+    public static bool IsSameFile(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+        var ignoreCase = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        try
+        {
+            return string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), ignoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return string.Equals(a, b, ignoreCase);
+        }
+    }
+}
 

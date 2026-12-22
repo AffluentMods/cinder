@@ -7,8 +7,8 @@ namespace Cinder.App.Controls;
 
 /// <summary>
 /// Outline icon drawn from a 24×24 stroke geometry (Lucide conventions: 1.6 px stroke, round caps
-/// and joins). Unlike <see cref="PathIcon"/>, which fills its geometry, this strokes it — which is
-/// what line icons need — and keeps the stroke weight constant in device pixels at any size, so a
+/// and joins). Unlike <see cref="PathIcon"/>, which fills its geometry, this strokes it - which is
+/// what line icons need - and keeps the stroke weight constant in device pixels at any size, so a
 /// 14 px toolbar icon and a 20 px empty-state icon read as the same family.
 /// </summary>
 public sealed class CinderIcon : Control

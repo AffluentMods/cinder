@@ -20,8 +20,8 @@ namespace Cinder.Core.Tests;
 
 /// <summary>
 /// The TSA under test is a BouncyCastle-generated one running on a loopback listener, so the
-/// whole RFC 3161 exchange — request encoding, nonce, imprint, response parsing, token
-/// verification — is exercised against an implementation that is not .NET's own.
+/// whole RFC 3161 exchange - request encoding, nonce, imprint, response parsing, token
+/// verification - is exercised against an implementation that is not .NET's own.
 /// </summary>
 public sealed class Rfc3161TimestamperTests : IDisposable
 {
@@ -47,7 +47,7 @@ public sealed class Rfc3161TimestamperTests : IDisposable
         var v = Rfc3161Timestamper.Verify(stamp.Token, data);
         v.SignatureValid.Should().BeTrue(v.Reason);
         v.Time.Should().Be(stamp.Time);
-        v.ChainTrusted.Should().BeFalse("a self-signed test TSA is not in any trust store — and the verdict must say so rather than pretend");
+        v.ChainTrusted.Should().BeFalse("a self-signed test TSA is not in any trust store - and the verdict must say so rather than pretend");
 
         // A token is bound to the data it was issued for.
         var other = (byte[])data.Clone();
@@ -114,6 +114,50 @@ public sealed class Rfc3161TimestamperTests : IDisposable
         results[1].SignatureValid.Should().BeTrue("the ECDSA signature itself is fine");
         results[1].Timestamp!.SignatureValid.Should().BeFalse("the grafted token does not cover this signature");
         results[1].Ok.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_timestamp_that_is_stripped_or_far_from_the_signing_time_is_reported()
+    {
+        var store = new CaseStore(Path.Combine(_dir, "strip.cinder"));
+        var log = new CustodyLog(store);
+        var c = await new CaseService(store, log).CreateAsync("tsa", "alice", null);
+        var signer = new CustodySigner(store, Path.Combine(_dir, "strip.p8"));
+        var a = await signer.SignTipAsync(c.Id, "alice");
+        using var tsa = new FakeTsa();
+        using var http = new HttpClient();
+        await signer.TimestampAsync(a.Id, tsa.Url, http);
+
+        var clean = await signer.CheckAsync(c.Id);
+        clean.Failed.Should().BeFalse(string.Join("; ", clean.Missing));
+        clean.Attestations.Single().ClockNote.Should().BeNull();
+
+        // Signed by a computer whose clock says 2020: the signature is genuine, the time is not.
+        var backdated = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        string signature;
+        using (var key = signer.LoadOrCreateKey())
+        {
+            signature = Convert.ToBase64String(key.SignData(
+                CustodySigner.PayloadV2(c.Id, a.Sequence, a.EntryHash, backdated, "alice"), HashAlgorithmName.SHA256));
+        }
+        await using (var conn = store.Open())
+        {
+            await Dapper.SqlMapper.ExecuteAsync(conn,
+                "INSERT INTO custody_attestations (case_id, sequence, entry_hash, signed_utc, examiner, public_key_spki, signature) VALUES (@C, @S, @H, @T, 'alice', @K, @Sig);",
+                new { C = c.Id.ToString("D"), S = a.Sequence, H = a.EntryHash, T = backdated.ToString("O"), K = a.PublicKeySpkiBase64, Sig = signature });
+        }
+        await signer.TimestampAsync(a.Id + 1, tsa.Url, http);
+        var late = (await signer.VerifyAsync(c.Id))[1];
+        late.SignatureValid.Should().BeTrue();
+        late.ClockNote.Should().Contain("2020-01-01").And.Contain("Rely on the authority's time");
+
+        await using (var conn = store.Open())
+        {
+            await Dapper.SqlMapper.ExecuteAsync(conn, "UPDATE custody_attestations SET tsa_token = NULL, tsa_url = NULL, tsa_time = NULL WHERE id = @Id;", new { a.Id });
+        }
+        var stripped = await signer.CheckAsync(c.Id);
+        stripped.Failed.Should().BeTrue();
+        stripped.Missing.Should().ContainSingle().Which.Should().Contain("timestamp is no longer in the file");
     }
 
     /// <summary>A minimal RFC 3161 responder: self-signed RSA cert with the timeStamping EKU, BouncyCastle TSP.</summary>

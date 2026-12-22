@@ -84,7 +84,7 @@ public sealed class HashServiceTests
         using var input = new MemoryStream(bytes);
 
         // Use a synchronous IProgress implementation. The built-in Progress<T> queues callbacks
-        // through SynchronizationContext.Post which is non-deterministic in unit tests —
+        // through SynchronizationContext.Post which is non-deterministic in unit tests -
         // callbacks may still be in-flight after ComputeAsync awaits. A direct IProgress<long>
         // runs the Report inline on the thread that calls it, which is exactly what we want
         // for a test that asserts "every progress tick was delivered."

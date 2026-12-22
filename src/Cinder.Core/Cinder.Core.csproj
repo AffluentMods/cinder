@@ -13,5 +13,7 @@
   <ItemGroup>
     <!-- Internal helpers are unit-tested directly. -->
     <InternalsVisibleTo Include="Cinder.Core.Tests" />
+    <InternalsVisibleTo Include="Cinder.App.Tests" />
+    <InternalsVisibleTo Include="Cinder.Libs.Tests" />
   </ItemGroup>
 </Project>

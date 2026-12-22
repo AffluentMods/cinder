@@ -28,7 +28,7 @@ public sealed class RegressionTests : IDisposable
     [Fact]
     public async Task Ewf_reader_opens_a_container_whose_sectors_section_is_larger_than_64_MiB()
     {
-        // 70 MiB stored uncompressed is one `sectors` run of ~70 MiB — small next to any real
+        // 70 MiB stored uncompressed is one `sectors` run of ~70 MiB - small next to any real
         // acquisition, where a run holds up to 512 MiB.
         var media = EwfBuilder.Media(70 * MiB);
         var path = Path.Combine(_dir, "big.E01");

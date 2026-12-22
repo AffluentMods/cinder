@@ -6,23 +6,22 @@
 
   <ItemGroup>
     <!-- SourceLink -->
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.401" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
     <!--
       Microsoft.SourceLink.GitHub 8.0.0 transitively pulls
       Microsoft.Build.Tasks.Git 8.0.0 which has GHSA-23fw-v26w-5fgq. Pin the
       patched 8.0.1+ so Release builds pass NU1902.
     -->
-    <PackageVersion Include="Microsoft.Build.Tasks.Git" Version="10.0.401" />
+    <PackageVersion Include="Microsoft.Build.Tasks.Git" Version="11.0.100" />
 
     <!-- Avalonia -->
-    <PackageVersion Include="Avalonia" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.Desktop" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.Diagnostics" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.ReactiveUI" Version="11.2.1" />
-    <PackageVersion Include="FluentAvaloniaUI" Version="2.1.0" />
-    <PackageVersion Include="Avalonia.Controls.DataGrid" Version="11.2.1" />
+    <PackageVersion Include="Avalonia" Version="11.3.24" />
+    <PackageVersion Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.3.24" />
+    <PackageVersion Include="Avalonia.Diagnostics" Version="11.3.24" />
+    <PackageVersion Include="FluentAvaloniaUI" Version="2.5.1" />
+    <PackageVersion Include="Avalonia.Controls.DataGrid" Version="11.3.13" />
 
     <!--
       Avalonia.FreeDesktop transitively pulls Tmds.DBus.Protocol 0.20.0 which
@@ -41,15 +40,21 @@
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <PackageVersion Include="SQLitePCLRaw.provider.e_sqlite3" Version="2.1.12" />
 
+    <!--
+      evtx transitively pulls YamlDotNet 16.3.0, which has GHSA-r5w3-c3gf-w53h (stack
+      exhaustion on nested input). Pin the patched version.
+    -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
+
     <!-- MVVM -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 
     <!-- DI / Hosting / Logging -->
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.0" />
-    <PackageVersion Include="Serilog" Version="4.3.1" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
+    <PackageVersion Include="Serilog" Version="4.4.0" />
     <PackageVersion Include="Serilog.Extensions.Hosting" Version="10.0.0" />
     <PackageVersion Include="Serilog.Sinks.File" Version="6.0.0" />
     <PackageVersion Include="Serilog.Sinks.Async" Version="2.1.0" />
@@ -61,35 +66,35 @@
 
     <!-- Hashing / Crypto -->
     <PackageVersion Include="Blake3" Version="3.0.2" />
-    <PackageVersion Include="System.IO.Hashing" Version="10.0.12" />
+    <PackageVersion Include="System.IO.Hashing" Version="11.0.0" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
 
     <!-- Charts / Maps / Markdown -->
     <PackageVersion Include="LiveChartsCore.SkiaSharpView.Avalonia" Version="2.0.0-rc5.4" />
     <PackageVersion Include="Mapsui.Avalonia" Version="4.1.7" />
-    <PackageVersion Include="Markdig" Version="1.5.1" />
+    <PackageVersion Include="Markdig" Version="1.6.0" />
 
     <!-- Document text extraction (PDF). Office / OpenDocument / EPUB are handled
-         in-house via System.IO.Compression.ZipArchive + XML scrape — no extra dep. -->
+         in-house via System.IO.Compression.ZipArchive + XML scrape - no extra dep. -->
     <PackageVersion Include="PdfPig" Version="0.1.14" />
 
     <!--
       DFIR parsers. Eric Zimmerman's libraries are the de-facto standard for Windows
-      forensic artifacts in .NET — Cinder consumes them in-process so Phase 4 doesn't
+      forensic artifacts in .NET - Cinder consumes them in-process so Phase 4 doesn't
       need a Python sidecar for the common cases. The Python parsers stay around for
       formats with no good C# equivalent (libpff PST, vol3 memory).
     -->
     <PackageVersion Include="Registry" Version="2026.5.0" />
-    <PackageVersion Include="evtx" Version="1.5.2" />
+    <PackageVersion Include="evtx" Version="2026.10.0" />
     <PackageVersion Include="Lnk" Version="2026.5.3" />
     <PackageVersion Include="Prefetch" Version="2026.5.2" />
     <PackageVersion Include="JumpList" Version="2026.5.2" />
 
-    <!-- Email / message formats — .msg + .eml + MIME. PST/OST still needs a sidecar. -->
+    <!-- Email / message formats - .msg + .eml + MIME. PST/OST still needs a sidecar. -->
     <PackageVersion Include="MsgReader" Version="6.0.11" />
 
-    <!-- DiscUtils — pure-managed file-system access (NTFS / FAT / ISO9660 / ext /
+    <!-- DiscUtils - pure-managed file-system access (NTFS / FAT / ISO9660 / ext /
          VHD / VHDX). Lets Filesystem and Carver tools read images without pytsk3. -->
     <PackageVersion Include="DiscUtils.Streams" Version="0.16.13" />
     <PackageVersion Include="DiscUtils.Core" Version="0.16.13" />
@@ -104,7 +109,7 @@
     <PackageVersion Include="SharpPcap" Version="6.3.1" />
     <PackageVersion Include="PacketDotNet" Version="1.4.8" />
 
-    <!-- ESE / Extensible Storage Engine — for SRUM (SRUDB.dat), Windows Search,
+    <!-- ESE / Extensible Storage Engine - for SRUM (SRUDB.dat), Windows Search,
          Mail, etc. The official Microsoft library. -->
     <PackageVersion Include="Microsoft.Database.Isam" Version="3.2.0" />
 
@@ -118,22 +123,18 @@
     <PackageVersion Include="Polly" Version="8.5.0" />
     <PackageVersion Include="Polly.Extensions.Http" Version="3.0.0" />
 
-    <!-- Search (Lucene.NET — picked over Tantivy per docs/plan.md §13.3) -->
+    <!-- Search (Lucene.NET - picked over Tantivy per docs/plan.md §13.3) -->
     <PackageVersion Include="Lucene.Net" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.QueryParser" Version="4.8.0-beta00018" />
 
-    <!-- Multi-pattern string matching (Aho-Corasick) — backs the in-house YARA-lite scanner. -->
-    <PackageVersion Include="AhoCorasick" Version="2.0.279" />
-
-    <!-- General-purpose archive reader (TAR / GZIP / BZIP2 / ZIP / RAR / 7z) —
-         primarily for Android adb backup (.ab) inside MobileTool. -->
-    <PackageVersion Include="SharpCompress" Version="0.48.1" />
+    <!-- Multi-pattern string matching (Aho-Corasick) - backs the in-house YARA-lite scanner. -->
+    <PackageVersion Include="AhoCorasick" Version="2.1.20" />
 
     <!-- DOCX writer (real court-ready Word export). -->
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
 
-    <!-- EXIF / image metadata extraction — backs Map auto-ingest from images. -->
+    <!-- EXIF / image metadata extraction - backs Map auto-ingest from images. -->
     <PackageVersion Include="MetadataExtractor" Version="2.9.3" />
 
     <!-- DPAPI / CryptProtectData for at-rest API-key encryption on Windows.
@@ -144,17 +145,20 @@
     <!-- Branding icon generator (tools/icons). Dev-time only. -->
     <PackageVersion Include="Svg.Skia" Version="4.9.0" />
     <PackageVersion Include="SkiaSharp" Version="3.119.2" />
+    <!-- Avalonia.Skia asks for 2.88.8 of the Linux native library, which SkiaSharp 3 refuses to
+         load: the app stopped at startup on Linux. Keep equal to SkiaSharp above. -->
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.2" />
 
     <!-- Testing -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
-    <PackageVersion Include="xunit" Version="2.9.2" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="FluentAssertions" Version="7.0.0" />
-    <PackageVersion Include="NSubstitute" Version="5.3.0" />
+    <PackageVersion Include="NSubstitute" Version="6.2.0" />
     <PackageVersion Include="Bogus" Version="35.6.1" />
-    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <!-- Headless Avalonia host for control tests (Cinder.Hex.Tests). Keep in step with the Avalonia version above. -->
-    <PackageVersion Include="Avalonia.Headless" Version="11.2.1" />
-    <PackageVersion Include="Avalonia.Headless.XUnit" Version="11.2.1" />
+    <PackageVersion Include="Avalonia.Headless" Version="11.3.24" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="11.3.24" />
   </ItemGroup>
 </Project>

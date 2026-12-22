@@ -9,7 +9,7 @@ namespace Cinder.Imaging.Aff4;
 /// pyaff4 read): a ZIP volume holding <c>container.description</c>, <c>version.txt</c>,
 /// <c>information.turtle</c>, an <c>ImageStream</c> stored as bevies of zlib-compressed 32 KiB
 /// chunks with a (uint64 offset, uint32 length) index per bevy, a single-range <c>Map</c> over the
-/// stream, and an <c>Image</c> whose <c>aff4:dataStream</c> is the map — the object structure
+/// stream, and an <c>Image</c> whose <c>aff4:dataStream</c> is the map - the object structure
 /// Evimetry and pyaff4's imager produce, so the result opens as a disk image rather than a
 /// bare stream.
 ///
@@ -38,7 +38,16 @@ public sealed class Aff4Writer : IDisposable
         /// True replaces it.
         /// </summary>
         public bool Overwrite { get; init; }
+
+        /// <summary>Chunks compressed at the same time. 1 compresses on the calling thread.</summary>
+        public int Parallelism { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, 16);
     }
+
+    /// <summary>
+    /// Predicate put on the image of a container that was closed after a failed acquisition
+    /// (<see cref="FinishIncomplete"/>), so the container itself says that it is not whole.
+    /// </summary>
+    public const string IncompleteMarker = "urn:cinder:aff4:incomplete";
 
     public const string ZlibCompression = "https://www.ietf.org/rfc/rfc1950.txt";
     public const string StoredCompression = "http://aff4.org/Schema#NullCompressor";
@@ -66,6 +75,10 @@ public sealed class Aff4Writer : IDisposable
     private int _bevyNumber;
     private long _size;
     private bool _finished;
+    private bool _incomplete;
+
+    /// <summary>Media handed to the compressing threads at a time.</summary>
+    private const int BatchBytes = 4 * 1024 * 1024;
 
     public Aff4Writer(string path, Options? options = null)
     {
@@ -113,6 +126,22 @@ public sealed class Aff4Writer : IDisposable
         }
         while (data.Length > 0)
         {
+            var whole = Math.Min(data.Length, Math.Max(BatchBytes, _o.ChunkSize)) / _o.ChunkSize;
+            if (_pendingLength == 0 && whole > 1 && _o.Compress && _o.Parallelism > 1)
+            {
+                var batch = data[..(whole * _o.ChunkSize)].ToArray();
+                var encoded = new byte[whole][];
+                Parallel.For(0, whole, new ParallelOptions { MaxDegreeOfParallelism = _o.Parallelism },
+                    i => encoded[i] = Encode(batch.AsSpan(i * _o.ChunkSize, _o.ChunkSize)));
+                foreach (var chunk in encoded)
+                {
+                    AppendChunk(chunk);
+                }
+                _size += batch.Length;
+                data = data[batch.Length..];
+                continue;
+            }
+
             var take = Math.Min(_o.ChunkSize - _pendingLength, data.Length);
             data[..take].CopyTo(_pending.AsSpan(_pendingLength));
             _pendingLength += take;
@@ -153,8 +182,19 @@ public sealed class Aff4Writer : IDisposable
         WriteMember("information.turtle", Encoding.UTF8.GetBytes(Turtle(md5, sha1, sha256)));
 
         _zip.Dispose();
-        _file.Flush();
+        Durable.FlushToDisk(_file);
         _file.Dispose();
+    }
+
+    /// <summary>
+    /// Closes the container as it stands, for an acquisition that failed part way: the last
+    /// bevy, the map and the description are written, so what was acquired can be opened and
+    /// read. No digest is recorded and the image carries <see cref="IncompleteMarker"/>.
+    /// </summary>
+    public void FinishIncomplete()
+    {
+        _incomplete = true;
+        Finish(null, null, null);
     }
 
     public void Dispose()
@@ -165,17 +205,12 @@ public sealed class Aff4Writer : IDisposable
 
     // ---- chunks and bevies --------------------------------------------------------------------
 
-    private void EmitChunk(ReadOnlySpan<byte> plain)
+    private void EmitChunk(ReadOnlySpan<byte> plain) => AppendChunk(_o.Compress ? Encode(plain) : plain);
+
+    private void AppendChunk(ReadOnlySpan<byte> stored)
     {
         _bevyIndex.Add((uint)_bevy.Length);
-        if (_o.Compress)
-        {
-            _bevy.Write(Encode(plain));
-        }
-        else
-        {
-            _bevy.Write(plain);
-        }
+        _bevy.Write(stored);
         if (_bevyIndex.Count >= _o.ChunksPerSegment)
         {
             FlushBevy();
@@ -191,7 +226,7 @@ public sealed class Aff4Writer : IDisposable
     /// AFF4 reader applies: a chunk whose stored length equals the chunk size is raw, anything
     /// else is compressed. A full chunk that does not shrink by at least
     /// <see cref="StoredMargin"/> bytes is therefore written raw, and a compressed payload is
-    /// never allowed to be exactly one chunk long — pyaff4, libaff4 and Evimetry would hand its
+    /// never allowed to be exactly one chunk long - pyaff4, libaff4 and Evimetry would hand its
     /// zlib bytes back as media.
     /// </summary>
     private byte[] Encode(ReadOnlySpan<byte> plain)
@@ -287,6 +322,10 @@ public sealed class Aff4Writer : IDisposable
         if (md5 is not null) sb.Append("    aff4:hash \"").Append(Convert.ToHexStringLower(md5)).Append("\"^^aff4:MD5 ;\n");
         if (sha1 is not null) sb.Append("    aff4:hash \"").Append(Convert.ToHexStringLower(sha1)).Append("\"^^aff4:SHA1 ;\n");
         if (sha256 is not null) sb.Append("    aff4:hash \"").Append(Convert.ToHexStringLower(sha256)).Append("\"^^aff4:SHA256 ;\n");
+        if (_incomplete)
+        {
+            sb.Append("    <").Append(IncompleteMarker).Append("> \"true\" ;\n");
+        }
         Literal(sb, "aff4:caseNumber", _o.CaseNumber);
         Literal(sb, "aff4:evidenceNumber", _o.EvidenceNumber);
         Literal(sb, "aff4:examiner", _o.Examiner);

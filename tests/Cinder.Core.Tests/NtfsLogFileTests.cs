@@ -7,9 +7,9 @@ using Xunit;
 namespace Cinder.Core.Tests;
 
 /// <summary>
-/// Builds a synthetic <c>$LogFile</c> — restart page, fixup-protected RCRD pages, records that
+/// Builds a synthetic <c>$LogFile</c> - restart page, fixup-protected RCRD pages, records that
 /// carry FILE-record and index-entry payloads, one record spanning two pages, and stale slack
-/// from an earlier cycle — and checks the parser recovers every field and every name.
+/// from an earlier cycle - and checks the parser recovers every field and every name.
 /// </summary>
 public sealed class NtfsLogFileTests
 {
@@ -127,7 +127,7 @@ public sealed class NtfsLogFileTests
         var newest = log.Add(1, 0x0E, 0x0F, IndexEntry(9, "newest.txt", 5), 900, 0);
         var bytes = log.Build();
 
-        // The home page has not been written yet — only the tail copy at page 2 holds these
+        // The home page has not been written yet - only the tail copy at page 2 holds these
         // records, at an LSN that names the home position.
         bytes.AsSpan(HomePage0 * PageSize, PageSize).Clear();
 
@@ -225,6 +225,113 @@ public sealed class NtfsLogFileTests
     }
 
     [Fact]
+    public void Records_after_the_tail_of_one_that_began_on_another_page_are_not_lost()
+    {
+        // The page the long record starts on is gone, so the page after it opens with bytes that
+        // are no record header. The parser gave up on such a page altogether.
+        var log = new LogBuilder();
+        log.Add(1, 0x08, 0x08, Enumerable.Repeat((byte)0x5A, 5000).ToArray(), 42, 0);
+        var after = log.Add(1, 0x0E, 0x0F, IndexEntry(9, "after-the-tail.txt", 5), 900, 0);
+        var bytes = log.Build();
+        bytes.AsSpan(2 * PageSize, 2 * PageSize).Clear();          // no tail copies to fall back on
+        bytes.AsSpan(HomePage0 * PageSize, PageSize).Clear();
+
+        var r = NtfsLogFile.Parse(new MemoryStream(bytes)).ToList().Should().ContainSingle().Subject;
+
+        r.Lsn.Should().Be(after);
+        r.FileName.Should().Be("after-the-tail.txt");
+        r.IsStale.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_record_that_runs_off_the_end_of_the_log_continues_at_the_start_of_the_circle()
+    {
+        var log = new LogBuilder(start: 2, total: 3);
+        var spanning = log.Add(1, 0x08, 0x08, Enumerable.Repeat((byte)0x5A, 5000).ToArray(), 42, 0);
+        var after = log.Add(1, 0x0E, 0x0F, IndexEntry(9, "wrapped.txt", 5), 900, 0);
+        var bytes = log.Build();
+        bytes.AsSpan(2 * PageSize, 2 * PageSize).Clear();
+
+        var records = NtfsLogFile.Parse(new MemoryStream(bytes)).ToList();
+
+        records.Select(r => r.Lsn).Should().BeEquivalentTo([spanning, after]);
+        records.Single(r => r.Lsn == spanning).IsTruncated.Should().BeFalse();
+        records.Single(r => r.Lsn == after).FileName.Should().Be("wrapped.txt");
+        records.Should().OnlyContain(r => !r.IsStale);
+    }
+
+    [Fact]
+    public void Version_2_logs_have_thirty_two_tail_copies_and_none_of_them_is_stale()
+    {
+        // Windows 8 and later. The newest records exist only in tail-copy page 7, whose LSNs
+        // name their home past page 34; read as a home page, they all looked like slack.
+        var log = new LogBuilder(home: 34, major: 2);
+        var newest = log.Add(1, 0x0E, 0x0F, IndexEntry(9, "newest.txt", 5), 900, 0);
+        var bytes = log.Build();
+        bytes.AsSpan(34 * PageSize, PageSize).CopyTo(bytes.AsSpan(7 * PageSize));
+        bytes.AsSpan(34 * PageSize, PageSize).Clear();
+        bytes.AsSpan(2 * PageSize, 2 * PageSize).Clear();
+
+        var r = NtfsLogFile.Parse(new MemoryStream(bytes)).ToList().Should().ContainSingle().Subject;
+
+        r.Lsn.Should().Be(newest);
+        r.IsStale.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_value_length_that_wraps_around_is_refused_and_the_rest_is_still_parsed()
+    {
+        // 0x18 + 0xFFFFFFFF is 0x17 in 32 bits: it passed the bounds check, and the exception
+        // that followed ended the whole parse.
+        var record = FileRecord(7, "bad.txt", 5);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(0x38 + 0x10), 0xFFFFFFFF);
+        var attribute = FileRecord(8, "bad.txt", 5)[0x38..^8];
+        BinaryPrimitives.WriteUInt32LittleEndian(attribute.AsSpan(0x10), 0xFFFFFFFF);
+        var log = new LogBuilder();
+        log.Add(1, 0x02, 0x03, record, 0, 0);
+        log.Add(1, 0x05, 0x06, attribute, 0, 0);
+        var good = log.Add(1, 0x02, 0x03, FileRecord(9, "good.txt", 5), 0, 0);
+
+        var records = NtfsLogFile.Parse(new MemoryStream(log.Build())).ToList();
+
+        records.Should().HaveCount(3);
+        records.Single(r => r.Lsn == good).FileName.Should().Be("good.txt");
+    }
+
+    [Theory]
+    [InlineData(0x0C, 0x0D)]   // name added to a small folder
+    [InlineData(0x0D, 0x0C)]   // name removed from one
+    public void A_name_in_a_folders_own_record_carries_the_files_record_number_not_the_folders(int redo, int undo)
+    {
+        var entry = IndexEntry(childRecord: 77, name: "child.txt", parent: 40);
+        var log = new LogBuilder();
+        log.Add(1, (ushort)redo, (ushort)undo, redo == 0x0C ? entry : [], targetVcn: 10, clusterBlock: 0, undo: redo == 0x0C ? [] : entry);
+
+        var r = NtfsLogFile.Parse(new MemoryStream(log.Build()), clusterSize: 4096).Single();
+
+        r.FileName.Should().Be("child.txt");
+        r.MftRecordNumber.Should().Be(77);
+        r.ParentMftRecord.Should().Be(40);
+        r.TargetRecordNumber.Should().Be(40, "the write went to the folder's record: VCN 10 of 4 KiB clusters");
+    }
+
+    [Fact]
+    public void Rows_from_a_page_whose_sectors_do_not_belong_together_are_flagged_and_recorded()
+    {
+        var log = new LogBuilder();
+        log.Add(1, 0x02, 0x03, FileRecord(7, "a.txt", 5), 0, 0);
+        var bytes = log.Build();
+        bytes.AsSpan(2 * PageSize, 2 * PageSize).Clear();
+        bytes[HomePage0 * PageSize + 3 * 512 - 2] ^= 0xFF;
+        var completeness = new Cinder.Core.Evidence.ScanCompleteness();
+
+        var r = NtfsLogFile.Parse(new MemoryStream(bytes), 4096, completeness).Single();
+
+        r.IsTorn.Should().BeTrue();
+        completeness.Count(Cinder.Core.Evidence.ScanGapKind.Damaged).Should().Be(1);
+    }
+
+    [Fact]
     public void Operation_names_match_microsofts()
     {
         NtfsLogFile.DescribeOperation(0x02).Should().Be("InitializeFileRecordSegment");
@@ -279,7 +386,11 @@ public sealed class NtfsLogFileTests
     }
 
     /// <summary>Lays records out page by page exactly as NTFS does, including continuation and fixups.</summary>
-    private sealed class LogBuilder
+    /// <param name="home">First page of the circular area.</param>
+    /// <param name="major">Log version: 2 has thirty-two tail-copy pages instead of two.</param>
+    /// <param name="start">Which page of the circular area the first record goes on.</param>
+    /// <param name="total">Pages in the circular area, when records are to run off its end and wrap.</param>
+    private sealed class LogBuilder(int home = HomePage0, ushort major = 1, int start = 0, int total = int.MaxValue)
     {
         private readonly List<byte[]> _pages = [];
         private byte[] _page = NewPage();
@@ -297,7 +408,7 @@ public sealed class NtfsLogFileTests
 
         // Records live at their home position in the circular area, which starts after the
         // two restart pages and the two tail-copy pages.
-        private long CurrentFileOffset => (HomePage0 + _pages.Count) * (long)PageSize + _pos;
+        private long CurrentFileOffset => (home + (start + _pages.Count) % total) * (long)PageSize + _pos;
 
         /// <summary>An LSN is a sequence number above the record's file offset in 8-byte units.</summary>
         internal static long LsnFor(long fileOffset) => (fileOffset / 8) | (7L << (64 - SeqBits));
@@ -364,7 +475,7 @@ public sealed class NtfsLogFileTests
             if (staleName is not null)
             {
                 // A record from an earlier cycle sitting right after the live data, past
-                // next_record_offset — exactly where circular-log slack lives.
+                // next_record_offset - exactly where circular-log slack lives.
                 var entry = IndexEntry(childRecord: 99, name: staleName, parent: 5);
                 var body = new byte[0x20 + entry.Length];
                 if (_pos + 0x30 + body.Length > PageSize)
@@ -390,7 +501,7 @@ public sealed class NtfsLogFileTests
             _pages.Add(_page);
 
             var restart = new byte[PageSize];
-            WriteRestart(restart, dataOffsetField);
+            WriteRestart(restart, dataOffsetField, major);
 
             foreach (var p in _pages)
             {
@@ -403,7 +514,16 @@ public sealed class NtfsLogFileTests
             var tail1 = _pages.Count > 1 ? (byte[])_pages[^1].Clone() : new byte[PageSize];
 
             var all = new List<byte[]> { restart, (byte[])restart.Clone(), tail0, tail1 };
-            all.AddRange(_pages);
+            while (all.Count < home)
+            {
+                all.Add(new byte[PageSize]);   // tail-copy slots never used
+            }
+            var circular = new byte[Math.Min(total, start + _pages.Count)][];
+            for (var i = 0; i < _pages.Count; i++)
+            {
+                circular[(start + i) % total] = _pages[i];
+            }
+            all.AddRange(circular.Select(p => p ?? new byte[PageSize]));
 
             var result = new byte[all.Count * PageSize];
             for (int i = 0; i < all.Count; i++) all[i].CopyTo(result, i * PageSize);
@@ -415,12 +535,14 @@ public sealed class NtfsLogFileTests
         /// +0x10 seq_number_bits, +0x18 file_size, +0x24 log_record_header_length,
         /// +0x26 log_page_data_offset.
         /// </summary>
-        internal static void WriteRestart(Span<byte> restart, ushort dataOffsetField)
+        internal static void WriteRestart(Span<byte> restart, ushort dataOffsetField, ushort major = 1)
         {
             "RSTR"u8.CopyTo(restart);
             BinaryPrimitives.WriteUInt32LittleEndian(restart[0x10..], PageSize);      // system_page_size
             BinaryPrimitives.WriteUInt32LittleEndian(restart[0x14..], PageSize);      // log_page_size
             BinaryPrimitives.WriteUInt16LittleEndian(restart[0x18..], 0x30);          // restart_area_offset
+            BinaryPrimitives.WriteUInt16LittleEndian(restart[0x1A..], (ushort)(major == 1 ? 1 : 0));   // minor_ver
+            BinaryPrimitives.WriteUInt16LittleEndian(restart[0x1C..], major);
             var ra = restart[0x30..];
             BinaryPrimitives.WriteInt64LittleEndian(ra, LsnFor(HomePage0 * (long)PageSize + DataOffset));   // current_lsn
             BinaryPrimitives.WriteUInt16LittleEndian(ra[0x08..], 1);                  // log_clients

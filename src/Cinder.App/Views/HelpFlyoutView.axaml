@@ -7,7 +7,7 @@
              x:DataType="vm:MainWindowViewModel">
     <!--
         Help flyout. Bound directly to MainWindowViewModel.Workspace.SelectedTool.HelpBlocks
-        via an ItemsControl — no code-behind parsing or resource lookups. Each block exposes
+        via an ItemsControl - no code-behind parsing or resource lookups. Each block exposes
         IsHeading / IsParagraph / IsBullet booleans so we toggle child visibility.
     -->
     <Grid Background="#CC000000">

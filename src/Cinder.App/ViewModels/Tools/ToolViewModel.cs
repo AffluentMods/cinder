@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Cinder.App.ViewModels.Tools;
 
-/// <summary>One section in the left activity rail (e.g. "Examine", "Analyze").</summary>
+/// <summary>One section in the left activity rail (e.g. "Files", "Analyze").</summary>
 public sealed partial class ToolSection : ObservableObject
 {
     public string Title { get; init; } = "";
@@ -54,7 +54,7 @@ public abstract partial class ToolViewModel : ViewModelBase
     public virtual string Phase => "";
     public virtual string Subtitle => "";
 
-    /// <summary>"hex" | "filesystem" | "registry" | … — drives the content selector in the shell.</summary>
+    /// <summary>"hex" | "filesystem" | "registry" | … - drives the content selector in the shell.</summary>
     public abstract string Kind { get; }
 
     /// <summary>Stroke icon for the rail, header and empty state (replaces the emoji <see cref="Icon"/>).</summary>
@@ -107,7 +107,7 @@ public abstract partial class ToolViewModel : ViewModelBase
     /// Tools that don't override this get a placeholder.
     /// </summary>
     public virtual string HelpMarkdown =>
-        $"## What this is\n{Title} — {Subtitle}\n\n" +
+        $"## What this is\n{Title} - {Subtitle}\n\n" +
         "## Status\nDetailed help for this tool is not yet written. " +
         "Check ROADMAP.md for what's planned, or visit the project's GitHub for usage notes.";
 
@@ -127,6 +127,13 @@ public abstract partial class ToolViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isSelected;
 
+    /// <summary>Kept at the top of the rail by the examiner.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinLabel))]
+    private bool _isPinned;
+
+    public string PinLabel => IsPinned ? "Unpin" : "Pin to the top";
+
     /// <summary>
     /// Raised when a tool becomes the one on screen. View-models that are not tools themselves
     /// (the report builder) use it to bring case-bound lists up to date when their tool opens.
@@ -140,6 +147,108 @@ public abstract partial class ToolViewModel : ViewModelBase
             OnSelected();
             ToolSelected?.Invoke(this);
         }
+    }
+
+    // ---- the case a result belongs to -----------------------------------------------------
+
+    private bool _hasTiedResults;
+
+    /// <summary>
+    /// The case that was open when the results on screen were produced, or null when none was.
+    /// The run is recorded in that case's custody log, so exports of the results are too.
+    /// </summary>
+    public CaseSession? ResultCase { get; private set; }
+
+    /// <summary>
+    /// A sentence for the examiner when the results on screen were not produced under the case
+    /// that is open now. Null when they were, or when there is nothing on screen.
+    /// </summary>
+    [ObservableProperty]
+    private string? _caseNotice;
+
+    /// <summary>True when the results came from a case other than the one open now, so they may not be bookmarked into it.</summary>
+    internal bool ResultsAreFromAnotherCase =>
+        _hasTiedResults && ResultCase is not null && !ResultCase.IsSameCase(Services.ActiveCaseContext.Current);
+
+    /// <summary>
+    /// For the tools whose list grows with every folder added: the sentence that refuses to add
+    /// to a list started under another case (or under none), or null when it belongs here. One
+    /// list cannot be the record of two cases.
+    /// </summary>
+    protected string? RefuseToMixCases()
+    {
+        var open = Services.ActiveCaseContext.Current;
+        if (!_hasTiedResults || (ResultCase is null ? open is null : ResultCase.IsSameCase(open)))
+        {
+            return null;
+        }
+        var from = ResultCase is null ? "was started with no case open" : $"belongs to the case \"{ResultCase.Name}\"";
+        return $"Nothing added: this list {from}. Clear it first, then add to it.";
+    }
+
+    /// <summary>Where an export of the results is recorded: the case they came from, else the open one.</summary>
+    protected CaseSession? ExportCase => (_hasTiedResults ? ResultCase : null) ?? Services.ActiveCaseContext.Current;
+
+    /// <summary>Records which case (null for none) the results now on screen were produced under.</summary>
+    protected void TieResultsTo(CaseSession? session)
+    {
+        ResultCase = session;
+        if (!_hasTiedResults)
+        {
+            _hasTiedResults = true;
+            Services.ActiveCaseContext.Changed += OnCaseChangedUnderResults;
+        }
+        UpdateCaseNotice();
+    }
+
+    /// <summary>Forgets the tie, because the results are gone from the screen.</summary>
+    protected void ReleaseResults()
+    {
+        if (_hasTiedResults)
+        {
+            _hasTiedResults = false;
+            Services.ActiveCaseContext.Changed -= OnCaseChangedUnderResults;
+        }
+        ResultCase = null;
+        UpdateCaseNotice();
+    }
+
+    private void OnCaseChangedUnderResults(CaseSession? session) => UpdateCaseNotice();
+
+    private void UpdateCaseNotice()
+    {
+        var open = Services.ActiveCaseContext.Current;
+        CaseNotice = (_hasTiedResults, ResultCase, open) switch
+        {
+            (false, _, _) or (_, null, null) => null,
+            (_, null, { } now) =>
+                $"These results were produced before \"{now.Name}\" was opened, so the run is not in its custody log. Run the tool again to record it.",
+            (_, { } from, null) =>
+                $"These results were produced under the case \"{from.Name}\", which is no longer open.",
+            (_, { } from, { } now) => from.IsSameCase(now)
+                ? null
+                : $"These results belong to the case \"{from.Name}\", not to \"{now.Name}\". They cannot be bookmarked here; run the tool again to use them in this case.",
+        };
+    }
+
+    // ---- what the results on screen do not cover --------------------------------------------
+
+    /// <summary>
+    /// What the results do not cover, for the warning above the tool, or null when nothing was
+    /// passed over. For the tools that are not built on <see cref="SidecarToolViewModel"/>,
+    /// which has its own banner.
+    /// </summary>
+    [ObservableProperty]
+    private string? _coverageNotice;
+
+    /// <summary>The record behind <see cref="CoverageNotice"/>, for exports and custody entries.</summary>
+    internal Cinder.Core.Evidence.ScanCompleteness Coverage { get; private set; } = new();
+
+    /// <summary>Shows what a result does not cover, or takes the warning away when it covers everything.</summary>
+    private protected void SetCoverage(Cinder.Core.Evidence.ScanCompleteness? coverage)
+    {
+        Coverage = coverage ?? new();
+        CoverageNotice = Coverage.IsComplete ? null : Coverage.Describe();
     }
 
     /// <summary>Called each time this tool is brought on screen.</summary>
@@ -225,8 +334,13 @@ public sealed record ParseResult(
     long? AvailableRows = null,
     string? Note = null,
     string? TruncationReason = null,
-    object? CustodyDetail = null)
+    object? CustodyDetail = null,
+    Cinder.Core.Evidence.ScanCompleteness? Completeness = null)
 {
+    // Completeness: what the run passed over (unread folders and files, damage, limits). The
+    // base class shows it in the banner, writes it beside every export and logs it to custody,
+    // so a parser only has to fill it in.
+
     // CustodyDetail: anything about the run that weakens or qualifies its result and so
     // belongs in the custody log beside the row count: files that could not be read, damaged
     // chunks read as zeros.
@@ -248,9 +362,12 @@ public sealed record ParseResult(
 /// notification. A 200,000-row journal added one row at a time raises 200,000 change events on
 /// the UI thread; this raises one.
 /// </summary>
-internal sealed class RowCollection : ObservableCollection<object>
+internal sealed class RowCollection : BulkCollection<object>;
+
+/// <inheritdoc cref="RowCollection"/>
+internal class BulkCollection<T> : ObservableCollection<T>
 {
-    public void ReplaceAll(IEnumerable<object> items)
+    public void ReplaceAll(IEnumerable<T> items)
     {
         CheckReentrancy();
         Items.Clear();
@@ -270,6 +387,11 @@ internal sealed class RowCollection : ObservableCollection<object>
 /// prefetch, …) inherit this. Subclasses implement <see cref="ParseAsync"/>; this class owns the
 /// grid, the row filter, export, bookmarking, the truncation and error banners, and the rule
 /// that only the most recent run may touch any of them.
+///
+/// <para>Two rules every parser follows. A wrong input (the SOFTWARE hive handed to USB history)
+/// or a failed parse is thrown, so the examiner sees an error banner: it must never look like an
+/// artifact with nothing in it. And cancellation propagates: no catch-all may swallow
+/// <see cref="OperationCanceledException"/>.</para>
 /// </summary>
 public abstract partial class SidecarToolViewModel : ToolViewModel
 {
@@ -309,13 +431,16 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [ObservableProperty]
     private string? _rowFilter;
 
-    /// <summary>The row the examiner has selected in the grid — what "Bookmark" acts on.</summary>
+    /// <summary>The row the examiner has selected in the grid - what "Bookmark" acts on.</summary>
     [ObservableProperty]
     private object? _selectedRow;
 
     /// <summary>Free-text note attached to the next bookmark.</summary>
     [ObservableProperty]
     private string? _bookmarkNote;
+
+    /// <summary>Set by a tool that shows its rows a page at a time. The banner then has Previous and Next buttons.</summary>
+    public virtual RowPager? Pager => null;
 
     /// <summary>True when this tool can read a folder (a Prefetch directory, a browser profile, an iOS backup).</summary>
     public virtual bool AcceptsFolder => false;
@@ -460,7 +585,12 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         }
         if (session?.Path is null)
         {
-            StatusLine = "Open a case first — bookmarks live in the case file.";
+            StatusLine = "Open a case first - bookmarks live in the case file.";
+            return;
+        }
+        if (ResultsAreFromAnotherCase)
+        {
+            StatusLine = $"Not bookmarked. {CaseNotice}";
             return;
         }
 
@@ -482,6 +612,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 Evidence = CustodyEvidence,
                 Title = title,
                 Note = BookmarkNote,
+                RowSha256 = Cinder.Core.Cases.BookmarkStore.RowSha256(json),
             }, ct);
 
             StatusLine = $"Bookmarked #{bm.Id}: {title}";
@@ -538,7 +669,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     /// Set by a parser that stopped early against a row budget. Several parsers cap how much
     /// they materialize so a 500 MB SOFTWARE hive can't lock the UI; when that cap bites, the
     /// grid is showing a prefix of the evidence rather than all of it. Saying so is not
-    /// optional — an examiner who reads a truncated view as complete draws a wrong conclusion
+    /// optional - an examiner who reads a truncated view as complete draws a wrong conclusion
     /// from it, and nothing on screen would otherwise contradict them.
     /// </summary>
     [ObservableProperty]
@@ -550,6 +681,9 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     /// </summary>
     [ObservableProperty]
     private string? _truncationNotice;
+
+    /// <summary>What the last run did not cover, or null when the parser does not record it.</summary>
+    public Cinder.Core.Evidence.ScanCompleteness? Completeness { get; private set; }
 
     /// <summary>Total rows the parser would have produced, when it knows. Null if unknown.</summary>
     [ObservableProperty]
@@ -580,15 +714,8 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     protected virtual string? CustodyInput => null;
 
     /// <summary>The custody entry for one run: what was examined, with what, and how much of it was shown.</summary>
-    internal object DescribeRunForCustody(int rows, bool truncated, object? detail = null) => new
-    {
-        Tool = Id,
-        Evidence = CustodyEvidence,
-        Input = CustodyInput,
-        Rows = rows,
-        Truncated = truncated,
-        Detail = detail,
-    };
+    internal object DescribeRunForCustody(int rows, bool truncated, object? detail = null) =>
+        Services.ActiveCaseContext.DescribeRun(Id, CustodyEvidence, "completed", rows, truncated, null, detail, Completeness, CustodyInput);
 
     /// <summary>The heading of the error banner when a run fails.</summary>
     protected virtual string FailureTitle(string path) =>
@@ -616,8 +743,10 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         IsLoading = false;
         IsTruncated = false;
         TruncationNotice = null;
+        Completeness = null;
         AvailableRowCount = null;
         SelectedRow = null;
+        ReleaseResults();
         _rows.ReplaceAll([]);
         _visibleRows.ReplaceAll([]);
         OnPropertyChanged(nameof(RowCountDisplay));
@@ -650,8 +779,8 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private async Task ExportAsync(string format, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
+        // The case the rows were produced under, even if another one is open by now.
+        var custodyCase = ExportCase;
         if (_filterPending)
         {
             // The examiner typed a filter and went straight to Export: write what they asked for.
@@ -684,10 +813,12 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             _errorIsFromExport = false;
         }
 
-        // What the grid shows — the row filter is part of what the examiner chose to export.
+        // What the grid shows - the row filter is part of what the examiner chose to export.
         var snapshot = VisibleRows.ToList();
+        var fromAnotherCase = ResultsAreFromAnotherCase;
         try
         {
+            ct.ThrowIfCancellationRequested();
             var written = await Task.Run(() =>
             {
                 if (ext == "json")
@@ -697,10 +828,17 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 }
                 using var w = new StreamWriter(path, append: false, System.Text.Encoding.UTF8);
                 return Cinder.Core.Export.TabularExporter.WriteCsv(snapshot, w);
-            }, ct);
+            }, CancellationToken.None);
+            // The file exists from here on, so nothing may stop its notes and its custody entry.
+            var notes = await ToolExport.WriteCoverageNotesAsync(path, Title, CustodyEvidence, IsTruncated ? TruncationNotice : null, Completeness, CancellationToken.None);
 
             StatusLine = $"Exported {written:N0} row{(written == 1 ? "" : "s")} to {path}" +
-                         (IsTruncated ? ". The grid was cut short, so the export holds only the rows shown, not the whole artifact." : "");
+                         (notes is not null
+                             ? $". The export is not the whole artifact; what is missing is written in {System.IO.Path.GetFileName(notes)} beside it."
+                             : "") +
+                         (fromAnotherCase && custodyCase is not null
+                             ? $". Recorded in the custody log of \"{custodyCase.Name}\", the case these rows came from."
+                             : "");
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.DataExported, new
             {
                 Tool = Id,
@@ -710,7 +848,8 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 Evidence = CustodyEvidence,
                 Input = CustodyInput,
                 Truncated = IsTruncated,
-            }, ct);
+                CoverageNotes = notes,
+            }, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -733,7 +872,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [CommunityToolkit.Mvvm.Input.RelayCommand(IncludeCancelCommand = true)]
     private async Task LoadEvidenceAsync(string? path, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
+        // The run belongs to the case it started under, even if the examiner switches case before it ends.
         var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
         if (string.IsNullOrEmpty(path))
         {
@@ -749,15 +888,22 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         IsLoading = true;
         IsTruncated = false;
         TruncationNotice = null;
+        Completeness = null;
         AvailableRowCount = null;
         SelectedRow = null;
         _searchText = null;
+        ReleaseResults();
         _rows.ReplaceAll([]);
         _visibleRows.ReplaceAll([]);
         OnPropertyChanged(nameof(RowCountDisplay));
         OnPropertyChanged(nameof(ShowNoRows));
         var name = DisplayName(path) ?? path;
         StatusLine = $"Reading {name}…";
+
+        // Taken now: by the time a superseded run ends, these describe the run that replaced it.
+        var (evidence, input) = (CustodyEvidence, CustodyInput);
+        Task LogEndAsync(string outcome, string? reason) => Services.ActiveCaseContext.LogRunAsync(
+            custodyCase, Id, evidence, outcome, rows: 0, reason: reason, input: input);
 
         try
         {
@@ -769,6 +915,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             var result = await ParseAsync(path, ct);
             if (run != _runSerial)
             {
+                await LogEndAsync("superseded", null);
                 return;
             }
             ct.ThrowIfCancellationRequested();
@@ -786,6 +933,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 }, ct);
                 if (run != _runSerial)
                 {
+                    await LogEndAsync("superseded", null);
                     return;
                 }
             }
@@ -793,14 +941,22 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             _searchText = text;
             _rows.ReplaceAll(rows);
             _visibleRows.ReplaceAll(visible);
-            IsTruncated = result.Truncated;
+            TieResultsTo(custodyCase);
+            // A gap in coverage gets the same banner as a row limit: either way the grid is not
+            // the whole artifact, and the examiner has to be told so on screen.
+            Completeness = result.Completeness;
+            var gaps = result.Completeness is { IsComplete: false } c ? c.Describe() : null;
+            IsTruncated = result.Truncated || gaps is not null;
             AvailableRowCount = result.AvailableRows;
             OnPropertyChanged(nameof(RowCountDisplay));
             OnPropertyChanged(nameof(ShowNoRows));
 
-            if (result.Truncated)
+            if (IsTruncated)
             {
-                TruncationNotice = result.TruncationReason ?? DescribeTruncation(rows.Count, result.AvailableRows);
+                var cut = result.Truncated
+                    ? result.TruncationReason ?? DescribeTruncation(rows.Count, result.AvailableRows)
+                    : null;
+                TruncationNotice = string.Join(" ", new[] { cut, gaps }.Where(s => s is not null));
                 StatusLine = result.Note ?? TruncationNotice;
             }
             else
@@ -808,17 +964,21 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 StatusLine = result.Note ?? (rows.Count == 0 ? $"Nothing to show from {name}." : $"Read {name}.");
             }
 
-            // Every parser run against evidence is an evidential act — it goes in the custody
+            // Every parser run against evidence is an evidential act - it goes in the custody
             // log with what was parsed and how much of it the examiner actually saw.
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.ParserRan,
-                DescribeRunForCustody(rows.Count, result.Truncated, result.CustodyDetail), CancellationToken.None);
+                DescribeRunForCustody(rows.Count, IsTruncated, result.CustodyDetail), CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
+            // Starting another run cancels this one before that run takes its number. Let it,
+            // so "stopped by the examiner" and "replaced by another run" can be told apart.
+            await Task.Yield();
             if (run == _runSerial)
             {
                 StatusLine = StoppedStatus;
             }
+            await LogEndAsync(run == _runSerial ? "stopped" : "superseded", null);
         }
         catch (Exception ex)
         {
@@ -828,6 +988,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 ErrorMessage = ex.Message;
                 StatusLine = FailureStatus(name);
             }
+            await LogEndAsync("failed", ex.Message);
         }
         finally
         {

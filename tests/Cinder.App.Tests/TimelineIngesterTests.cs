@@ -69,7 +69,7 @@ public class TimelineIngesterTests : IDisposable
     [Fact]
     public void UserAssist_last_run_is_read_from_a_real_filetime()
     {
-        // 2024-01-15 12:30:00 UTC is FILETIME 133,498,098,000,000,000 — well above the
+        // 2024-01-15 12:30:00 UTC is FILETIME 133,498,098,000,000,000 - well above the
         // 9,999,999,999,999,999 ceiling that used to reject every entry written since 1632.
         var when = new DateTimeOffset(2024, 1, 15, 12, 30, 0, TimeSpan.Zero);
         var fileTime = when.UtcDateTime.ToFileTimeUtc();
@@ -182,7 +182,7 @@ public class TimelineIngesterTests : IDisposable
             stats.Skipped.Should().Be(1, "the row with an impossible timestamp costs one row, not the file");
             var only = Events(timeline).Should().ContainSingle().Subject;
             only.Timestamp.Should().Be(visited);
-            only.Summary.Should().Be("Recent — https://recent.example/");
+            only.Summary.Should().Be("Recent - https://recent.example/");
         }
 
         Directory.EnumerateFileSystemEntries(staging).Should().BeEmpty("a staged copy of evidence must not outlive the ingest");

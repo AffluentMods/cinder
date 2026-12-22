@@ -14,7 +14,7 @@ public partial class GotoDialog : Window
         {
             this.FindControl<TextBox>("GotoInput")?.Focus();
         };
-        // Close after submit too — we listen on the GotoCommand by hooking the submit key.
+        // Close after submit too - we listen on the GotoCommand by hooking the submit key.
         AddHandler(KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 

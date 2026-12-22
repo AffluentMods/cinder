@@ -23,7 +23,7 @@ public sealed class DropboxConnector : ICloudConnector
 
     public Task<Uri> BeginAuthAsync(string redirectLoopbackUri, CancellationToken ct)
     {
-        // The verifier must survive until CompleteAuthAsync — it was previously discarded here,
+        // The verifier must survive until CompleteAuthAsync - it was previously discarded here,
         // which made the exchange impossible to complete.
         var (verifier, challenge) = OAuthPkceHelper.GeneratePkcePair();
         _pendingVerifier = verifier;
@@ -33,6 +33,8 @@ public sealed class DropboxConnector : ICloudConnector
             ["client_id"] = ClientId,
             ["response_type"] = "code",
             ["redirect_uri"] = redirectLoopbackUri,
+            // Without it Dropbox grants every permission the examiner's app registration has.
+            ["scope"] = Scope,
             ["code_challenge"] = challenge,
             ["code_challenge_method"] = "S256",
             ["token_access_type"] = "offline",
@@ -76,6 +78,12 @@ public sealed class DropboxConnector : ICloudConnector
             var json = await resp.Content.ReadFromJsonAsync<JsonObject>(cancellationToken: ct).ConfigureAwait(false);
             foreach (var e in (json?["entries"] as JsonArray)?.OfType<JsonObject>() ?? [])
             {
+                // "folder" and "deleted" entries carry no size or content: reported as files they
+                // would be empty files that never existed.
+                if (e[".tag"]?.GetValue<string?>() is "folder" or "deleted")
+                {
+                    continue;
+                }
                 yield return new CloudFile(
                     Provider: ProviderId, AccountId: auth.AccountId,
                     Path: e["path_display"]?.GetValue<string>() ?? "",
@@ -97,11 +105,8 @@ public sealed class DropboxConnector : ICloudConnector
         while (!string.IsNullOrEmpty(nextCursor));
     }
 
-    public async IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, [EnumeratorCancellation] CancellationToken ct)
-    {
-        // Dropbox Business Audit Log API — only available on Business tiers.
-        await Task.Yield();
-        _ = auth; _ = since; _ = ct;
-        yield break;
-    }
+    /// <exception cref="NotSupportedException">Always: only the Dropbox Business audit log has
+    /// this, and it is not read yet. An empty list would say the account had no activity.</exception>
+    public IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, CancellationToken ct) =>
+        throw new NotSupportedException("Reading Dropbox account activity is not implemented.");
 }

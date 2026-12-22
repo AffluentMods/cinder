@@ -175,7 +175,8 @@ public class LinuxAndMailParsingTests
     [Fact]
     public void Email_tool_lists_every_recipient_of_a_folded_to_header()
     {
-        var rows = EmailTool.ReadMbox(new StringReader(Mbox), "mail.mbox", budget: 100, CancellationToken.None);
+        var rows = new List<object>();
+        EmailTool.ReadMbox(new StringReader(Mbox), "mail.mbox", rows, budget: 100, CancellationToken.None).Should().BeFalse();
 
         rows.Should().HaveCount(2);
         var first = Cinder.Core.Export.TabularExporter.ToDictionary(rows[0]);
@@ -188,6 +189,11 @@ public class LinuxAndMailParsingTests
     [Fact]
     public void Email_tool_stops_at_its_budget()
     {
-        EmailTool.ReadMbox(new StringReader(Mbox), "mail.mbox", budget: 1, CancellationToken.None).Should().HaveCount(1);
+        var rows = new List<object>();
+        EmailTool.ReadMbox(new StringReader(Mbox), "mail.mbox", rows, budget: 1, CancellationToken.None).Should().BeTrue();
+        rows.Should().HaveCount(1);
+
+        EmailTool.ReadMbox(new StringReader(Mbox), "mail.mbox", [], budget: 2, CancellationToken.None)
+            .Should().BeFalse("a mailbox with exactly as many messages as fit was read in full");
     }
 }

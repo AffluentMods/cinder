@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Cinder.Core.Analysis;
+using Cinder.Core.Evidence;
 using Cinder.Search;
 
 namespace Cinder.App.Services;
@@ -31,13 +32,19 @@ public sealed class IocScanStats
     /// <summary>The files counted in <see cref="DamagedFiles"/> (the first hundred), so a tool can name them.</summary>
     public List<string> DamagedFilePaths { get; } = [];
 
+    /// <summary>
+    /// Everything the scan did not look at: unread folders and files, damage, files over a size
+    /// limit, and whatever the timeline part passed over. Any of them can hide a match.
+    /// </summary>
+    public ScanCompleteness Completeness { get; } = new();
+
     public override string ToString()
     {
         var text = $"{Files:N0} files · {FilesHashed:N0} hashed · {FilesScanned:N0} content-scanned · {TimelineEvents:N0} timeline events · {Errors} errors";
         if (DamagedChunks > 0)
         {
             text += $" · WARNING: {DamagedChunks:N0} damaged chunk{(DamagedChunks == 1 ? "" : "s")} in {DamagedFiles:N0} container{(DamagedFiles == 1 ? "" : "s")} " +
-                    "read as zeros — no match there is not proof of absence";
+                    "read as zeros - no match there is not proof of absence";
         }
         return text;
     }
@@ -46,28 +53,30 @@ public sealed class IocScanStats
 /// <summary>
 /// Runs an IOC list against a folder of evidence four ways at once:
 /// <list type="number">
-/// <item><b>Hashes</b> — MD5 / SHA-1 / SHA-256 of every file up to the size cap, compared to
+/// <item><b>Hashes</b> - MD5 / SHA-1 / SHA-256 of every file up to the size cap, compared to
 /// hash indicators.</item>
-/// <item><b>Paths</b> — every text/domain/email/URL indicator matched against full paths.</item>
-/// <item><b>Content</b> — the same indicators compiled into a YARA-lite ruleset (ASCII and
+/// <item><b>Paths</b>: every text/domain/email/URL indicator matched against the path of each
+/// file inside the folder. The folder's own path is not evidence and is never matched.</item>
+/// <item><b>Content</b> - the same indicators compiled into a YARA-lite ruleset (ASCII and
 /// UTF-16LE forms) and run over file bytes through the Aho-Corasick scanner.</item>
-/// <item><b>Timeline</b> — the folder ingested through <see cref="TimelineIngester"/> and each
+/// <item><b>Timeline</b> - the folder ingested through <see cref="TimelineIngester"/> and each
 /// event's summary and user searched, which is where an IP in an event log or a domain in
 /// browser history turns up.</item>
 /// </list>
-/// Everything is bounded: file count, per-file size, rows returned. Errors are counted, never
-/// thrown, because one unreadable file must not stop a scan of ten thousand.
+/// Everything is bounded: file count, per-file size, rows returned. Reaching a bound, and every
+/// file or folder that could not be read, is recorded in <see cref="IocScanStats.Completeness"/>
+/// and never thrown, because one unreadable file must not stop a scan of ten thousand.
 /// </summary>
 public static class IocScanner
 {
-    private const long MaxHashBytes = 256L * 1024 * 1024;
-    private const long MaxContentBytes = 512L * 1024 * 1024;
-    private const int MaxFiles = 200_000;
+    /// <summary>The bounds of one scan. Tests use small ones.</summary>
+    internal sealed record Limits(
+        long HashBytes = 256L * 1024 * 1024, long ContentBytes = 512L * 1024 * 1024, int Files = 200_000);
 
     /// <summary>
     /// Runs the scan on the thread pool. Enumerating a large tree, building the automaton and
     /// matching file bytes are all CPU- or disk-bound, and the callers are view-model commands
-    /// on the UI thread — none of that work may run there.
+    /// on the UI thread - none of that work may run there.
     /// </summary>
     public static Task<(List<IocMatchRow> Rows, IocScanStats Stats)> ScanAsync(
         IReadOnlyList<Indicator> indicators,
@@ -87,8 +96,10 @@ public static class IocScanner
         IProgress<string>? progress,
         int maxRows,
         Func<string, Stream> open,
-        CancellationToken ct)
+        CancellationToken ct,
+        Limits? limits = null)
     {
+        limits ??= new Limits();
         var rows = new List<IocMatchRow>();
         var stats = new IocScanStats();
         if (indicators.Count == 0 || !Directory.Exists(folder))
@@ -106,8 +117,26 @@ public static class IocScanner
 
         // ---- files: paths, hashes, content ----
         var ruleset = textIocs.Count > 0 ? BuildRuleset(textIocs) : null;
-        var files = SafeEnumerate(folder, ct).Take(MaxFiles).ToList();
+        var files = EvidenceFolder.Files(folder, stats.Completeness, ct).Take(limits.Files + 1).ToList();
+        if (files.Count > limits.Files)
+        {
+            files.RemoveAt(limits.Files);
+            stats.Completeness.Add(ScanGapKind.LimitReached, folder,
+                $"holds more than {limits.Files:N0} files; only the first {limits.Files:N0} were checked. Scan its subfolders one at a time to reach the rest");
+        }
         stats.Files = files.Count;
+        var pathIocs = textIocs.ConvertAll(i => (Ioc: i, Needle: PathNeedle(i.Value)));
+        var unread = new HashSet<string>(StringComparer.Ordinal);
+        void Unread(string file, Exception ex)
+        {
+            // Hashing and searching the same file can both fail; it is still one file.
+            if (unread.Add(file))
+            {
+                stats.Errors++;
+                stats.Completeness.Add(ScanGapKind.UnreadFile, file, ex.Message);
+            }
+        }
+        var (tooBigToHash, tooBigToSearch) = (0, 0);
 
         var n = 0;
         foreach (var file in files)
@@ -116,9 +145,10 @@ public static class IocScanner
             if (rows.Count >= maxRows) break;
             if ((++n & 63) == 0) progress?.Report($"files {n:N0}/{files.Count:N0} · {rows.Count:N0} hits");
 
-            foreach (var ioc in textIocs)
+            var inside = "/" + Path.GetRelativePath(folder, file).Replace('\\', '/');
+            foreach (var (ioc, needle) in pathIocs)
             {
-                if (file.Contains(ioc.Value, StringComparison.OrdinalIgnoreCase))
+                if (inside.Contains(needle, StringComparison.OrdinalIgnoreCase))
                 {
                     rows.Add(new IocMatchRow(ioc.Value, ioc.Type.ToString(), "path", file, "", Path.GetFileName(file)));
                 }
@@ -126,9 +156,13 @@ public static class IocScanner
 
             long size;
             try { size = new FileInfo(file).Length; }
-            catch { stats.Errors++; continue; }
+            catch (Exception ex) { Unread(file, ex); continue; }
 
-            if (hashIocs.Count > 0 && size <= MaxHashBytes)
+            if (hashIocs.Count > 0 && size > limits.HashBytes)
+            {
+                tooBigToHash++;
+            }
+            else if (hashIocs.Count > 0)
             {
                 try
                 {
@@ -143,17 +177,21 @@ public static class IocScanner
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { stats.Errors++; }
+                catch (Exception ex) { Unread(file, ex); }
             }
 
-            if (ruleset is not null && size > 0 && size <= MaxContentBytes)
+            if (ruleset is not null && size > limits.ContentBytes)
+            {
+                tooBigToSearch++;
+            }
+            else if (ruleset is not null && size > 0)
             {
                 // Kept outside the try: damage met before a read error is still damage.
                 var info = new YaraLiteScanInfo();
                 try
                 {
                     // Opened through the evidence opener, so an E01 / AFF4 / VHD is scanned as
-                    // the media inside it — and reports the chunks it could not decode.
+                    // the media inside it - and reports the chunks it could not decode.
                     await using var content = open(file);
                     await foreach (var m in ruleset.ScanAsync(content, file, YaraLiteRuleset.DefaultBufferSize, info, ct))
                     {
@@ -166,12 +204,13 @@ public static class IocScanner
                     stats.FilesScanned++;
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { stats.Errors++; }
+                catch (Exception ex) { Unread(file, ex); }
 
                 if (info.DamagedChunks > 0)
                 {
                     stats.DamagedChunks += info.DamagedChunks;
                     stats.DamagedFiles++;
+                    stats.Completeness.Add(ScanGapKind.Damaged, file, "part of this image could not be decoded and was read as zeros", info.DamagedChunks);
                     if (stats.DamagedFilePaths.Count < 100)
                     {
                         stats.DamagedFilePaths.Add(file);
@@ -180,17 +219,26 @@ public static class IocScanner
             }
         }
 
+        void NoteTooBig(int count, long limit, string what)
+        {
+            if (count > 0)
+            {
+                stats.Completeness.Add(ScanGapKind.LimitReached, count == 1 ? "1 file" : $"{count:N0} files",
+                    $"larger than {limit / (1024 * 1024):N0} MB and not {what}");
+            }
+        }
+        NoteTooBig(tooBigToHash, limits.HashBytes, "hashed");
+        NoteTooBig(tooBigToSearch, limits.ContentBytes, "searched for text");
+
         // ---- timeline ----
         if (textIocs.Count > 0 && rows.Count < maxRows)
         {
             progress?.Report("ingesting timeline…");
             var timeline = new SuperTimeline();
-            try
-            {
-                await TimelineIngester.IngestAsync(timeline, folder, null, ct);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { stats.Errors++; }
+            var ingest = new IngestStats { KnownUnread = unread };
+            await TimelineIngester.IngestFilesAsync(timeline, files, ingest, null, ct);
+            stats.Errors += (int)ingest.Completeness.Count(ScanGapKind.UnreadFile);
+            stats.Completeness.Merge(ingest.Completeness);
 
             stats.TimelineEvents = timeline.Count;
             foreach (var e in timeline.Range(DateTimeOffset.MinValue, DateTimeOffset.MaxValue))
@@ -209,6 +257,17 @@ public static class IocScanner
         }
 
         return (rows, stats);
+    }
+
+    /// <summary>
+    /// How an indicator is looked for in a path: either slash matches either slash, and a drive
+    /// letter is dropped, because the evidence is mounted or collected somewhere else than on
+    /// the drive it came from (<c>C:\Users\x</c> is <c>C\Users\x</c> in a triage folder).
+    /// </summary>
+    private static string PathNeedle(string value)
+    {
+        var s = value.Replace('\\', '/');
+        return s.Length > 3 && char.IsAsciiLetter(s[0]) && s[1] == ':' && s[2] == '/' ? s[2..] : s;
     }
 
     /// <summary>One rule per indicator, ASCII and UTF-16LE forms, so both a log line and a registry value hit.</summary>
@@ -239,7 +298,7 @@ public static class IocScanner
         using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
         using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
         using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
         var buffer = new byte[1 << 16];
         while (true)
         {
@@ -252,21 +311,5 @@ public static class IocScanner
         return (Convert.ToHexStringLower(md5.GetHashAndReset()),
                 Convert.ToHexStringLower(sha1.GetHashAndReset()),
                 Convert.ToHexStringLower(sha256.GetHashAndReset()));
-    }
-
-    private static IEnumerable<string> SafeEnumerate(string root, CancellationToken ct)
-    {
-        var stack = new Stack<string>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dir = stack.Pop();
-            string[] files, dirs;
-            try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
-            catch { continue; }
-            foreach (var f in files) yield return f;
-            foreach (var d in dirs) stack.Push(d);
-        }
     }
 }

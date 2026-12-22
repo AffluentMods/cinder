@@ -46,9 +46,9 @@
                     <c:Step Number="1" Title="Attaches the image to this computer, read-only"
                             Text="It shows up as a drive or folder that other programs can browse. Nothing is written to the image." />
                     <c:Step Number="2" Title="Uses what the operating system provides"
-                            Text="On Windows, VHD, VHDX and ISO images are mounted by Windows itself. On Linux, raw images are attached through a loop device. E01 images need Arsenal Image Mounter to be installed." />
+                            Text="On Windows, VHD, VHDX and ISO images are mounted by Windows itself. On Linux, raw images are attached through a loop device. Both need Administrator or root. An E01 or AFF4 image cannot be mounted: convert it to VHDX or raw first." />
                     <c:Step Number="3" Title="Stays mounted until you unmount it here"
-                            Text="Closing Cinder does not detach the image. Come back to this screen and choose Unmount image when you are done." />
+                            Text="Choose Unmount image when you are done, before you close Cinder: it only detaches images that it attached itself since it was started. After that, use Eject on Windows or umount on Linux." />
                 </StackPanel>
 
                 <StackPanel Spacing="12" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">

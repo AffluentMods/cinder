@@ -15,9 +15,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Cinder.Tools.IconGen</RootNamespace>
-    <!-- This tool is dev-time only — don't ship it as part of any package. -->
+    <!-- This tool is dev-time only - don't ship it as part of any package. -->
     <IsPackable>false</IsPackable>
-    <!-- Tool project — opt out of the repo-wide doc-comment requirement. -->
+    <!-- Tool project - opt out of the repo-wide doc-comment requirement. -->
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;NU1701</NoWarn>
   </PropertyGroup>

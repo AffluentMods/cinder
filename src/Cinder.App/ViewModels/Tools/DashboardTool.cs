@@ -49,7 +49,7 @@ custody log: without one, nothing you do is recorded.
             "folder it reads: a disk image, a registry hive, an event log, a folder of " +
             "exported files. \"Open file\" shows any file in the Hex Viewer."),
         new("3", "Pick the tool for the evidence",
-            "The left rail is grouped by what you want to do: Examine (look at one piece of " +
+            "The left rail is grouped by what you want to do: Files, Windows and Other sources (look at one piece of " +
             "evidence), Analyze (look across evidence), Acquire (make or check an image), " +
             "Case (bookmarks, reports and the custody log)."),
         new("4", "Bookmark what matters and build a timeline",
@@ -137,7 +137,8 @@ custody log: without one, nothing you do is recorded.
     /// </summary>
     public void NoteCaseOpened(Guid id, string name, string? examiner, string? path)
     {
-        var existing = RecentCases.FirstOrDefault(r => r.Id == id);
+        // A copy of a case has the same id. It is another file, so it gets its own entry.
+        var existing = RecentCases.FirstOrDefault(r => r.Id == id && CaseSession.IsSameFile(r.Path, path));
         if (existing is not null)
         {
             RecentCases.Remove(existing);
@@ -181,13 +182,13 @@ custody log: without one, nothing you do is recorded.
 
 /// <summary>
 /// One row in the Dashboard's "recent cases" pane. <see cref="Path"/> is the .cinder file
-/// path — required to reopen the case from the dashboard.
+/// path - required to reopen the case from the dashboard.
 /// </summary>
 public sealed record RecentCaseRow(Guid Id, string Name, string Examiner, string? Path, DateTimeOffset OpenedUtc)
 {
     public string OpenedDisplay => OpenedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
-    /// <summary>True only when we have a path to reopen from — drives IsEnabled on the click button.</summary>
+    /// <summary>True only when we have a path to reopen from - drives IsEnabled on the click button.</summary>
     public bool CanReopen => !string.IsNullOrEmpty(Path);
 }
 

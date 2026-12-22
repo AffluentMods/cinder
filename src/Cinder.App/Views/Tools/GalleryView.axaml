@@ -127,7 +127,7 @@
                                         <TextBlock Grid.Column="0" Text="DIMENSIONS" Classes="section" />
                                         <SelectableTextBlock Grid.Column="1" Classes="mono"
                                                              FontSize="{DynamicResource CinderFontSizeSm}"
-                                                             Text="{Binding PreviewDimensions, TargetNullValue='—'}"
+                                                             Text="{Binding PreviewDimensions, TargetNullValue='-'}"
                                                              Foreground="{DynamicResource CinderForegroundBrush}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="100,*">

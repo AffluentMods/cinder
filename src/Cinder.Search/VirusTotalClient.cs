@@ -18,7 +18,7 @@ public sealed record VirusTotalReport(
 
 /// <summary>
 /// Read-only VirusTotal lookup. **Opt-in only**, **hash-only**, **never uploads bytes**, **user-
-/// supplied API key** stored via the OS-native secret store (DPAPI / libsecret) — never in the
+/// supplied API key** stored via the OS-native secret store (DPAPI / libsecret) - never in the
 /// repo or in the case bundle.
 ///
 /// VT calls are subject to a 4 lookups/min free-tier quota; the client honours

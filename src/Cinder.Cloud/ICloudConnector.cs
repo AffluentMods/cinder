@@ -13,7 +13,7 @@ namespace Cinder.Cloud;
 /// <param name="Modified">Last-modified time, when the provider reports one.</param>
 /// <param name="Sha256">
 /// The SHA-256 of the file's bytes, and only that. It is compared against hash sets and against
-/// locally computed hashes, so a provider's own digest must never be put here — it would simply
+/// locally computed hashes, so a provider's own digest must never be put here - it would simply
 /// never match. Null when the provider does not publish a real SHA-256.
 /// </param>
 /// <param name="RemoteId">The provider's stable id for the item.</param>

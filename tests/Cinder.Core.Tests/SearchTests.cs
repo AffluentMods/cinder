@@ -29,7 +29,7 @@ public sealed class SearchTests : IDisposable
             Source: "evtx",
             User: "alice",
             Path: @"C:\Windows\System32\winevt\Logs\Security.evtx",
-            Summary: "EventID 4625 — failed logon for alice from 10.0.0.5",
+            Summary: "EventID 4625 - failed logon for alice from 10.0.0.5",
             Text: "alice attempted logon from 10.0.0.5 with a bad password",
             Timestamp: DateTimeOffset.Parse("2026-05-11T18:33:01Z"),
             Tags: ["auth", "logon"]));

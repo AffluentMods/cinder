@@ -1,17 +1,16 @@
-using System.Globalization;
 using System.Security.Cryptography;
+using Cinder.Core.Evidence;
 using DiscUtils;
 using DiscUtils.Ext;
 using DiscUtils.Fat;
 using DiscUtils.Iso9660;
 using DiscUtils.Ntfs;
-using DiscUtils.Ntfs.Internals;
 
 namespace Cinder.Filesystems;
 
 // CA1416: DiscUtils annotates NtfsFileSystem and its Internals MFT API as Windows-only. The
-// annotation is earned by the *write* path — formatting and creating files go through
-// System.Security.Principal.SecurityIdentifier, which throws on Linux — but this walker only
+// annotation is earned by the *write* path - formatting and creating files go through
+// System.Security.Principal.SecurityIdentifier, which throws on Linux - but this walker only
 // reads, and the read path is pure managed parsing of on-disk structures with no OS
 // dependency. DiscUtilsWalkerTests runs against a checked-in NTFS image on Linux in CI, which
 // is what makes suppressing the analyzer here a verified decision rather than a hopeful one.
@@ -21,7 +20,11 @@ namespace Cinder.Filesystems;
 /// <summary>A hash-set answer for one file, kept free of any dependency on the search project.</summary>
 public sealed record HashVerdict(string Verdict, string SetName, string? Label);
 
-/// <summary>Tunables for a walk. Defaults match what the Filesystem tool shows without configuration.</summary>
+/// <summary>
+/// Tunables for a walk. <c>SkipEntries</c> and <c>SkipDeletedEntries</c> are how a caller reads
+/// past the two limits: walk again with them raised by the limits, and the listing continues
+/// where the previous one stopped (the order of a walk over the same image never changes).
+/// </summary>
 public sealed record WalkOptions(
     int MaxEntries = 25_000,
     int MaxDeletedEntries = 10_000,
@@ -30,12 +33,26 @@ public sealed record WalkOptions(
     long HashTotalLimitBytes = 8L * 1024 * 1024 * 1024,
     Func<string, string, HashVerdict?>? Lookup = null,
     int MaxDepth = 128,
-    int MaxPathLength = 4096);
+    int MaxPathLength = 4096,
+    int SkipEntries = 0,
+    int SkipDeletedEntries = 0);
 
 /// <summary>What a walk produced, with the truncation flags a caller must surface.</summary>
 public sealed class WalkResult
 {
     public List<FileEntry> Entries { get; } = new();
+
+    /// <summary>Folders, records and volumes the walk could not read. Limits are in the flags below.</summary>
+    public ScanCompleteness Completeness { get; } = new();
+
+    /// <summary>True when more live entries follow the last one listed (read on with <c>SkipEntries</c>).</summary>
+    public bool MoreEntries { get; set; }
+
+    internal long LiveSeen { get; set; }
+    internal long LiveListed { get; set; }
+    internal long DeletedSeen { get; set; }
+    internal long DeletedListed { get; set; }
+
     public bool Truncated { get; set; }
     public bool DeletedTruncated { get; set; }
 
@@ -55,12 +72,14 @@ public sealed class WalkResult
 
 /// <summary>
 /// Filesystem enumeration over DiscUtils: NTFS / FAT / ext2-4 / ISO 9660, either a single
-/// volume or a whole disk walked partition by partition. Produces typed <see cref="FileEntry"/>
-/// records with all timestamps DiscUtils exposes, optional MD5 + SHA-1 per file with a
-/// hash-set verdict, and — on NTFS — the names of deleted files recovered from $MFT records
-/// that are no longer in use.
+/// volume or a whole disk walked partition by partition. Hidden and system files are listed like
+/// any other. Produces typed <see cref="FileEntry"/> records with optional MD5 + SHA-1 per file
+/// and a hash-set verdict. On NTFS, times and sizes come from each file's own MFT record rather
+/// than the copy in its folder's index, alternate data streams are listed beside their file, and
+/// the names and folders of deleted files are recovered from records that are no longer in use.
+/// Only NTFS's own metafiles ($MFT, $LogFile, $Extend) are left out.
 /// </summary>
-public static class DiscUtilsWalker
+public static partial class DiscUtilsWalker
 {
     /// <summary>
     /// <see cref="FileEntry.Extras"/> key that says how an entry's timestamps relate to UTC.
@@ -76,6 +95,23 @@ public static class DiscUtilsWalker
     /// </summary>
     public const string TimeBasisLocalUnknownZone = "local-unknown-zone";
 
+    /// <summary><see cref="FileEntry.Extras"/> key on an alternate data stream: the stream's own name.</summary>
+    public const string StreamKey = "ads";
+
+    /// <summary><see cref="FileEntry.Extras"/> key set when <see cref="FileEntry.Size"/> is not known (and holds 0).</summary>
+    public const string SizeUnknownKey = "size_unknown";
+
+    /// <summary>
+    /// <see cref="FileEntry.Extras"/> keys for the times in an NTFS $FILE_NAME attribute. Windows
+    /// writes those itself, so a file whose main times were set by a program still shows here
+    /// when its name was really created.
+    /// </summary>
+    public const string FileNameCreatedKey = "fn_created", FileNameModifiedKey = "fn_modified",
+        FileNameChangedKey = "fn_changed", FileNameAccessedKey = "fn_accessed";
+
+    /// <summary>What the path of a deleted entry starts with, after the partition label.</summary>
+    public const string DeletedPrefix = "[deleted]";
+
     /// <summary><see cref="FileEntry.Extras"/> key set on a directory that was listed but not walked.</summary>
     public const string NotDescendedKey = "not_descended";
 
@@ -85,110 +121,82 @@ public static class DiscUtilsWalker
         var o = options ?? new WalkOptions();
         var r = new WalkResult();
 
-        if (TryIso(image, "", r, o, ct) || TryNtfs(image, "", r, o, ct) || TryFat(image, "", r, o, ct) || TryExt(image, "", r, o, ct))
-        {
-            return r;
-        }
-
-        // Whole-disk image: enumerate partitions and try each.
-        image.Position = 0;
-        var vm = new VolumeManager();
-        vm.AddDisk(image);
-        foreach (var vol in vm.GetLogicalVolumes())
-        {
-            ct.ThrowIfCancellationRequested();
-            var prefix = $"[{vol.Identity}]";
-            try
-            {
-                using var vs = vol.Open();
-                _ = TryNtfs(vs, prefix, r, o, ct) || TryFat(vs, prefix, r, o, ct) || TryExt(vs, prefix, r, o, ct);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { /* unreadable volume — the others may still parse */ }
-        }
+        EvidenceVolumes.Visit(image, (s, label) => TryVolume(s, label, r, o, ct), r.Completeness, ct: ct);
         return r;
     }
 
+    /// <summary>Walks a virtual disk, partitioned or not.</summary>
     public static WalkResult WalkDisk(VirtualDisk disk, WalkOptions? options = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(disk);
-        var o = options ?? new WalkOptions();
-        var r = new WalkResult();
-        foreach (var part in disk.Partitions.Partitions)
-        {
-            ct.ThrowIfCancellationRequested();
-            using var ps = part.Open();
-            var prefix = $"[part {part.FirstSector:N0}]";
-            _ = TryNtfs(ps, prefix, r, o, ct) || TryFat(ps, prefix, r, o, ct) || TryExt(ps, prefix, r, o, ct);
-        }
-        return r;
+        return Walk(disk.Content, options, ct);
     }
 
-    private static bool TryIso(Stream s, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
+    /// <summary>
+    /// Lists one volume. False when it is none of the file systems read here. Once it is
+    /// recognised the answer is true whatever happens next: a volume that breaks half way is a
+    /// damaged NTFS volume, not "something other than NTFS".
+    /// </summary>
+    private static bool TryVolume(Stream s, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
     {
-        try
+        if (Detects(s, CDReader.Detect))
         {
-            s.Position = 0;
-            if (!CDReader.Detect(s)) return false;
-            using var fs = new CDReader(s, joliet: true);
-            r.Detected.Add("iso9660");
-            WalkFileSystem(fs, prefix, r, o, ct);
-            return true;
+            return List("ISO 9660", "iso9660", () => new CDReader(s, joliet: true), fs => WalkFileSystem(fs, prefix, r, o, ct));
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
-    }
-
-    private static bool TryNtfs(Stream s, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
-    {
-        try
+        if (Detects(s, NtfsFileSystem.Detect))
         {
-            s.Position = 0;
-            if (!NtfsFileSystem.Detect(s)) return false;
-            using var fs = new NtfsFileSystem(s);
-            r.Detected.Add("ntfs");
-            WalkFileSystem(fs, prefix, r, o, ct);
-            WalkDeletedMft(fs, prefix, r, o, ct);
-            return true;
+            return List("NTFS", "ntfs", () => OpenNtfs(s), fs =>
+            {
+                WalkFileSystem(fs, prefix, r, o, ct);
+                WalkDeletedMft(fs, prefix, r, o, ct);
+            });
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
-    }
-
-    private static bool TryFat(Stream s, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
-    {
-        try
+        if (Detects(s, FatFileSystem.Detect))
         {
-            s.Position = 0;
-            if (!FatFileSystem.Detect(s)) return false;
-
             // FAT stores local wall-clock time with no zone. DiscUtils' default converter
             // "fixes" that by assuming the zone of the machine doing the reading, so the same
             // image produced different timestamps on different examiners' workstations. The
             // identity converter hands back what is on disk; the entries are marked so nobody
             // mistakes it for UTC.
-            using var fs = new FatFileSystem(s, DiscUtils.Streams.Ownership.None, static (time, _) => time);
-            r.Detected.Add("fat");
-            WalkFileSystem(fs, prefix, r, o, ct, TimeBasisLocalUnknownZone);
+            return List("FAT", "fat", () => new FatFileSystem(s, DiscUtils.Streams.Ownership.None, static (time, _) => time),
+                fs => WalkFileSystem(fs, prefix, r, o, ct, TimeBasisLocalUnknownZone));
+        }
+        // ExtFileSystem has no Detect helper, so look for the superblock magic.
+        if (EvidenceVolumes.At(s, 1080, [0x53, 0xEF]))
+        {
+            return List("ext", "ext", () => new ExtFileSystem(s), fs => WalkFileSystem(fs, prefix, r, o, ct));
+        }
+        return false;
+
+        bool List<T>(string name, string id, Func<T> open, Action<T> walk) where T : DiscFileSystem
+        {
+            try
+            {
+                s.Position = 0;
+                using var fs = open();
+                r.Detected.Add(id);
+                walk(fs);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                r.Completeness.Add(ScanGapKind.UnreadVolume, prefix.Length > 0 ? prefix : "the volume",
+                    $"its {name} file system is damaged: {ex.Message}");
+            }
             return true;
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
     }
 
-    private static bool TryExt(Stream s, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
+    private static bool Detects(Stream s, Func<Stream, bool> detect)
     {
-        // ExtFileSystem has no Detect helper; the constructor throws on non-ext bytes.
         try
         {
             s.Position = 0;
-            using var fs = new ExtFileSystem(s);
-            r.Detected.Add("ext");
-            WalkFileSystem(fs, prefix, r, o, ct);
-            return true;
+            return detect(s);
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;   // too short, or not even close to this format
+        }
     }
 
     /// <summary>
@@ -200,19 +208,15 @@ public static class DiscUtilsWalker
     /// </summary>
     internal static void WalkFileSystem(DiscFileSystem fs, string prefix, WalkResult r, WalkOptions o, CancellationToken ct, string? timeBasis = null)
     {
-        var queue = new Queue<(DiscDirectoryInfo Dir, int Depth)>();
-        queue.Enqueue((fs.Root, 0));
+        var ntfs = fs as NtfsFileSystem;
+        var mft = ntfs?.GetMasterFileTable();
+        var queue = new Queue<(DiscDirectoryInfo Dir, int Depth, Dictionary<string, string>? Extras)>();
+        queue.Enqueue((fs.Root, 0, null));
 
         while (queue.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            if (r.Entries.Count >= o.MaxEntries)
-            {
-                r.Truncated = true;
-                return;
-            }
-
-            var (dir, depth) = queue.Dequeue();
+            var (dir, depth, dirExtras) = queue.Dequeue();
 
             // GetDirectories()/GetFiles() return typed infos; GetFileSystemInfos() returns the
             // base type, which would make `is DiscFileInfo` false for every entry and silently
@@ -221,61 +225,125 @@ public static class DiscUtilsWalker
             DiscFileInfo[] files;
             try
             {
-                subdirs = dir.GetDirectories();
-                files = dir.GetFiles();
+                subdirs = [.. dir.GetDirectories()];
+                files = [.. dir.GetFiles()];
             }
-            catch (OperationCanceledException) { throw; }
-            catch { continue; }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The folder is in the listing already; say on its row and in the banner that
+                // what it holds is not.
+                dirExtras?[NotDescendedKey] = "the folder could not be read: " + ex.Message;
+                r.Completeness.Add(ScanGapKind.UnreadFolder, prefix + PathOf(dir), ex.Message);
+                continue;
+            }
 
             foreach (var d in subdirs)
             {
-                if (r.Entries.Count >= o.MaxEntries)
+                ct.ThrowIfCancellationRequested();
+                if (!ListLive(d, isDir: true, out var extras))
                 {
-                    r.Truncated = true;
                     return;
                 }
-                var extras = AttributesOf(d, timeBasis);
-                var descend = true;
-                if (depth + 1 >= o.MaxDepth)
+                var stop = depth + 1 >= o.MaxDepth ? $"depth limit ({o.MaxDepth}) reached"
+                    : SafeFullNameLength(d) > o.MaxPathLength ? $"path longer than {o.MaxPathLength} characters"
+                    : null;
+                if (stop is null)
                 {
-                    extras[NotDescendedKey] = $"depth limit ({o.MaxDepth}) reached";
-                    descend = false;
+                    queue.Enqueue((d, depth + 1, extras));
+                    continue;
                 }
-                else if (SafeFullNameLength(d) > o.MaxPathLength)
-                {
-                    extras[NotDescendedKey] = $"path longer than {o.MaxPathLength} characters";
-                    descend = false;
-                }
-                r.Entries.Add(LiveEntry(d, prefix, isDir: true, size: 0, extras));
-                if (descend)
-                {
-                    queue.Enqueue((d, depth + 1));
-                }
-                else
-                {
-                    r.DepthTruncated = true;
-                    r.Truncated = true;
-                }
+                extras?[NotDescendedKey] = stop;
+                r.DepthTruncated = true;
+                r.Truncated = true;
             }
 
             foreach (var f in files)
             {
                 ct.ThrowIfCancellationRequested();
-                if (r.Entries.Count >= o.MaxEntries)
+                if (!ListLive(f, isDir: false, out _))
                 {
-                    r.Truncated = true;
                     return;
                 }
-                var extras = AttributesOf(f, timeBasis);
-                var size = SafeLength(f);
-                if (o.HashFiles)
-                {
-                    HashFile(f, size, extras, r, o, ct);
-                }
-                r.Entries.Add(LiveEntry(f, prefix, isDir: false, size, extras));
             }
         }
+
+        // Adds an entry and its alternate data streams. False when the page is full. The extras
+        // are null when the entry belongs to an earlier page and was only counted.
+        bool ListLive(DiscFileSystemInfo e, bool isDir, out Dictionary<string, string>? extras)
+        {
+            extras = null;
+            var slot = Take();
+            if (slot == Slot.Full)
+            {
+                return false;
+            }
+
+            // On NTFS the streams have to be known even for an entry of an earlier page, or the
+            // count that decides where this page starts would be off.
+            var facts = ntfs is null ? null : NtfsFacts.Read(ntfs, mft!, PathOf(e), isDir, r.Completeness, prefix);
+            if (slot == Slot.Listed)
+            {
+                extras = facts?.Extras(isDir) ?? AttributesOf(e, timeBasis);
+                var size = isDir ? 0 : facts?.Size ?? SafeLength((DiscFileInfo)e);
+                if (!isDir && o.HashFiles)
+                {
+                    HashFile(((DiscFileInfo)e).OpenRead, size, extras, r, o, ct);
+                }
+                var entry = LiveEntry(e, prefix, isDir, size, extras, facts?.HasTimes ?? false);
+                r.Entries.Add(facts?.Apply(entry) ?? entry);
+            }
+            if (facts is null)
+            {
+                return true;
+            }
+
+            foreach (var (name, length) in facts.Streams)
+            {
+                slot = Take();
+                if (slot == Slot.Full)
+                {
+                    return false;
+                }
+                if (slot == Slot.Skipped)
+                {
+                    continue;
+                }
+                var x = facts.Extras(isDir: false);
+                x[StreamKey] = name;
+                if (o.HashFiles)
+                {
+                    HashFile(() => OpenStream(ntfs!, PathOf(e), name), length, x, r, o, ct);
+                }
+                var entry = LiveEntry(e, prefix, isDir: false, length, x, facts.HasTimes);
+                r.Entries.Add(facts.Apply(entry) with { Path = entry.Path + ":" + name, Name = entry.Name + ":" + name });
+            }
+            return true;
+        }
+
+        Slot Take()
+        {
+            if (r.LiveListed >= o.MaxEntries)
+            {
+                r.Truncated = true;
+                r.MoreEntries = true;
+                return Slot.Full;
+            }
+            if (r.LiveSeen++ < o.SkipEntries)
+            {
+                return Slot.Skipped;
+            }
+            r.LiveListed++;
+            return Slot.Listed;
+        }
     }
+
+    /// <summary>
+    /// The path from the volume's root, always with the leading backslash and never a trailing
+    /// one. DiscUtils writes files as <c>Users\a.txt</c> and folders as <c>Users\</c>.
+    /// </summary>
+    private static string PathOf(DiscFileSystemInfo e) => @"\" + e.FullName.Trim('\\');
+
+    private enum Slot { Listed, Skipped, Full }
 
     private static int SafeFullNameLength(DiscFileSystemInfo e)
     {
@@ -293,17 +361,21 @@ public static class DiscUtilsWalker
         return extras;
     }
 
-    private static FileEntry LiveEntry(DiscFileSystemInfo e, string prefix, bool isDir, long size, Dictionary<string, string> extras)
+    /// <summary>
+    /// The entry as the folder index describes it. With <paramref name="hasFacts"/> the MFT
+    /// record supplies the times and number, so they are not looked up twice.
+    /// </summary>
+    private static FileEntry LiveEntry(DiscFileSystemInfo e, string prefix, bool isDir, long size, Dictionary<string, string> extras, bool hasFacts)
         => new(
-            Inode: RecordNumberOf(e, extras),
-            Path: string.IsNullOrEmpty(prefix) ? e.FullName : prefix + e.FullName,
+            Inode: hasFacts ? 0 : RecordNumberOf(e),
+            Path: prefix + PathOf(e),
             Name: e.Name,
             Size: size,
             IsDirectory: isDir,
             IsDeleted: false,
-            CreatedUtc: SafeUtc(() => e.CreationTimeUtc),
-            ModifiedUtc: SafeUtc(() => e.LastWriteTimeUtc),
-            AccessedUtc: SafeUtc(() => e.LastAccessTimeUtc),
+            CreatedUtc: hasFacts ? null : SafeUtc(() => e.CreationTimeUtc),
+            ModifiedUtc: hasFacts ? null : SafeUtc(() => e.LastWriteTimeUtc),
+            AccessedUtc: hasFacts ? null : SafeUtc(() => e.LastAccessTimeUtc),
             MetadataChangedUtc: null,
             Owner: null,
             Group: null,
@@ -311,27 +383,14 @@ public static class DiscUtilsWalker
             Extras: extras);
 
     /// <summary>
-    /// The file's record number in its file system: the MFT record on NTFS (the low 48 bits of
-    /// the file reference; the high 16 are the sequence number, kept in <c>mft_sequence</c>),
-    /// the inode on ext. FAT and ISO 9660 have no such number, and 0 is returned for them.
-    /// Live entries used to be given 0 unconditionally, so the table showed a column of zeros
-    /// and a deleted file's record could not be compared with the live file that reused it.
+    /// The inode number on ext. FAT and ISO 9660 have no such number, and 0 is returned for
+    /// them; on NTFS the record number comes with the rest of the MFT record.
     /// </summary>
-    private static long RecordNumberOf(DiscFileSystemInfo e, Dictionary<string, string> extras)
+    private static long RecordNumberOf(DiscFileSystemInfo e)
     {
         try
         {
-            switch (e.FileSystem)
-            {
-                case NtfsFileSystem ntfs:
-                    var reference = ntfs.GetFileId(e.FullName);
-                    extras["mft_sequence"] = ((reference >> 48) & 0xFFFF).ToString(CultureInfo.InvariantCulture);
-                    return reference & 0x0000_FFFF_FFFF_FFFF;
-                case IUnixFileSystem unix:
-                    return unix.GetUnixFileInfo(e.FullName).Inode;
-                default:
-                    return 0;
-            }
+            return e.FileSystem is IUnixFileSystem unix ? unix.GetUnixFileInfo(e.FullName).Inode : 0;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -344,7 +403,7 @@ public static class DiscUtilsWalker
     /// MD5 + SHA-1 in one read, with the size and total-bytes caps applied first. The verdict
     /// callback (typically a hash-set lookup) is consulted with both digests.
     /// </summary>
-    private static void HashFile(DiscFileInfo fi, long size, Dictionary<string, string> extras, WalkResult r, WalkOptions o, CancellationToken ct)
+    private static void HashFile(Func<Stream> open, long size, Dictionary<string, string> extras, WalkResult r, WalkOptions o, CancellationToken ct)
     {
         if (size > o.HashSizeLimitBytes)
         {
@@ -361,7 +420,7 @@ public static class DiscUtilsWalker
 
         try
         {
-            using var s = fi.OpenRead();
+            using var s = open();
             var outcome = HashStream(s, o.HashSizeLimitBytes, o.HashTotalLimitBytes - r.HashedBytes, ct,
                 out var md5Hex, out var sha1Hex, out var bytesRead);
 
@@ -447,78 +506,6 @@ public static class DiscUtilsWalker
         return HashOutcome.Hashed;
     }
 
-    /// <summary>
-    /// Names of deleted files from $MFT records no longer in use. Windows deletes a file by
-    /// clearing one flag; $FILE_NAME and $STANDARD_INFORMATION survive until the record is
-    /// reused, so name, size and all timestamps are recoverable. Content is not: the data runs
-    /// may already belong to another file — that is the carver's job.
-    /// </summary>
-    internal static void WalkDeletedMft(NtfsFileSystem fs, string prefix, WalkResult r, WalkOptions o, CancellationToken ct)
-    {
-        try
-        {
-            var mft = fs.GetMasterFileTable();
-            var added = 0;
-            foreach (var entry in mft.GetEntries(EntryStates.NotInUse))
-            {
-                ct.ThrowIfCancellationRequested();
-                if (added >= o.MaxDeletedEntries)
-                {
-                    r.DeletedTruncated = true;
-                    return;
-                }
-
-                FileNameAttribute? name = null;
-                StandardInformationAttribute? si = null;
-                foreach (var attr in entry.Attributes)
-                {
-                    // A record can carry both an 8.3 and a long $FILE_NAME; keep the longest.
-                    if (attr is FileNameAttribute fn && !string.IsNullOrEmpty(fn.FileName) &&
-                        (name is null || fn.FileName.Length > name.FileName.Length))
-                    {
-                        name = fn;
-                    }
-                    else if (attr is StandardInformationAttribute s)
-                    {
-                        si = s;
-                    }
-                }
-                if (name is null)
-                {
-                    continue;   // never populated or already reused — nothing to recover
-                }
-
-                var isDir = (entry.Flags & MasterFileTableEntryFlags.IsDirectory) != 0;
-                r.Entries.Add(new FileEntry(
-                    Inode: entry.Index,
-                    Path: $"{prefix}[deleted]/{name.FileName}",
-                    Name: name.FileName,
-                    Size: name.RealSize,
-                    IsDirectory: isDir,
-                    IsDeleted: true,
-                    CreatedUtc: AsUtc(si?.CreationTime ?? name.CreationTime),
-                    ModifiedUtc: AsUtc(si?.ModificationTime ?? name.ModificationTime),
-                    AccessedUtc: AsUtc(si?.LastAccessTime ?? name.LastAccessTime),
-                    MetadataChangedUtc: AsUtc(si?.MasterFileTableChangedTime ?? name.MasterFileTableChangedTime),
-                    Owner: null,
-                    Group: null,
-                    UnixMode: null,
-                    Extras: new Dictionary<string, string>(StringComparer.Ordinal)
-                    {
-                        ["mft_index"] = entry.Index.ToString(CultureInfo.InvariantCulture),
-                        ["mft_sequence"] = entry.SequenceNumber.ToString(CultureInfo.InvariantCulture),
-                        ["note"] = "Deleted — MFT record not in use. Name and timestamps recovered from $FILE_NAME; content may be overwritten — carve to recover.",
-                    }));
-                added++;
-            }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            // The live listing is already in the result; a failure here must not discard it.
-            r.DeletedRecoveryError = ex.Message;
-        }
-    }
     private static long SafeLength(DiscFileInfo fi)
     {
         try { return fi.Length; } catch { return 0; }
@@ -534,7 +521,7 @@ public static class DiscUtilsWalker
     /// Only a value that is explicitly <see cref="DateTimeKind.Local"/> is converted. An
     /// <see cref="DateTimeKind.Unspecified"/> value is already the reading the caller wants
     /// (ext returns UTC that way; FAT, through the identity converter, the on-disk wall
-    /// clock) — calling <c>ToUniversalTime()</c> on it would subtract this workstation's zone
+    /// clock) - calling <c>ToUniversalTime()</c> on it would subtract this workstation's zone
     /// offset and make the result depend on where the examiner sits.
     /// </summary>
     internal static DateTimeOffset? AsUtc(DateTime d)

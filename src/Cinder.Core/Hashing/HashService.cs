@@ -6,7 +6,7 @@ namespace Cinder.Core.Hashing;
 
 /// <summary>
 /// Streaming multi-hasher. Reads the input once, fans bytes out to every requested algorithm,
-/// returns lowercase hex digests. Designed for evidence-scale inputs — never buffers the whole
+/// returns lowercase hex digests. Designed for evidence-scale inputs - never buffers the whole
 /// stream in memory.
 /// </summary>
 public sealed class HashService : IHashService

@@ -37,7 +37,7 @@ public sealed class SuperTimeline
     public IEnumerable<TimelineEvent> Range(DateTimeOffset from, DateTimeOffset to,
         TimelineFilter? filter = null)
     {
-        // Binary search would be better, but for first cut a linear pass is fine — UI calls Range
+        // Binary search would be better, but for first cut a linear pass is fine - UI calls Range
         // once per pan/zoom, on a sorted list, with cancellation.
         foreach (var e in _events)
         {
@@ -68,7 +68,7 @@ public sealed class SuperTimeline
         foreach (var e in Range(from, to, filter))
         {
             // Not (ticks * buckets) / totalTicks: that product overflows Int64 once the window
-            // is wider than long.MaxValue / buckets ticks — about 456 years at 64 buckets. One
+            // is wider than long.MaxValue / buckets ticks - about 456 years at 64 buckets. One
             // artefact carrying a far-future FILETIME is enough to stretch the window that far,
             // and the wrapped (negative) index threw out of every refresh of the timeline.
             // The quotient is computed first (it is in [0, 1]) and the result clamped, so no

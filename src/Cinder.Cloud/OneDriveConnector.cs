@@ -71,7 +71,7 @@ public sealed class OneDriveConnector : ICloudConnector
     /// folder level, so everything inside a subfolder was missing from the collection with no
     /// indication. A first delta call (no token) enumerates the whole hierarchy; it is followed
     /// through <c>@odata.nextLink</c> until the page that carries <c>@odata.deltaLink</c>.
-    /// Folders, the root item and tombstones for deleted items are skipped — this lists files.</para>
+    /// Folders, the root item and tombstones for deleted items are skipped - this lists files.</para>
     /// </summary>
     public async IAsyncEnumerable<CloudFile> ListFilesAsync(CloudAuthorization auth, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -129,11 +129,8 @@ public sealed class OneDriveConnector : ICloudConnector
         return folder.TrimEnd('/') + "/" + name;
     }
 
-    public async IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, [EnumeratorCancellation] CancellationToken ct)
-    {
-        // Graph delta queries — TODO 10.1: complete the differential walker.
-        await Task.Yield();
-        _ = auth; _ = since; _ = ct;
-        yield break;
-    }
+    /// <exception cref="NotSupportedException">Always: not read yet. An empty list would say the
+    /// account had no activity.</exception>
+    public IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, CancellationToken ct) =>
+        throw new NotSupportedException("Reading OneDrive account activity is not implemented.");
 }

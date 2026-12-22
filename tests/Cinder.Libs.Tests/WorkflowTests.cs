@@ -7,7 +7,7 @@ namespace Cinder.Libs.Tests;
 
 /// <summary>
 /// A workflow is a repeatable acquisition plan loaded from a JSON file. A definition that is
-/// wrong — a dependency cycle, an edge to a step that does not exist — used to run anyway with
+/// wrong - a dependency cycle, an edge to a step that does not exist - used to run anyway with
 /// the affected steps silently left out, and report "Done".
 /// </summary>
 public sealed class WorkflowTests
@@ -49,7 +49,7 @@ public sealed class WorkflowTests
     public async Task A_dependency_cycle_is_an_error_and_no_step_runs()
     {
         // open -> hash -> verify -> hash : hash and verify can never become ready. Kahn's
-        // algorithm just never emits them — the run used to "complete" having done only "open".
+        // algorithm just never emits them - the run used to "complete" having done only "open".
         var workflow = new WorkflowDefinition
         {
             Name = "cyclic",

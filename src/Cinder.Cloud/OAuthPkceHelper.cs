@@ -29,7 +29,7 @@ public static class OAuthPkceHelper
 
     /// <summary>
     /// A fresh CSRF nonce for one authorization attempt. Sent as <c>state</c> and required back
-    /// on the redirect — a callback that a different page, tab or process fires at the loopback
+    /// on the redirect - a callback that a different page, tab or process fires at the loopback
     /// listener will not carry it and is rejected.
     /// </summary>
     public static string GenerateState()
@@ -68,14 +68,17 @@ public static class OAuthPkceHelper
     }
 
     /// <summary>
-    /// Waits for exactly one redirect on <paramref name="loopbackUri"/> and returns its
-    /// authorization code.
+    /// Listens on <paramref name="loopbackUri"/> until the redirect that belongs to this sign-in
+    /// arrives, and returns its authorization code. A request without the right <c>state</c> is
+    /// answered with an error and otherwise ignored: any page or program on this computer can
+    /// send one, and it must not be able to end the sign-in, let alone supply a code.
     /// </summary>
     /// <exception cref="ArgumentException">The prefix is not a loopback address.</exception>
     /// <exception cref="OAuthRedirectException">
-    /// The provider returned an <c>error</c>, the callback carried no code, or its <c>state</c>
-    /// did not match <paramref name="expectedState"/>.
+    /// The provider answered this sign-in with an <c>error</c>, or without a code.
     /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled. Pass one
+    /// with a time limit: a provider that never redirects back is otherwise waited for forever.</exception>
     public static async Task<string> AwaitRedirectCodeAsync(string loopbackUri, string expectedState, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(loopbackUri);
@@ -91,55 +94,61 @@ public static class OAuthPkceHelper
         try
         {
             using var reg = ct.Register(() => { try { listener.Stop(); } catch { } });
-            var ctx = await listener.GetContextAsync().ConfigureAwait(false);
-            var query = HttpUtility.ParseQueryString(ctx.Request.Url?.Query ?? "");
+            while (true)
+            {
+                var context = await listener.GetContextAsync().ConfigureAwait(false);
+                var query = HttpUtility.ParseQueryString(context.Request.Url?.Query ?? "");
+                var state = query["state"];
+                var error = query["error"];
+                var code = query["code"];
 
-            var error = query["error"];
-            var code = query["code"];
-            var state = query["state"];
-
-            string page;
-            OAuthRedirectException? failure = null;
-            if (!string.IsNullOrEmpty(error))
-            {
-                failure = new OAuthRedirectException($"The provider refused authorization: {error} {query["error_description"]}".Trim());
-                page = "Authorization was refused. You can close this tab.";
+                if (string.IsNullOrEmpty(state) || !FixedTimeEquals(state, expectedState))
+                {
+                    TryRespond(context, 400, "This callback did not match a sign-in Cinder started. Nothing was accepted.");
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(error))
+                {
+                    TryRespond(context, 400, "Authorization was refused. You can close this tab.");
+                    throw new OAuthRedirectException($"The provider refused authorization: {error} {query["error_description"]}".Trim());
+                }
+                if (string.IsNullOrEmpty(code))
+                {
+                    TryRespond(context, 400, "No authorization code was received. You can close this tab.");
+                    throw new OAuthRedirectException("The redirect carried no authorization code.");
+                }
+                TryRespond(context, 200, "Authorization complete. You can close this tab.");
+                return code;
             }
-            else if (string.IsNullOrEmpty(state) || !FixedTimeEquals(state, expectedState))
-            {
-                failure = new OAuthRedirectException("The redirect did not carry the state this sign-in issued; it was ignored.");
-                page = "This callback did not match a sign-in Cinder started. Nothing was accepted.";
-            }
-            else if (string.IsNullOrEmpty(code))
-            {
-                failure = new OAuthRedirectException("The redirect carried no authorization code.");
-                page = "No authorization code was received. You can close this tab.";
-            }
-            else
-            {
-                page = "Authorization complete. You can close this tab.";
-            }
-
-            ctx.Response.StatusCode = failure is null ? 200 : 400;
-            ctx.Response.ContentType = "text/html; charset=utf-8";
-            var body = Encoding.UTF8.GetBytes(
-                "<html><body style=\"font:14px system-ui;color:#FF7A1A;background:#0E0F12;text-align:center;padding-top:80px\"><h1>Cinder</h1><p>"
-                + WebUtility.HtmlEncode(page) + "</p></body></html>");
-            ctx.Response.ContentLength64 = body.Length;
-            // willBlock: the listener is stopped as soon as this method returns, and http.sys
-            // completes sends asynchronously — without blocking here the browser can get a
-            // reset before the page arrives.
-            ctx.Response.Close(body, willBlock: true);
-
-            if (failure is not null)
-            {
-                throw failure;
-            }
-            return code!;
+        }
+        catch (Exception ex) when (ct.IsCancellationRequested && (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException))
+        {
+            throw new OperationCanceledException("The sign-in was cancelled.", ex, ct);
         }
         finally
         {
             try { listener.Stop(); } catch { }
+        }
+    }
+
+    /// <summary>Sends the page. A caller that has already gone away does not end the sign-in.</summary>
+    private static void TryRespond(HttpListenerContext context, int status, string page)
+    {
+        try
+        {
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            var body = Encoding.UTF8.GetBytes(
+                "<html><body style=\"font:14px system-ui;color:#FF7A1A;background:#0E0F12;text-align:center;padding-top:80px\"><h1>Cinder</h1><p>"
+                + WebUtility.HtmlEncode(page) + "</p></body></html>");
+            context.Response.ContentLength64 = body.Length;
+            // willBlock: the listener is stopped as soon as the wait is over, and http.sys
+            // completes sends asynchronously; without blocking here the browser can get a
+            // reset before the page arrives.
+            context.Response.Close(body, willBlock: true);
+        }
+        catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException or IOException)
+        {
         }
     }
 

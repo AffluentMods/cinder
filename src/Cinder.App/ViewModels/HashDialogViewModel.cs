@@ -10,14 +10,14 @@ namespace Cinder.App.ViewModels;
 /// <summary>
 /// "Hash a file…": MD5, SHA-1, SHA-256 and BLAKE3 of one file, read once.
 ///
-/// <para>What is hashed is the file itself — its bytes on disk, the same answer
+/// <para>What is hashed is the file itself - its bytes on disk, the same answer
 /// <c>sha256sum</c> gives. That is deliberate and it is stated in the dialog, because for a
 /// forensic container the other possible answer (the digest of the media <em>inside</em> an
 /// E01, AFF4 or VHD) is a different number that means a different thing. Checking the media
 /// against its acquisition hash is the Image verify tool's job; this dialog is for the digest
 /// you write down when a file changes hands.</para>
 ///
-/// <para>When a case is open the result goes into its custody log — the case that was active
+/// <para>When a case is open the result goes into its custody log - the case that was active
 /// when hashing began, even if the examiner switches case before it ends.</para>
 /// </summary>
 public sealed partial class HashDialogViewModel : ViewModelBase

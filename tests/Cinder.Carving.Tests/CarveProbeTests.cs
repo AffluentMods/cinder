@@ -20,7 +20,7 @@ public sealed class CarveProbeTests
         var image = new byte[imageSize];
         Array.Fill(image, after, At + obj.Length, Math.Min(256, imageSize - At - obj.Length));
         obj.CopyTo(image, At);
-        var carver = new FileCarver([CarveSignatures.Defaults.Single(s => s.Extension == extension)]);
+        var carver = new FileCarver([.. CarveSignatures.Defaults.Where(s => s.Extension == extension)]);
         var hits = new List<CarveHit>();
         await foreach (var h in carver.CarveAsync(new MemoryStream(image)))
         {
@@ -54,7 +54,7 @@ public sealed class CarveProbeTests
         BinaryPrimitives.WriteUInt32LittleEndian(fat, 0xFFFFFFFD);            // sector 0: the FAT itself
         for (int i = 1; i < 5; i++)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(fat[(i * 4)..], 0xFFFFFFFE);   // sectors 1–4 in use
+            BinaryPrimitives.WriteUInt32LittleEndian(fat[(i * 4)..], 0xFFFFFFFE);   // sectors 1-4 in use
         }
 
         ShouldBeExactly(await CarveWith("doc", cfb), 6 * 512);                // header + 5 sectors

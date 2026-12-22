@@ -585,4 +585,104 @@ public class YaraLiteTests
 
         hits.Should().ContainSingle().Which.RuleName.Should().Be("Runs");
     }
+
+    // ------------------------------------------------------------------ include, global, private
+
+    [Fact]
+    public void An_include_is_listed_as_not_loaded_and_an_import_is_not()
+    {
+        var rules = YaraLiteParser.Parse("import \"pe\"\ninclude \"more/rules.yar\"\nrule R { strings: $a = \"abc\" condition: $a }");
+
+        rules.Should().HaveCount(2);
+        rules[0].Name.Should().Be("include \"more/rules.yar\"");
+        rules[0].SkipReason.Should().Contain("not loaded");
+        rules[1].SkipReason.Should().BeNull();
+    }
+
+    private const string Gated = """
+        global rule Gate { strings: $g = "gate" condition: $g }
+        private rule Quiet { strings: $q = "quiet" condition: $q }
+        rule Loud { strings: $l = "loud" condition: $l }
+        """;
+
+    [Fact]
+    public async Task A_global_rule_gates_every_other_rule_and_a_private_one_is_never_reported()
+    {
+        var rules = YaraLiteParser.Parse(Gated);
+
+        (await ScanAsync(rules, Ascii("loud quiet"))).Should().BeEmpty("the global rule did not match");
+        // Whichever comes first in the file, and across read boundaries.
+        foreach (var size in new[] { 3, 1 << 16 })
+        {
+            (await ScanAsync(rules, Ascii("loud quiet gate"), size)).Select(m => m.RuleName).Should().BeEquivalentTo(["Loud", "Gate"]);
+            (await ScanAsync(rules, Ascii("gate quiet loud"), size)).Select(m => m.RuleName).Should().BeEquivalentTo(["Gate", "Loud"]);
+        }
+    }
+
+    [Fact]
+    public async Task When_a_global_rule_cannot_be_run_no_rule_is_run_and_each_says_why()
+    {
+        var rules = YaraLiteParser.Parse("global rule Small { condition: filesize < 1MB }\nrule R { strings: $a = \"abc\" condition: $a }");
+
+        (await ScanAsync(rules, Ascii("abc"))).Should().BeEmpty();
+        YaraLiteRuleset.Compile(rules).Rules[1].SkipReason.Should().Contain("global rule Small");
+    }
+}
+
+[Collection(ActiveCaseCollection.Name)]
+public sealed class YaraToolTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("cinder-yara-").FullName;
+
+    public void Dispose()
+    {
+        ActiveCaseContext.Set(null);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        TestFolder.Delete(_dir);
+    }
+
+    private string Evidence(string text)
+    {
+        var path = Path.Combine(_dir, "sample.bin");
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    [Fact]
+    public async Task What_was_not_scanned_for_is_in_the_warning_and_every_run_is_recorded()
+    {
+        var session = await TestCases.NewAsync(_dir, "alpha");
+        ActiveCaseContext.Set(session);
+        var tool = new Cinder.App.ViewModels.Tools.YaraTool
+        {
+            Rules = "include \"x.yar\"\nglobal rule Gate { strings: $g = \"gate\" condition: $g }\nrule R { strings: $a = \"loud\" condition: $a }",
+        };
+
+        await tool.ScanFileAsync(Evidence("loud"), CancellationToken.None);
+        tool.Hits.Should().BeEmpty();
+        tool.CoverageNotice.Should().Contain("include \"x.yar\" was not run");
+        tool.StatusLine.Should().Contain("global rule Gate did not match");
+        tool.RuleSummary.Select(r => r.Status).Should().Equal("skipped", "no match", "not reported");
+
+        await tool.ScanFileAsync(Path.Combine(_dir, "missing.bin"), CancellationToken.None);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await tool.ScanFileAsync(Evidence("loud"), cancelled.Token);
+
+        (await TestCases.DetailsAsync(session, Cinder.Core.Custody.CustodyAction.ParserRan))
+            .Select(r => r.GetProperty("Outcome").GetString()).Should().Equal("completed", "failed", "stopped");
+    }
+
+    [Fact]
+    public async Task Stopping_at_the_match_limit_is_part_of_the_coverage()
+    {
+        var tool = new Cinder.App.ViewModels.Tools.YaraTool
+        {
+            Rules = "rule R { strings: $a = \"one\" $b = \"two\" $c = \"three\" condition: any of them }",
+        };
+        await tool.ScanFileAsync(Evidence("one two three"), CancellationToken.None, maxHits: 2);
+
+        tool.Hits.Should().HaveCount(2);
+        tool.Coverage.Count(Cinder.Core.Evidence.ScanGapKind.LimitReached).Should().Be(1);
+    }
 }

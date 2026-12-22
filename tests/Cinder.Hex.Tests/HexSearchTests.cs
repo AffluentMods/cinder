@@ -11,7 +11,7 @@ public sealed class HexSearchTests
     //
     // HexSearch previously never terminated: the loop relied on getting a short read to exit,
     // and no IHexBuffer implementation ever produces one, so a search that found fewer hits
-    // than the caller's cap spun forever. That hung the test host instead of failing it —
+    // than the caller's cap spun forever. That hung the test host instead of failing it -
     // `dotnet test` aborted with "Test host process crashed" and CI had no usable signal.
     // Running each body on a timed task turns a regression of that shape back into a red test.
     private const int TimeoutMs = 30_000;
@@ -77,16 +77,16 @@ public sealed class HexSearchTests
     });
 
     [Fact(Timeout = TimeoutMs)]
-    public Task Mmap_buffer_round_trips() => Guarded(() =>
+    public Task File_buffer_round_trips() => Guarded(() =>
     {
-        var path = Path.Combine(Path.GetTempPath(), $"cinder-mmap-{Guid.NewGuid():N}.bin");
+        var path = Path.Combine(Path.GetTempPath(), $"cinder-file-{Guid.NewGuid():N}.bin");
         try
         {
             File.WriteAllBytes(path, [0x89, 0x50, 0x4E, 0x47, 0, 1, 2, 3]);
-            using var mmap = new MmapHexBuffer(path);
-            mmap.Length.Should().Be(8);
+            using var file = new FileHexBuffer(path);
+            file.Length.Should().Be(8);
             var buf = new byte[4];
-            var read = mmap.Read(0, buf);
+            var read = file.Read(0, buf);
             read.Should().Be(4);
             buf.Should().Equal(0x89, 0x50, 0x4E, 0x47);
         }
@@ -97,19 +97,19 @@ public sealed class HexSearchTests
     });
 
     [Fact(Timeout = TimeoutMs)]
-    public Task Mmap_buffer_searches_a_real_file_to_completion() => Guarded(() =>
+    public Task File_buffer_searches_a_real_file_to_completion() => Guarded(() =>
     {
-        // The mmap buffer is what production actually uses. Exercise the full search path
+        // The file buffer is what production actually uses. Exercise the full search path
         // against it, not just ByteArrayHexBuffer.
-        var path = Path.Combine(Path.GetTempPath(), $"cinder-mmap-search-{Guid.NewGuid():N}.bin");
+        var path = Path.Combine(Path.GetTempPath(), $"cinder-file-search-{Guid.NewGuid():N}.bin");
         try
         {
             var data = new byte[(1 << 20) + 9000];
             Encoding.ASCII.GetBytes("cinder").CopyTo(data, (1 << 20) - 2);
             File.WriteAllBytes(path, data);
 
-            using var mmap = new MmapHexBuffer(path);
-            var hits = HexSearch.Search(mmap, new HexSearchOptions(HexSearchKind.Ascii, "cinder")).ToList();
+            using var file = new FileHexBuffer(path);
+            var hits = HexSearch.Search(file, new HexSearchOptions(HexSearchKind.Ascii, "cinder")).ToList();
             hits.Should().ContainSingle();
             hits[0].Offset.Should().Be((1 << 20) - 2);
         }
@@ -260,7 +260,7 @@ public sealed class HexSearchTests
     public Task Hex_queries_match_exact_bytes_even_when_the_caller_asks_for_case_insensitivity() => Guarded(() =>
     {
         // The find bar passes CaseSensitive: false for every kind. Folding was applied to the
-        // raw pattern, so "4D 5A" also matched 6D 7A ("mz") — a hit for bytes that are not there.
+        // raw pattern, so "4D 5A" also matched 6D 7A ("mz") - a hit for bytes that are not there.
         using var buf = new ByteArrayHexBuffer(Encoding.ASCII.GetBytes("xx mz yy MZ zz Mz"));
 
         var hits = HexSearch.Search(buf, new HexSearchOptions(HexSearchKind.Hex, "4D 5A", CaseSensitive: false)).ToList();

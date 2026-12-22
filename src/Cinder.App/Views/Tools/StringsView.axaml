@@ -38,7 +38,7 @@
                     <CheckBox Grid.Column="2" Margin="14,0,0,0" VerticalAlignment="Center"
                               IsChecked="{Binding HideGibberish}"
                               Content="Hide gibberish"
-                              ToolTip.Tip="Hide short runs that are almost certainly chance, such as letters that happen to occur inside compressed data." />
+                              ToolTip.Tip="Hide short runs that are almost certainly chance, such as letters that happen to occur inside compressed data. Not applied while a filter is set, so numbers you search for are never hidden." />
                     <TextBlock Grid.Column="3" Margin="14,0,8,0" VerticalAlignment="Center"
                                Text="Min length"
                                FontSize="{DynamicResource CinderFontSizeXs}"
@@ -50,6 +50,8 @@
                                    FormatString="0" />
                     <Button Grid.Column="5" Classes="tb" Margin="8,0,0,0" Content="Scan again" Command="{Binding RunCommand}"
                             ToolTip.Tip="Run the scan again with the current minimum length" />
+                    <Button Grid.Column="7" Classes="tb" Margin="8,0,0,0" Content="Stop" Command="{Binding StopCommand}"
+                            IsVisible="{Binding IsLoading}" />
                     <c:ExportButton Grid.Column="6" Margin="8,0,0,0" ExportCommand="{Binding ExportCommand}"
                                     IsVisible="{Binding Hits.Count}" />
                 </Grid>

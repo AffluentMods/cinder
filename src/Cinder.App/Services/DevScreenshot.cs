@@ -32,6 +32,16 @@ namespace Cinder.App.Services;
 /// </summary>
 public static class DevScreenshot
 {
+    /// <summary>Points every reader of the settings at a file of the harness's own.</summary>
+    public static void UseThrowawaySettings(string[] args)
+    {
+        if (Arg(args, "--shot") is not null)
+        {
+            var path = Path.Combine(Path.GetTempPath(), "cinder-shot-settings.json");
+            SettingsStore.OpenDefault = () => new SettingsStore(path);
+        }
+    }
+
     public static bool TryAttach(string[] args, Window window, MainWindowViewModel vm)
     {
         var shot = Arg(args, "--shot");
@@ -43,11 +53,6 @@ public static class DevScreenshot
         {
             mw.PersistLayout = false;
         }
-        // The Settings page gets a throwaway file: a render must never read or write the
-        // examiner's real settings.
-        var shotSettings = Path.Combine(Path.GetTempPath(), "cinder-shot-settings.json");
-        Cinder.App.ViewModels.Tools.SettingsTool.StoreFactory = () => new SettingsStore(shotSettings);
-
         if (Arg(args, "--size") is { } size && size.Split('x') is [var w, var h]
             && double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var ww)
             && double.TryParse(h, NumberStyles.Float, CultureInfo.InvariantCulture, out var hh))
@@ -164,6 +169,10 @@ public static class DevScreenshot
                 {
                     await custody.VerifyOpenCaseCommand.ExecuteAsync(null);
                 }
+                if (args.Contains("--assistant"))
+                {
+                    vm.ShowAiDockCommand.Execute(null);
+                }
                 if (args.Contains("--palette"))
                 {
                     vm.Palette.IsOpen = true;
@@ -266,14 +275,14 @@ public static class DevScreenshot
         await bookmarks.AddAsync(c.Id, examiner, "filesystem", evidence, "big.bin: 100 kB file with no extension match",
             "Largest user file on the volume. Content is high-entropy; carve and identify.",
             """{"Path":"big.bin","Size":"100000","Modified":"2026-09-09 20:34:27Z","IsDeleted":"False"}""");
-        await bookmarks.AddAsync(c.Id, examiner, "filesystem", evidence, "f07.txt created in the same second as 39 other files",
+        await bookmarks.AddAsync(c.Id, examiner, "filesystem", evidence, "f07.txt created in the same second as the other files",
             "Batch creation: all f00 to f19 share one timestamp, consistent with a scripted copy.",
             """{"Path":"f07.txt","Size":"1","Created":"2026-09-09 20:34:27Z","Modified":"2026-09-09 20:34:27Z"}""");
         await bookmarks.AddAsync(c.Id, examiner, "hex", evidence, "NTFS boot sector at offset 0x0",
             "OEM ID NTFS, 512 bytes per sector, 8 sectors per cluster.",
             """{"Offset":"0x000000000000","Length":"512","Signature":"EB 52 90 4E 54 46 53"}""");
         await custody.AppendAsync(c.Id, examiner, CustodyAction.ParserRan,
-            $$"""{"Tool":"filesystem","Evidence":"{{evidence.Replace("\\", "\\\\")}}","Rows":39}""");
+            $$"""{"Tool":"filesystem","Evidence":"{{evidence.Replace("\\", "\\\\")}}","Rows":41}""");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 
@@ -288,7 +297,7 @@ public static class DevScreenshot
             "Eleven years in digital forensics. This report was prepared with Cinder; every step is recorded in the case custody log.",
             "One forensic image of the device, acquired through a hardware write blocker and verified against its acquisition hash before examination.",
             "The image was opened read-only. The file system was listed, file hashes were compared with a known-file set, and items of interest were bookmarked.",
-            "The volume is NTFS and holds 39 entries. Twenty text files and one 100 kB binary file share a single creation second, which indicates a scripted copy rather than interactive use.",
+            "The volume is NTFS and holds 41 entries. The text files and one 100 kB binary file share a single creation second, which indicates a scripted copy rather than interactive use.",
         ];
         for (var i = 0; i < r.Sections.Count && i < bodies.Length; i++)
         {

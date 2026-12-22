@@ -13,7 +13,7 @@ namespace Cinder.Plugins;
 /// covers <em>these bytes</em>, and only <c>WinVerifyTrust</c> answers it. A name is shown as
 /// verified only when it does.</para>
 ///
-/// <para>Revocation is not checked online — an examination workstation is often air-gapped,
+/// <para>Revocation is not checked online - an examination workstation is often air-gapped,
 /// and a plugin listing must not stall on, or announce itself to, the network.</para>
 /// </summary>
 public static class AuthenticodeVerifier

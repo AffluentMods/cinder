@@ -1,7 +1,7 @@
-# CODEOWNERS — GitHub uses this to auto-request review on every PR.
+# CODEOWNERS - GitHub uses this to auto-request review on every PR.
 # Format: <path-pattern> <owner …>
 
-# Global default — every file falls back to the maintainer.
+# Global default - every file falls back to the maintainer.
 *                                       @affluentzombie
 
 # Security-sensitive surfaces get an explicit callout so the auto-review

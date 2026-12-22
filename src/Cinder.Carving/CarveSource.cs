@@ -8,8 +8,8 @@ namespace Cinder.Carving;
 ///
 /// <para>The first bytes come straight from the scan window (<see cref="Head"/>, at least
 /// <see cref="FileCarver.HeadBytes"/> unless the input ends sooner). Anything further is read
-/// from the source through a small read-ahead cache, so a probe that walks a structure —
-/// MP4 boxes, pcap records — costs sequential I/O rather than a seek per field. A
+/// from the source through a small read-ahead cache, so a probe that walks a structure -
+/// MP4 boxes, pcap records - costs sequential I/O rather than a seek per field. A
 /// non-seekable source can only serve what the window holds.</para>
 /// </summary>
 public sealed class CarveSource
@@ -48,6 +48,28 @@ public sealed class CarveSource
     /// that walks a long structure stops when the carve is cancelled without having to check.
     /// </summary>
     public CancellationToken CancellationToken { get; internal set; }
+
+    /// <summary>
+    /// Set by a probe that returns <see cref="CarveProbeResult.Damaged"/> when this many leading
+    /// bytes are useful on their own (the top of a picture, the first entries of an archive).
+    /// The carver saves them as a partial file instead of nothing.
+    /// </summary>
+    public long SoundBytes { get; set; }
+
+    /// <summary>
+    /// How many of <see cref="SoundBytes"/> are certain to be this object's own, when that is
+    /// fewer: headers after them are still looked at. Zero means all of them.
+    /// </summary>
+    public long SettledBytes { get; set; }
+
+    /// <summary>Set by a probe that has something to tell the examiner about the object it measured.</summary>
+    public string? Remark { get; set; }
+
+    /// <summary>
+    /// Set by a probe that returns a length it could not verify. The object is still carved, but
+    /// headers inside it are looked at too: it may have swallowed the next file.
+    /// </summary>
+    public bool LengthIsUnverified { get; set; }
 
     /// <summary>The object's leading bytes, already in memory.</summary>
     public ReadOnlySpan<byte> Head => _window.AsSpan(_windowStart, _inWindow);

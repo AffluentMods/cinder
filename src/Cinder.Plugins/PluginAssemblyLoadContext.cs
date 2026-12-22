@@ -11,10 +11,11 @@ namespace Cinder.Plugins;
 ///
 /// <para><c>Assembly.LoadFrom</c>, which this replaces, resolves a plugin's references from the
 /// plugin's own folder without asking anyone: put a different <c>Helper.dll</c> next to an
-/// approved <c>Plugin.dll</c> and it ran. Here every assembly — managed or native — that is
-/// taken from the plugin directory is read once, hashed, and loaded from those same bytes only
-/// if that hash is trusted. There is no window between the check and the load in which the
-/// file could be swapped.</para>
+/// approved <c>Plugin.dll</c> and it ran. Here every assembly - managed or native - that is
+/// taken from the plugin directory is read once, hashed, and used only if that hash is trusted.
+/// Managed assemblies load from those same bytes; native ones from a private copy of them
+/// (<see cref="ApprovedNativeLibraries"/>). There is no window between the check and the load in
+/// which the file in the plugin folder could be swapped.</para>
 ///
 /// <para>Assemblies the host already provides (the framework, <c>Cinder.Plugins</c> itself and
 /// the other Cinder contract assemblies) always come from the host, never from the folder, so a
@@ -26,6 +27,7 @@ internal sealed class PluginAssemblyLoadContext : AssemblyLoadContext
     private readonly string _directory;
     private readonly string _pluginFile;
     private readonly IReadOnlySet<string> _trustedHashes;
+    private readonly ApprovedNativeLibraries _native;
     private readonly Dictionary<string, Assembly> _loaded = new(StringComparer.OrdinalIgnoreCase);
 
     public PluginAssemblyLoadContext(string directory, string pluginFile, IReadOnlySet<string> trustedHashes)
@@ -34,11 +36,12 @@ internal sealed class PluginAssemblyLoadContext : AssemblyLoadContext
         _directory = directory;
         _pluginFile = pluginFile;
         _trustedHashes = trustedHashes;
+        _native = new ApprovedNativeLibraries(directory, trustedHashes);
     }
 
     /// <summary>
     /// Loads the plugin's own assembly from bytes the caller has already hashed and found
-    /// trusted, then walks its references and loads — and therefore checks — every one that
+    /// trusted, then walks its references and loads - and therefore checks - every one that
     /// would come from the plugin directory. A plugin with an unapproved dependency fails here,
     /// before any of its code runs, rather than at whatever later moment the JIT first needs
     /// the missing type.
@@ -132,11 +135,11 @@ internal sealed class PluginAssemblyLoadContext : AssemblyLoadContext
             {
                 continue;
             }
-            // A native library can only be loaded by path, so unlike the managed case the
-            // check and the load are two reads of the file. The hash gate still means a
-            // library nobody approved is never loaded by name.
-            RequireTrusted(File.ReadAllBytes(path), candidate);
-            return LoadUnmanagedDllFromPath(path);
+            // A native library can only be loaded by path: from a private, checked copy, never
+            // from the plugin folder, where the file could change after the check.
+            var copy = _native.Find(candidate, out var hash)
+                ?? throw new PluginDependencyNotTrustedException(_pluginFile, candidate, hash);
+            return LoadUnmanagedDllFromPath(copy);
         }
         return IntPtr.Zero;
     }
@@ -183,7 +186,7 @@ internal sealed class PluginAssemblyLoadContext : AssemblyLoadContext
 public sealed class PluginDependencyNotTrustedException(string pluginFile, string dependencyFile, string sha256)
     : FileLoadException(
         $"Plugin '{pluginFile}' needs '{dependencyFile}' (sha256 {sha256}), which is not in the trusted list. " +
-        "No code from this plugin was run.", dependencyFile)
+        "It was not loaded.", dependencyFile)
 {
     public string PluginFile { get; } = pluginFile;
     public string DependencyFile { get; } = dependencyFile;

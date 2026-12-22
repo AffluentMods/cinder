@@ -11,7 +11,7 @@ namespace Cinder.Libs.Tests;
 /// The AI providers as the app uses them: one long-lived <see cref="HttpClient"/> and a new
 /// provider object for every Send or Test. Assigning <c>HttpClient.BaseAddress</c> in the
 /// provider constructor threw from the second provider onwards, because the client had by then
-/// sent a request — the copilot worked exactly once per session.
+/// sent a request; the copilot worked exactly once per session.
 /// </summary>
 public sealed class AiProviderTests
 {
@@ -54,11 +54,11 @@ public sealed class AiProviderTests
         second.Should().NotThrow("HttpClient.BaseAddress cannot be set once a request has been sent");
         (await second().CompleteAsync(Prompt, CancellationToken.None)).Should().Be("from ollama");
 
-        // …and the user switches provider in Settings without restarting.
+        // ...and the user switches provider in Settings without restarting.
         var openAi = () => new OpenAiCompatibleProvider(http, "openai", "OpenAI", new Uri("https://api.example.com/v1/"), "gpt", () => "sk-test");
         openAi.Should().NotThrow();
         (await openAi().CompleteAsync(Prompt, CancellationToken.None)).Should().Be("from openai");
-        (await new LmStudioProvider(http, "local", new Uri("http://localhost:1234/v1/")).HealthCheckAsync(CancellationToken.None)).Should().BeTrue();
+        (await new LmStudioProvider(http, "local", new Uri("http://localhost:1234/v1/")).ListModelsAsync(CancellationToken.None)).Should().BeEmpty();
 
         http.BaseAddress.Should().BeNull("the provider must not reconfigure a client it does not own");
         handler.Requests.Select(r => r.Uri.ToString()).Should().Equal(
@@ -78,7 +78,7 @@ public sealed class AiProviderTests
 
         await remote.CompleteAsync(Prompt, CancellationToken.None);
         await local.CompleteAsync(Prompt, CancellationToken.None);
-        await local.HealthCheckAsync(CancellationToken.None);
+        await local.ListModelsAsync(CancellationToken.None);
 
         handler.Requests[0].Uri.Host.Should().Be("api.example.com");
         handler.Requests[0].Authorization.Should().Be("Bearer sk-test");
@@ -116,12 +116,11 @@ public sealed class AiProviderTests
         var provider = new OpenAiCompatibleProvider(http, "openai", "OpenAI", new Uri("https://api.example.com/v1"), "gpt", () => null);
 
         var text = new StringBuilder();
-        await foreach (var chunk in provider.StreamCompletionAsync(Prompt, CancellationToken.None))
-        {
-            text.Append(chunk);
-        }
+        var turn = await provider.RunTurnAsync(Prompt, piece => text.Append(piece), CancellationToken.None);
 
         text.ToString().Should().Be("Hello");
+        turn.Text.Should().Be("Hello");
+        turn.StopReason.Should().Be(AiStopReason.Done);
         handler.Requests.Single().Uri.ToString().Should().Be("https://api.example.com/v1/chat/completions");
     }
 
@@ -149,71 +148,6 @@ public sealed class AiProviderTests
         new OpenAiCompatibleProvider(http, "x", "x", new Uri("https://api.example.com/v1"), "m", () => null).Capabilities.LocalOnly.Should().BeFalse();
     }
 
-    // ---- NaturalLanguageQuery ------------------------------------------------------------------
-
-    private sealed class CannedProvider(string reply) : IAiProvider
-    {
-        public string Id => "canned";
-        public string DisplayName => "canned";
-        public AiProviderCapabilities Capabilities { get; } = new(false, false, false, 0, true);
-        public Task<bool> HealthCheckAsync(CancellationToken ct) => Task.FromResult(true);
-        public Task<string> CompleteAsync(AiPrompt prompt, CancellationToken ct) => Task.FromResult(reply);
-        public async IAsyncEnumerable<string> StreamCompletionAsync(AiPrompt prompt,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
-        {
-            await Task.CompletedTask;
-            yield return reply;
-        }
-    }
-
-    [Fact]
-    public async Task The_snake_case_fields_the_model_is_asked_for_are_bound()
-    {
-        // The schema in the system prompt is snake_case. FromUtc/ToUtc/TextContains used to stay
-        // null, so "USB activity for alice in January" ran as "everything for alice".
-        const string Reply = """
-            Sure! Here is the query:
-            {"kind":"timeline","user":"alice","from_utc":"2026-01-01T00:00:00Z","to_utc":"2026-02-01T00:00:00+01:00",
-             "sources":["evtx","registry.usbstor"],"text_contains":"usb","limit":50}
-            """;
-
-        var query = await new NaturalLanguageQuery(new CannedProvider(Reply)).TranslateAsync("usb activity for alice in January");
-
-        query.Should().NotBeNull();
-        query!.Kind.Should().Be("timeline");
-        query.User.Should().Be("alice");
-        query.TextContains.Should().Be("usb");
-        query.Sources.Should().Equal("evtx", "registry.usbstor");
-        query.Limit.Should().Be(50);
-        DateTimeOffset.Parse(query.FromUtc!).Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        DateTimeOffset.Parse(query.ToUtc!).Should().Be(new DateTimeOffset(2026, 1, 31, 23, 0, 0, TimeSpan.Zero));
-        query.ToUtc.Should().EndWith("+00:00", "dates are normalised to UTC");
-    }
-
-    [Theory]
-    [InlineData("""{"kind":"drop_tables","limit":5}""", "an unknown kind")]
-    [InlineData("""{"limit":5}""", "no kind at all")]
-    [InlineData("""{"kind":"timeline","from_utc":"last tuesday"}""", "a date that cannot be parsed")]
-    [InlineData("""{"kind":"timeline","from_utc":"2026-02-01T00:00:00Z","to_utc":"2026-01-01T00:00:00Z"}""", "an inverted range")]
-    [InlineData("""{"kind":"timeline","limit":"many"}""", "a mistyped field")]
-    [InlineData("""{"kind":"timeline",""", "truncated JSON")]
-    public void A_query_that_does_not_validate_is_not_run_with_a_filter_missing(string json, string because)
-    {
-        NaturalLanguageQuery.Parse(json).Should().BeNull(because);
-    }
-
-    [Theory]
-    [InlineData(0, 1)]
-    [InlineData(-5, 1)]
-    [InlineData(1000, 1000)]
-    [InlineData(1_000_000, 1000)]
-    public void Limit_is_clamped_to_the_schema_range(int requested, int expected)
-    {
-        NaturalLanguageQuery.Parse($$"""{"kind":"SEARCH","limit":{{requested}}}""")!.Limit.Should().Be(expected);
-        NaturalLanguageQuery.Parse("""{"kind":"SEARCH"}""")!.Kind.Should().Be("search");
-        NaturalLanguageQuery.Parse("""{"kind":"search"}""")!.Limit.Should().BeNull();
-    }
-
     // ---- AnomalyDetector ------------------------------------------------------------------------
 
     private sealed record Event(string Source, string? User, DateTimeOffset? Timestamp, string Summary)
@@ -235,7 +169,7 @@ public sealed class AiProviderTests
         var busyUtcMorning = new DateTimeOffset(2026, 3, 10, 1, 0, 0, TimeSpan.Zero);
         for (int i = 0; i < 40; i++)
         {
-            // 11:00–11:39 local at +10:00 == 01:00–01:39 UTC on the 10th.
+            // 11:00 to 11:39 local at +10:00 is 01:00 to 01:39 UTC on the 10th.
             events.Add(new Event("evtx", "alice", busyUtcMorning.AddMinutes(i).ToOffset(TimeSpan.FromHours(10)), "burst"));
         }
 
@@ -250,7 +184,7 @@ public sealed class AiProviderTests
     [Fact]
     public void A_burst_late_in_the_utc_day_is_not_moved_to_the_next_day_by_the_events_own_offset()
     {
-        // 30 events at 23:30 UTC on the 5th, recorded with a +14:00 offset — 13:30 on the 6th
+        // 30 events at 23:30 UTC on the 5th, recorded with a +14:00 offset, 13:30 on the 6th
         // by that clock. Hours are judged in UTC, so days must be too: grouping by the offset's
         // calendar date put this burst on the 6th, a day on which (in UTC) nothing happened.
         var events = new List<IArtifact>();

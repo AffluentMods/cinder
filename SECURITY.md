@@ -43,7 +43,7 @@ Out of scope:
 
 ## Bug bounty
 
-Cinder is a free OSS project with no funding for bounties. Reporters are credited in the CHANGELOG, the GitHub Security Advisory, and a Hall of Fame on the website. We're sorry we can't pay you — and very grateful you reported.
+Cinder is a free OSS project with no funding for bounties. Reporters are credited in the CHANGELOG, the GitHub Security Advisory, and a Hall of Fame on the website. We're sorry we can't pay you - and very grateful you reported.
 
 ## Threat model
 
@@ -91,7 +91,8 @@ The first public release was preceded by a security audit. The fixes that landed
   there could also forge. Those files are now ignored and are not migrated. Each plugin loads
   in its own `AssemblyLoadContext` from the bytes that were hashed, and every assembly it
   pulls from the plugin folder, managed or native, must itself be an approved hash; a swapped
-  dependency fails the load. Untrusted files are listed in the Plugins tool with their hash
+  dependency fails the load. A native library can only be loaded by path, so approved ones are
+  copied to a private folder, checked there, and loaded from the copy. Untrusted files are listed in the Plugins tool with their hash
   and signer, and are approved there one at a time.
 - **EncryptedBundle.** Hardened against zip-slip (manual entry walk + destination clamp),
   decompression bombs (8 GB ciphertext / 32 GB extracted caps), and post-decrypt memory
@@ -105,7 +106,8 @@ The first public release was preceded by a security audit. The fixes that landed
 - **NuGet transitive vulnerability.** Pinned `Tmds.DBus.Protocol 0.21.3` to override
   Avalonia.FreeDesktop's transitively-vulnerable `0.20.0` (GHSA-xrw6-gwf8-vvr9).
 - **Dependency audit.** `dotnet list package --vulnerable --include-transitive` reports zero
-  vulnerabilities across all 24 projects.
+  vulnerabilities. CI and the release workflow fail when that changes, and CI checks the Python
+  lists the same way.
 
 ## What the pre-release audit hardened (September 2026)
 
@@ -116,26 +118,26 @@ A second audit ahead of the public release. The findings that produced code chan
   `Process.Start`. Windows resolves a bare name against *the directory the running executable
   was loaded from* before the system directory and before PATH. Cinder ships as a portable
   single-file executable that examiners keep alongside their case files, and it processes
-  adversary-authored data — so a `python.exe` dropped next to `Cinder.exe` was executed in
+  adversary-authored data - so a `python.exe` dropped next to `Cinder.exe` was executed in
   preference to the real interpreter, at whatever privilege Cinder held. The documentation asks
   for Administrator.
 
   Verified by experiment, not by reading: a probe executable with `cmd.exe` renamed to
   `python.exe` beside it ran the planted binary. (The *current* directory turned out not to be
-  searched — safe process search mode is active — so only the application-directory half of the
+  searched - safe process search mode is active - so only the application-directory half of the
   documented search order was actually exploitable.) All call sites now go through
   `Cinder.Core.Diagnostics.ExecutableResolver`, which searches the Windows system directory and
   PATH and never the application or working directory. Re-verified with the same probe.
 
 - **The case-bundle extraction cap counted attacker-declared bytes.** `EncryptedBundle` summed
-  `ZipArchiveEntry.Length` — the uncompressed size the archive *claims* — against its 32 GB
+  `ZipArchiveEntry.Length` - the uncompressed size the archive *claims* - against its 32 GB
   ceiling, then extracted without bound. A crafted bundle could declare a few hundred bytes per
   entry and inflate arbitrarily. Extraction is now a counting copy that aborts on the real byte
   total and deletes the partial file. (Bundles are AES-GCM authenticated, so this needed a
-  bundle from someone you accepted one from — which is the normal way bundles move.)
+  bundle from someone you accepted one from - which is the normal way bundles move.)
 
 - **settings.json was world-readable on Linux/macOS.** It holds the AI provider API key, and
-  the non-Windows encryption fallback derives its key from the machine and user name — so any
+  the non-Windows encryption fallback derives its key from the machine and user name - so any
   local account that could read the file could also reproduce the key. Two documented-but-weak
   controls cancelling each other out. The file is now created 0600 on Unix; Windows
   `%LOCALAPPDATA%` was already ACL-scoped.
@@ -146,22 +148,21 @@ string interpolation; PowerShell arguments passed via `$args[]`; the absent
 `--enable-local-file-access` on the PDF path; the per-user plugin trust store;
 PKCE S256; no secrets in the working tree or in git history; zero vulnerable NuGet packages.
 
-Still open from this audit, tracked below: the OAuth loopback flow carries no `state`
-parameter, and the Dropbox connector discards its PKCE verifier. Both sit in scaffolding whose
-token exchange is not yet wired, and both are fixed before the cloud connectors ship.
+Two more findings, the OAuth loopback flow without a `state` parameter and the Dropbox connector
+that discarded its PKCE verifier, have been fixed since; see "OAuth loopback flow" below.
 
 ## Review of the format and journal work (September 2026, post-audit)
 
 The EWF writer, AFF4 reader / writer, `$LogFile` parser, RFC 3161 client and in-process
-imager landed after the pre-release audit. They were reviewed against the same threat model —
-evidence files are attacker-controlled bytes; network peers are hostile — with these results:
+imager landed after the pre-release audit. They were reviewed against the same threat model -
+evidence files are attacker-controlled bytes; network peers are hostile - with these results:
 
-- **Fixed — `Rfc3161Timestamper` unbounded response buffering** (Medium). Headers-first read,
+- **Fixed - `Rfc3161Timestamper` unbounded response buffering** (Medium). Headers-first read,
   1 MiB declared-length ceiling, streamed body under a running cap.
-- **Fixed — `Aff4Reader` bevy ceiling** (Low). 2 GiB → 512 MiB; a container can no longer ask
+- **Fixed - `Aff4Reader` bevy ceiling** (Low). 2 GiB → 512 MiB; a container can no longer ask
   for a 2 GiB allocation per stream. Chunk indices are 64-bit so a multi-TiB image with small
   chunks cannot wrap into the wrong chunk.
-- **Fixed — Verify tool false negatives on VHD / VHDX** (correctness, not security, but a
+- **Fixed - Verify tool false negatives on VHD / VHDX** (correctness, not security, but a
   false "verification failed" against evidence is a finding in its own right).
 - **Reviewed, no change:** `NtfsLogFile` (1 MiB client-data ceiling, continuation bounded by
   page count, attribute walk capped, every payload decoder length-checked, torn pages left
@@ -181,7 +182,7 @@ the open rather than leaving them implicit.
 
 - **API keys at rest**. Settings.json values containing `apiKey` / `ApiKey` / `api_key`
   are now encrypted before write and decrypted on load. On Windows we use DPAPI
-  (`CurrentUser` scope) — only the same user on the same machine can decrypt. On Linux /
+  (`CurrentUser` scope) - only the same user on the same machine can decrypt. On Linux /
   macOS we fall back to an AES-GCM scheme with the key derived from
   `MachineName + UserName + "cinder.v1"`; that's obfuscation rather than real protection
   (anyone with read access to your home directory and machine ID can decrypt). True
@@ -197,12 +198,26 @@ the open rather than leaving them implicit.
   machine and the evidence as Cinder. Process isolation is not implemented.
 - **Python scripts are not sandboxed.** The scripting host runs scripts with the examiner's
   full rights (file system, network, process launch). Run only scripts you trust.
+- **Native libraries of the Windows programs are unpacked to the temp folder.** `Cinder.exe` and
+  `cinder-cli.exe` are single files. At the first start .NET writes their native libraries to
+  `%TEMP%\.net`, and later starts load what is there without checking it. A program running as
+  the same user can replace those files, and an elevated Cinder would then load them with
+  administrator rights. Before running Cinder as administrator on a computer where that matters,
+  set `DOTNET_BUNDLE_EXTRACT_BASE_DIR` to a folder only administrators can write to. The Linux
+  packages are not affected: their libraries are installed beside the program.
+- **No disk capabilities on Linux.** Reading a physical disk needs `sudo cinder`. Packages up to
+  0.2.2 and the release notes suggested `setcap cap_sys_rawio,cap_sys_admin+ep`, which lets every
+  user of the computer read and write its disks through Cinder. To undo it:
+  `sudo setcap -r "$(readlink -f "$(command -v cinder)")"`.
 - **Self-update.** Not implemented. Users are responsible for downloading new releases and
-  verifying SHA-256 against `SHA256SUMS.txt` in the GitHub Release.
-- **OAuth loopback flow** — fixed: every connector now issues a `state` nonce,
-  `AwaitRedirectCodeAsync` requires it back (constant-time compare), surfaces provider
-  `error` responses, and refuses to bind anything but a loopback prefix. The Dropbox
-  connector keeps its PKCE verifier. Covered by `OAuthPkceHelperTests` against a live
+  verifying SHA-256 against `SHA256SUMS.txt` in the GitHub Release. From 0.3.0 on,
+  `gh attestation verify FILE --repo AffluentMods/cinder` also shows that a file was built by this
+  repository's release workflow.
+- **OAuth loopback flow**: fixed. Every connector issues a `state` nonce, and
+  `AwaitRedirectCodeAsync` requires it back (constant-time compare). A request without it is
+  refused and does not end the sign-in. The listener surfaces provider `error` responses and
+  refuses to bind anything but a loopback prefix. The Dropbox connector keeps its PKCE verifier
+  and asks for its own scope. Covered by `OAuthPkceHelperTests` against a live
   loopback listener. The connectors' end-to-end token exchange is still unfinished
   (Phase 10.1).
 
@@ -212,35 +227,47 @@ This deserves to be stated plainly, because the phrase "hash-chained custody log
 stronger reading than the implementation supports.
 
 `Cinder.Core.Custody.CustodyLog` chains each entry to its predecessor with
-`SHA-256(prev_hash ‖ sequence ‖ timestamp ‖ examiner ‖ action ‖ details)` and
-`VerifyAsync` recomputes the whole chain. That reliably detects **accidental** corruption and
-**naive** tampering: editing one row's text, deleting a row, reordering rows, or splicing a row
-in all break the chain and are reported.
+SHA-256 over the case id, the previous hash and every field of the entry, and `VerifyAsync`
+recomputes the whole chain. (Entries written before schema v5 leave the case id out. They still
+verify, and one of them after a newer entry is reported.) That reliably detects **accidental**
+corruption and **naive** tampering: editing one row's text, deleting a row from the middle,
+reordering rows, or splicing a row in all break the chain and are reported, and so is a log with
+no entries at all.
 
-It does **not** resist a deliberate rewrite. The hash is unkeyed and every entry — including
-every stored hash — lives in the same SQLite file as the data it protects. Anyone who can write
+It does **not** notice entries cut from the **end**: what is left is a shorter chain with nothing
+wrong in it.
+
+It does **not** resist a deliberate rewrite. The hash is unkeyed and every entry - including
+every stored hash - lives in the same SQLite file as the data it protects. Anyone who can write
 that file can recompute the entire chain from the genesis entry forward and produce a log that
 verifies cleanly. There is no secret an attacker lacks and no external anchor to check against.
 
 So the correct claim is **tamper-evident against modification of an existing log**, not
 tamper-proof, and not "court-defensible" on its own. Its evidentiary value comes from the same
-place it does for any examiner's notes: the surrounding process — who held the file, on what
+place it does for any examiner's notes: the surrounding process - who held the file, on what
 media, under what access controls.
 
-### Attestations — the anchor (shipped)
+### Attestations: the anchor (shipped)
 
-`CustodySigner` signs the chain's tip — `(case_id, sequence, entry_hash, signed_utc)` — with an
+`CustodySigner` signs the chain's tip - `(case_id, sequence, entry_hash, signed_utc)` - with an
 ECDSA P-256 key generated in the examiner's own profile
 (`<LocalAppData>/Cinder/examiner-signing-key.p8`, mode 0600 on Unix). The attestation, public
-key included, is stored in the case file (`custody_attestations`, schema v3) and can be
-exported as a self-contained JSON document. **Verification needs only the case file.**
+key included, is stored in the case file (`custody_attestations`) and can be exported as a
+self-contained JSON document. Signing is itself an entry in the log, and is noted on the signing
+computer (`signed-tips.jsonl`, beside the key).
 
 What that changes: a rewrite of the log after signing re-hashes the chain consistently, and
-`VerifyAsync` on the chain says "intact" — but the entry at the attested sequence no longer
+`VerifyAsync` on the chain says "intact" - but the entry at the attested sequence no longer
 carries the attested hash, and re-signing needs the private key. So the guarantee becomes:
-**nobody who lacks the examiner's key can alter the log up to the attested point without it
-showing.** `CustodySignerTests` demonstrates exactly this: full rewrite, chain re-verifies,
-attestation fails.
+**nobody who lacks the examiner's key can alter the log up to the attested point and still show
+a valid attestation for it.** `CustodySignerTests` demonstrates exactly this: full rewrite, chain
+re-verifies, attestation fails.
+
+Someone with write access can still **remove** the attestation, along with every entry from the
+signed one on, and the file alone will not show it. Two places do: the computer that signed, from
+its own record, and any computer given the exported attestation (`--attestation` on the command
+line, "Compare with a signature…" in the app). Every check says how far the log is signed and that
+entries after that point are not covered.
 
 What it still does not do on its own: protect against the examiner themself, whose key it
 is. Two things close that, one in code and one in process:
@@ -248,15 +275,15 @@ is. Two things close that, one in code and one in process:
 - **RFC 3161 trusted timestamps** (`Rfc3161Timestamper`). With a Time-Stamp Authority
   configured, signing also sends the SHA-256 of the attestation signature to the TSA and
   stores its countersigned token (DER, self-contained) beside the attestation. The examiner
-  can still sign a rewritten log, but cannot make the new attestation look older than it is —
+  can still sign a rewritten log, but cannot make the new attestation look older than it is -
   the time comes from the TSA's clock and signature. Verification checks the token's imprint
   against the signature and the token's CMS signature under the certificate it carries; whether
   that certificate chains to a root the machine trusts is reported separately, because many
   TSAs run roots that are not in system stores. `Rfc3161TimestamperTests` runs the exchange
   against a BouncyCastle TSA rather than a mock, and includes grafting a token onto a different
   signature (rejected).
-- **Publishing the export** somewhere the examiner cannot edit — a supervisor's inbox, a
-  ticket, a WORM share — which remains a process step, not code.
+- **Publishing the export** somewhere the examiner cannot edit - a supervisor's inbox, a
+  ticket, a WORM share - which remains a process step, not code.
 
 Present a Cinder custody log with attestations as: a self-checking activity record whose
 state at each attested point is signed by the examiner's key. Without attestations, present

@@ -31,7 +31,7 @@ public class ScanDamageTests : IDisposable
 
     /// <summary>
     /// A container stream as the evidence opener hands it out: readable like any other, and
-    /// reporting a damaged chunk once the read position has passed each given offset — the
+    /// reporting a damaged chunk once the read position has passed each given offset - the
     /// list grows as the stream is read, exactly as the real readers' does.
     /// </summary>
     private sealed class DamagedContainer(byte[] media, params long[] damagedAt) : MemoryStream(media), IEvidenceDamageSource

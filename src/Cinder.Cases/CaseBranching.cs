@@ -54,34 +54,93 @@ public sealed class CaseBranching
                   examiner        TEXT NOT NULL,
                   timestamp_utc   TEXT NOT NULL,
                   message         TEXT NOT NULL,
-                  payload_json    TEXT NOT NULL
+                  payload_json    TEXT NOT NULL,
+                  nonce           TEXT NULL
                 );
                 INSERT OR IGNORE INTO branches(name, parent) VALUES ('main', NULL);
                 """;
             cmd.ExecuteNonQuery();
         }
 
-        // Case files created before merge parents were recorded have no such column.
-        var hasMergeParent = false;
+        // Older case files lack the merge parent, or the nonce that a commit id is made with.
+        var columns = new HashSet<string>(StringComparer.Ordinal);
         using (var cmd = c.CreateCommand())
         {
             cmd.CommandText = "SELECT name FROM pragma_table_info('commits');";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                hasMergeParent |= r.GetString(0) == "merge_parent_id";
+                columns.Add(r.GetString(0));
             }
         }
-        if (!hasMergeParent)
+        foreach (var name in new[] { "merge_parent_id", "nonce" })
         {
-            Exec(c, null, "ALTER TABLE commits ADD COLUMN merge_parent_id TEXT NULL;");
+            if (!columns.Contains(name))
+            {
+                Exec(c, null, $"ALTER TABLE commits ADD COLUMN {name} TEXT NULL;");
+            }
         }
     }
+
+    /// <summary>
+    /// Recomputes every commit's id from its content and checks that each parent and branch
+    /// head exists. Returns one sentence per problem, none when all is well. A commit made
+    /// before the nonce was stored cannot be recomputed and is reported as such. The ids are
+    /// not keyed: this finds an edit, not a history rewritten with new ids.
+    /// </summary>
+    public IReadOnlyList<string> Verify()
+    {
+        using var c = new SqliteConnection(_connectionString);
+        c.Open();
+        var problems = new List<string>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var references = new List<(string From, string To)>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, parent_id, merge_parent_id, branch, examiner, timestamp_utc, message, payload_json, nonce FROM commits ORDER BY timestamp_utc, id;";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var id = r.GetString(0);
+                var parent = r.IsDBNull(1) ? null : r.GetString(1);
+                var mergeParent = r.IsDBNull(2) ? null : r.GetString(2);
+                ids.Add(id);
+                if (parent is not null) references.Add(($"Commit {id}", parent));
+                if (mergeParent is not null) references.Add(($"Commit {id}", mergeParent));
+                if (r.IsDBNull(8))
+                {
+                    problems.Add($"Commit {id} was made by an older version and cannot be checked.");
+                }
+                else if (id != ComputeId(parent, mergeParent, r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8)))
+                {
+                    problems.Add($"Commit {id} was changed after it was made.");
+                }
+            }
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT name, head_commit FROM branches WHERE head_commit IS NOT NULL ORDER BY name;";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                references.Add(($"Branch {r.GetString(0)}", r.GetString(1)));
+            }
+        }
+        problems.AddRange(references.Where(x => !ids.Contains(x.To)).Select(x => $"{x.From} points to commit {x.To}, which is missing."));
+        return problems;
+    }
+
+    // Fields are joined with U+001F so that ("ab", "c") and ("a", "bc") cannot produce the
+    // same id; a random nonce keeps two otherwise identical commits in the same tick apart,
+    // and is stored with the commit so that the id can be recomputed.
+    private static string ComputeId(string? parent, string? mergeParent, string branch, string examiner, string ts, string message, string json, string nonce) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Join(Separator, parent ?? "0", mergeParent ?? "0", branch, examiner, ts, message, json, nonce))))[..16];
 
     /// <summary>Records a new commit at the head of <paramref name="branch"/> and returns its id.</summary>
     /// <exception cref="InvalidOperationException">
     /// The branch does not exist. A commit to a misspelt branch used to be inserted and then
-    /// attached to nothing — an id came back, and the work was unreachable.
+    /// attached to nothing - an id came back, and the work was unreachable.
     /// </exception>
     public string Commit(string branch, string examiner, string message, object payload)
     {
@@ -110,7 +169,7 @@ public sealed class CaseBranching
     /// <summary>Creates <paramref name="name"/> pointing at the current head of <paramref name="parent"/>.</summary>
     /// <exception cref="InvalidOperationException">
     /// The parent branch does not exist, or <paramref name="name"/> already does. A parent that
-    /// exists but has no commits yet — <c>main</c> in a new case — is a valid starting point.
+    /// exists but has no commits yet - <c>main</c> in a new case - is a valid starting point.
     /// </exception>
     public void CreateBranch(string name, string parent = "main")
     {
@@ -281,7 +340,7 @@ public sealed class CaseBranching
     /// <summary>
     /// The merge base of two heads: a commit reachable from both (following both parents of
     /// merge commits) that is not an ancestor of any other such commit. Null when the histories
-    /// share nothing — the base is then the empty state.
+    /// share nothing - the base is then the empty state.
     ///
     /// <para>"Closest by hop count" is not the same thing: after a merge, the merged-in head
     /// and the original fork point are equally many hops back, and picking the fork point
@@ -377,7 +436,7 @@ public sealed class CaseBranching
 
     /// <summary>
     /// Returns the branch's head (null when it has no commits yet) and throws when the branch
-    /// itself does not exist — two states a bare <c>SELECT head_commit</c> cannot tell apart.
+    /// itself does not exist - two states a bare <c>SELECT head_commit</c> cannot tell apart.
     /// </summary>
     private static string? RequireBranch(SqliteConnection c, SqliteTransaction? tx, string name)
     {
@@ -393,17 +452,14 @@ public sealed class CaseBranching
     {
         var ts = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
-        // Fields are joined with U+001F so that ("ab", "c") and ("a", "bc") cannot produce the
-        // same id; a random nonce keeps two otherwise identical commits in the same tick apart.
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
-        var material = string.Join(Separator, parent ?? "0", mergeParent ?? "0", branch, examiner, ts, message, json, nonce);
-        var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)))[..16];
+        var id = ComputeId(parent, mergeParent, branch, examiner, ts, message, json, nonce);
 
         Exec(c, tx,
-            "INSERT INTO commits(id, parent_id, merge_parent_id, branch, examiner, timestamp_utc, message, payload_json) " +
-            "VALUES(@id, @parent, @merge, @b, @ex, @ts, @msg, @p);",
+            "INSERT INTO commits(id, parent_id, merge_parent_id, branch, examiner, timestamp_utc, message, payload_json, nonce) " +
+            "VALUES(@id, @parent, @merge, @b, @ex, @ts, @msg, @p, @nonce);",
             ("@id", id), ("@parent", parent), ("@merge", mergeParent), ("@b", branch), ("@ex", examiner),
-            ("@ts", ts), ("@msg", message), ("@p", json));
+            ("@ts", ts), ("@msg", message), ("@p", json), ("@nonce", nonce));
 
         var updated = ExecCount(c, tx, "UPDATE branches SET head_commit=@id WHERE name=@n;", ("@id", id), ("@n", branch));
         if (updated != 1)

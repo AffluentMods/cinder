@@ -19,7 +19,7 @@ indent_size = 4
 max_line_length = 100
 
 [*.cs]
-# Modern C# preferences — per docs/plan.md §4: prefer var when the type is obvious from
+# Modern C# preferences - per docs/plan.md §4: prefer var when the type is obvious from
 # the RHS, fall back to explicit type when it isn't. We surface these as suggestions, not
 # warnings, since the call is context-dependent.
 csharp_style_var_for_built_in_types = true:suggestion

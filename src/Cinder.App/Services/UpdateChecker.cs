@@ -1,5 +1,5 @@
 // =====================================================================================
-// UpdateChecker — "is there a newer release?", asked only when the examiner asks.
+// UpdateChecker - "is there a newer release?", asked only when the examiner asks.
 //
 // Cinder runs on evidence workstations, many of them deliberately offline, and it does not
 // call out on its own: not at launch, not on a timer, not in the background. The single
@@ -66,7 +66,7 @@ public sealed class UpdateChecker
 
     /// <summary>
     /// Asks GitHub for the latest published release and compares it with this build. Never
-    /// throws for a failed check — offline, refused, rate-limited, timed out and unintelligible
+    /// throws for a failed check - offline, refused, rate-limited, timed out and unintelligible
     /// answers all come back as <see cref="UpdateStatus.Failed"/> with a plain reason. Only a
     /// cancellation requested through <paramref name="ct"/> propagates.
     /// </summary>

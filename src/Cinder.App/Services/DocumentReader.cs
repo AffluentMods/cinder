@@ -12,7 +12,7 @@ namespace Cinder.App.Services;
 /// who opens a .docx / .xlsx / .pdf / .rtf actually sees the body content, not a hex dump, and
 /// by the Search tool to index a folder of evidence.
 ///
-/// <para>All extractors run in process — no Office, no LibreOffice, no Python sidecar. ZIP-based
+/// <para>All extractors run in process - no Office, no LibreOffice, no Python sidecar. ZIP-based
 /// formats (.docx / .xlsx / .pptx / .odt / .ods / .odp / .epub) parse the inner XML by hand;
 /// .pdf uses PdfPig; .rtf strips control words; .html / .xml drop tags; plain-text formats
 /// are read as-is.</para>
@@ -70,7 +70,7 @@ public static partial class DocumentReader
         if (info.Length > MaxBytes)
         {
             return new DocumentExtractResult("",
-                $"File is {info.Length:N0} bytes — Cinder's document preview is capped at {MaxBytes:N0} bytes. " +
+                $"File is {info.Length:N0} bytes - Cinder's document preview is capped at {MaxBytes:N0} bytes. " +
                 "Open it in the hex viewer for a byte-level view.",
                 false);
         }
@@ -82,8 +82,9 @@ public static partial class DocumentReader
             // callers are view-model commands; none of this may run on the UI thread.
             return await Task.Run(() => Extract(path, ext, info.Length, ct), ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // A stopped read is not a damaged document, so cancellation goes to the caller.
             return new DocumentExtractResult("", $"Failed to extract: {ex.Message}", false);
         }
     }
@@ -129,7 +130,7 @@ public static partial class DocumentReader
         using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         var text = ReadBounded(reader, MaxOutputChars, out var more, ct);
         return more
-            ? new DocumentExtractResult(text + TruncationNote, status + TruncatedStatus, true)
+            ? new DocumentExtractResult(text + TruncationNote, status + TruncatedStatus, true, Truncated: true)
             : new DocumentExtractResult(text, status, true);
     }
 
@@ -218,6 +219,113 @@ public static partial class DocumentReader
         }
     }
 
+    // ============================================================ Slides and sheets =====
+
+    /// <summary>One slide or worksheet, in the order the document itself gives them.</summary>
+    /// <param name="Entry">The part inside the ZIP container.</param>
+    /// <param name="Name">The sheet's name, when it has one.</param>
+    /// <param name="Hidden">Marked hidden in the document.</param>
+    /// <param name="Listed">False for a part that is in the file but not in the document's own list.</param>
+    private sealed record DocumentPart(ZipArchiveEntry Entry, string? Name, bool Hidden, bool Listed);
+
+    /// <summary>
+    /// The slides or sheets of an Office file. The order is in an index part, not in the file
+    /// names: after a slide has been moved, slide7.xml can be the first one shown, and by name
+    /// slide10 sorts before slide2. A part the index does not mention comes last and is marked,
+    /// since deleted-looking content is still content. Without a readable index, by number.
+    /// </summary>
+    private static List<DocumentPart> PartsInOrder(
+        ZipArchive archive, string indexPart, string element, string partPrefix, CancellationToken ct)
+    {
+        var all = archive.Entries
+            .Where(e => e.FullName.StartsWith(partPrefix, StringComparison.OrdinalIgnoreCase)
+                        && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => PartNumber(e.FullName)).ThenBy(e => e.FullName, StringComparer.Ordinal).ToList();
+        var remaining = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in all)
+        {
+            remaining.TryAdd(e.FullName, e);
+        }
+        var parts = new List<DocumentPart>(all.Count);
+        try
+        {
+            var targets = Relationships(archive, indexPart, ct);
+            if (archive.GetEntry(indexPart) is { } index && targets.Count > 0)
+            {
+                using var reader = OpenXml(index);
+                var ticks = 0;
+                while (reader.Read())
+                {
+                    Tick(ref ticks, ct);
+                    if (reader.NodeType != XmlNodeType.Element || reader.LocalName != element)
+                    {
+                        continue;
+                    }
+                    var name = reader.GetAttribute("name");
+                    var hidden = reader.GetAttribute("state") is "hidden" or "veryHidden";
+                    string? id = null;
+                    while (reader.MoveToNextAttribute())
+                    {
+                        // r:id, as opposed to the slide's own plain id attribute.
+                        if (reader.LocalName == "id" && reader.NamespaceURI.Length > 0)
+                        {
+                            id = reader.Value;
+                        }
+                    }
+                    if (id is not null && targets.TryGetValue(id, out var target) && remaining.Remove(target, out var entry))
+                    {
+                        parts.Add(new DocumentPart(entry, name, hidden, Listed: true));
+                    }
+                }
+            }
+        }
+        catch (XmlException)
+        {
+            // A damaged index: what it did give stands, and the rest follows by number.
+        }
+        var indexRead = parts.Count > 0;
+        parts.AddRange(all.Where(e => remaining.TryGetValue(e.FullName, out var left) && ReferenceEquals(left, e))
+            .Select(e => new DocumentPart(e, null, Hidden: false, Listed: !indexRead)));
+        return parts;
+    }
+
+    /// <summary>Relationship id to the full name of the part it points at, for one part of the container.</summary>
+    private static Dictionary<string, string> Relationships(ZipArchive archive, string part, CancellationToken ct)
+    {
+        var slash = part.LastIndexOf('/');
+        var folder = part[..(slash + 1)];
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (archive.GetEntry($"{folder}_rels/{part[(slash + 1)..]}.rels") is not { } rels)
+        {
+            return map;
+        }
+        using var reader = OpenXml(rels);
+        var ticks = 0;
+        while (reader.Read())
+        {
+            Tick(ref ticks, ct);
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Relationship"
+                && reader.GetAttribute("Id") is { } id && reader.GetAttribute("Target") is { } target
+                && reader.GetAttribute("TargetMode") != "External")
+            {
+                map[id] = target.StartsWith('/') ? target[1..] : folder + target;
+            }
+        }
+        return map;
+    }
+
+    /// <summary>The number at the end of "slide12.xml", or the largest value when there is none.</summary>
+    private static int PartNumber(string name)
+    {
+        var end = name.LastIndexOf('.');
+        var start = end;
+        while (start > 0 && char.IsAsciiDigit(name[start - 1]))
+        {
+            start--;
+        }
+        return int.TryParse(name.AsSpan(start, end - start), out var n) ? n : int.MaxValue;
+    }
+
     // ============================================================ DOCX (Word) ===========
 
     private static DocumentExtractResult ExtractDocx(string path, CancellationToken ct)
@@ -230,7 +338,7 @@ public static partial class DocumentReader
         {
             AppendDocxBodyText(docEntry, sb, ct);
         }
-        // Headers / footers — usually small; included for completeness.
+        // Headers / footers - usually small; included for completeness.
         foreach (var entry in archive.Entries)
         {
             if (sb.Length >= Budget) break;
@@ -333,18 +441,15 @@ public static partial class DocumentReader
         }
 
         var sb = new StringBuilder();
-        // Each sheetN.xml gets its own section.
-        var sheetEntries = archive.Entries
-            .Where(e => e.FullName.StartsWith("xl/worksheets/", StringComparison.Ordinal) &&
-                        e.FullName.EndsWith(".xml", StringComparison.Ordinal))
-            .OrderBy(e => e.FullName, StringComparer.Ordinal)
-            .ToList();
+        // Each sheet gets its own section, in workbook order and under its own name.
+        var sheetEntries = PartsInOrder(archive, "xl/workbook.xml", "sheet", "xl/worksheets/", ct);
         var sheetIndex = 1;
         foreach (var sheet in sheetEntries)
         {
             if (sb.Length >= Budget) break;
-            sb.AppendLine($"=== Sheet {sheetIndex++} ({Path.GetFileNameWithoutExtension(sheet.FullName)}) ===");
-            AppendXlsxSheet(sheet, shared, sharedTruncated, sb, ct);
+            var name = string.IsNullOrWhiteSpace(sheet.Name) ? Path.GetFileNameWithoutExtension(sheet.Entry.FullName) : sheet.Name;
+            sb.AppendLine($"=== Sheet {sheetIndex++} ({name}{(sheet.Hidden ? ", hidden" : "")}{(sheet.Listed ? "" : ", not listed in the workbook")}) ===");
+            AppendXlsxSheet(sheet.Entry, shared, sharedTruncated, sb, ct);
             sb.AppendLine();
         }
 
@@ -353,7 +458,29 @@ public static partial class DocumentReader
         {
             status += " (string table cut short; later cells show their index)";
         }
-        return Finish(sb.ToString(), status);
+        return sharedTruncated ? Finish(sb.ToString(), status) with { Truncated = true } : Finish(sb.ToString(), status);
+    }
+
+    /// <summary>Excel's last column is XFD, the 16,384th.</summary>
+    private const int MaxColumns = 16_384;
+
+    /// <summary>The zero-based column of a cell reference such as "C7", or null when it has none.</summary>
+    internal static int? ColumnOf(string? reference)
+    {
+        var column = 0;
+        foreach (var c in reference ?? "")
+        {
+            if (!char.IsAsciiLetter(c))
+            {
+                break;
+            }
+            column = column * 26 + (char.ToUpperInvariant(c) - 'A' + 1);
+            if (column > MaxColumns)
+            {
+                return null;
+            }
+        }
+        return column == 0 ? null : column - 1;
     }
 
     private static void AppendXlsxSheet(
@@ -362,6 +489,8 @@ public static partial class DocumentReader
         using var reader = OpenXml(sheet);
         var scratch = new char[8192];
         var cell = new StringBuilder();
+        var firstRow = true;
+        var column = 0;        // the column written last
         var firstInRow = true;
         var ticks = 0;
         while (sb.Length < Budget && reader.Read())
@@ -369,13 +498,18 @@ public static partial class DocumentReader
             Tick(ref ticks, ct);
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "row")
             {
-                if (!firstInRow) sb.Append('\n');
+                if (!firstRow) sb.Append('\n');
+                firstRow = false;
                 firstInRow = true;
+                column = 0;
                 continue;
             }
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "c")
             {
                 var type = reader.GetAttribute("t");
+                // Empty cells are not in the file at all. Each cell says where it is, and that is
+                // what keeps the values under the right headings.
+                var at = ColumnOf(reader.GetAttribute("r")) ?? (firstInRow ? 0 : column + 1);
                 string? value = null;
                 if (!reader.IsEmptyElement)
                 {
@@ -398,8 +532,8 @@ public static partial class DocumentReader
                         : sharedTruncated ? $"[shared string #{idx} not loaded]"
                         : value;
                 }
-                if (!firstInRow) sb.Append('\t');
-                sb.Append(value);
+                sb.Append('\t', Math.Max(at - column, firstInRow ? 0 : 1)).Append(value);
+                column = at;
                 firstInRow = false;
             }
         }
@@ -412,19 +546,15 @@ public static partial class DocumentReader
     {
         using var archive = ZipFile.OpenRead(path);
         var sb = new StringBuilder();
-        var slides = archive.Entries
-            .Where(e => e.FullName.StartsWith("ppt/slides/slide", StringComparison.Ordinal) &&
-                        e.FullName.EndsWith(".xml", StringComparison.Ordinal))
-            .OrderBy(e => e.FullName, StringComparer.Ordinal)
-            .ToList();
+        var slides = PartsInOrder(archive, "ppt/presentation.xml", "sldId", "ppt/slides/", ct);
         var scratch = new char[8192];
         var n = 1;
         var ticks = 0;
         foreach (var slide in slides)
         {
             if (sb.Length >= Budget) break;
-            sb.AppendLine($"=== Slide {n++} ===");
-            using var reader = OpenXml(slide);
+            sb.AppendLine(slide.Listed ? $"=== Slide {n++} ===" : $"=== {Path.GetFileNameWithoutExtension(slide.Entry.FullName)} (not listed in the presentation) ===");
+            using var reader = OpenXml(slide.Entry);
             while (sb.Length < Budget && reader.Read())
             {
                 Tick(ref ticks, ct);
@@ -490,6 +620,7 @@ public static partial class DocumentReader
             .OrderBy(e => e.FullName, StringComparer.Ordinal)
             .ToList();
         var chapterCount = 0;
+        var chapterCut = false;
         foreach (var chapter in chapters)
         {
             if (sb.Length >= Budget) break;
@@ -504,11 +635,13 @@ public static partial class DocumentReader
             sb.AppendLine(StripTags(markup));
             if (more)
             {
+                chapterCut = true;
                 sb.AppendLine($"[chapter cut short at {MaxChapterChars:N0} characters of markup]");
             }
             sb.AppendLine();
         }
-        return Finish(sb.ToString(), $"EPUB · {chapterCount} section{(chapterCount == 1 ? "" : "s")}");
+        var result = Finish(sb.ToString(), $"EPUB · {chapterCount} section{(chapterCount == 1 ? "" : "s")}");
+        return chapterCut ? result with { Truncated = true } : result;
     }
 
     // ============================================================ PDF ===================
@@ -534,7 +667,7 @@ public static partial class DocumentReader
 
     /// <summary>
     /// Light-weight RTF text extraction. Handles the common cases (control words, control
-    /// symbols, hex-encoded chars, unicode escapes, groups). Not a full RTF parser — fonts,
+    /// symbols, hex-encoded chars, unicode escapes, groups). Not a full RTF parser - fonts,
     /// tables, embedded images, drawings, etc. are stripped to empty.
     /// </summary>
     [GeneratedRegex(@"\\u(-?\d+)\??", RegexOptions.None, RegexTimeoutMs)]
@@ -556,7 +689,7 @@ public static partial class DocumentReader
     {
         if (string.IsNullOrEmpty(rtf)) return "";
         // Unicode escapes first (\uN is a signed 16-bit UTF-16 code unit). A character outside
-        // the BMP — any emoji — is written as two of them, a surrogate pair, so each escape
+        // the BMP - any emoji - is written as two of them, a surrogate pair, so each escape
         // must become exactly one char; treating one as a whole code point throws on the pair.
         var s = RtfUnicode().Replace(rtf, m =>
             int.TryParse(m.Groups[1].ValueSpan, out var n)
@@ -567,7 +700,7 @@ public static partial class DocumentReader
             byte.TryParse(m.Groups[1].ValueSpan, System.Globalization.NumberStyles.HexNumber, null, out var b)
                 ? ((char)b).ToString()
                 : "");
-        // Destination groups (\*\foo …) — strip whole control word, leave content.
+        // Destination groups (\*\foo …) - strip whole control word, leave content.
         s = RtfDestination().Replace(s, "");
         // Plain control words.
         s = RtfControlWord().Replace(s, m =>
@@ -727,7 +860,8 @@ public static partial class DocumentReader
             : new DocumentExtractResult(
                 string.Concat(text.AsSpan(0, MaxOutputChars), TruncationNote),
                 status + TruncatedStatus,
-                true);
+                true,
+                Truncated: true);
 
     /// <summary>
     /// Read-only pass-through that refuses to yield more than a fixed number of bytes. Put
@@ -782,4 +916,8 @@ public static partial class DocumentReader
 }
 
 /// <summary>Result of a single document extraction attempt.</summary>
-public sealed record DocumentExtractResult(string Text, string Status, bool Success);
+/// <param name="Text">The text, up to the reader's limit.</param>
+/// <param name="Status">One line about the document, or the reason there is no text.</param>
+/// <param name="Success">False when nothing could be extracted.</param>
+/// <param name="Truncated">True when the document holds more text than was read.</param>
+public sealed record DocumentExtractResult(string Text, string Status, bool Success, bool Truncated = false);

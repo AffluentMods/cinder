@@ -21,12 +21,12 @@ This project follows the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md). Be exce
 
 ## Ways to contribute
 
-- **Code** — fix bugs, build parsers, polish the UI
-- **Docs** — improve the plan, architecture docs, or user guides
-- **Test fixtures** — submit forensic test images with provenance
-- **Bug reports** — see [Reporting bugs](#reporting-bugs)
-- **Parser requests** — see [Requesting parsers](#requesting-parsers)
-- **Sponsor** — [GitHub Sponsors](https://github.com/sponsors/AffluentMods) covers signing certs and infra
+- **Code**: fix bugs, build parsers, polish the UI
+- **Docs**: improve the plan, architecture docs, or user guides
+- **Test fixtures**: submit forensic test images with provenance
+- **Bug reports**: see [Reporting bugs](#reporting-bugs)
+- **Parser requests**: see [Requesting parsers](#requesting-parsers)
+- **Sponsor**: [GitHub Sponsors](https://github.com/sponsors/AffluentMods) covers signing certs and infra
 
 ## Local development setup
 
@@ -41,7 +41,7 @@ This project follows the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md). Be exce
 
 ### IDE
 
-**JetBrains Rider** is recommended (the IntelliJ-platform C# IDE — best support for Avalonia, cross-platform, free for OSS contributors via the [Open Source license program](https://www.jetbrains.com/community/opensource/)). Visual Studio 2022 Community works on Windows. VS Code with the C# Dev Kit is fine for casual edits.
+**JetBrains Rider** is recommended (the IntelliJ-platform C# IDE - best support for Avalonia, cross-platform, free for OSS contributors via the [Open Source license program](https://www.jetbrains.com/community/opensource/)). Visual Studio 2022 Community works on Windows. VS Code with the C# Dev Kit is fine for casual edits.
 
 ### One-time setup
 
@@ -178,7 +178,7 @@ mypy .
 ### C#
 
 - **Target**: .NET 10, C# 14, nullable reference types **enabled**
-- `async`/`Task` on every IO method — no `.Result` or `.Wait()`
+- `async`/`Task` on every IO method - no `.Result` or `.Wait()`
 - `CancellationToken` parameter on every public async method
 - `record` over `class` for DTOs and value objects
 - One type per file, file name matches type name
@@ -189,7 +189,7 @@ mypy .
 - Black formatting, ruff linting, mypy strict
 - Type hints on every signature
 - Pydantic v2 for sidecar protocol messages
-- Pure functions preferred — sidecars are stateless
+- Pure functions preferred - sidecars are stateless
 
 ### Naming
 
@@ -202,8 +202,8 @@ mypy .
 
 ### Branches
 
-- `main` — always shippable
-- `dev` — integration branch
+- `main`: always shippable
+- `dev`: integration branch
 - Feature branches off `dev`: `feat/hex-viewer-overlays`, `fix/mft-parser-timestamp`
 
 ### Commits
@@ -246,7 +246,7 @@ Use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.yml). Include:
 - OS + version (Windows 11 24H2, Ubuntu 24.04, etc.)
 - Cinder version (`cinder --version` or About dialog)
 - Steps to reproduce, expected vs. actual behavior
-- A minimal evidence sample if relevant (sanitized — never upload real case data)
+- A minimal evidence sample if relevant (sanitized - never upload real case data)
 - Full crash bundle from `%APPDATA%\Cinder\crashes\` (Windows) or `~/.config/cinder/crashes/` (Linux)
 
 ## Requesting parsers
@@ -254,7 +254,7 @@ Use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.yml). Include:
 We get a lot of "can Cinder parse X?" requests. Use the [parser request template](.github/ISSUE_TEMPLATE/parser_request.yml) and include:
 
 - Format name + canonical reference (RFC, vendor doc, blog post)
-- Sample data (sanitized) — even one example helps enormously
+- Sample data (sanitized) - even one example helps enormously
 - Why it matters for forensics
 - Existing tools/libraries that already parse it (saves us reinventing the wheel)
 

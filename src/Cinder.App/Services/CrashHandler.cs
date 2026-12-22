@@ -13,8 +13,8 @@ namespace Cinder.App.Services;
 /// bundle next to the per-user log directory. **Never** uploads anything (Cinder is zero-telemetry).
 ///
 /// <para>An exception that escapes onto the UI thread is handled by policy, not by reflex
-/// (see <see cref="IsRecoverable"/>): a failed operation — a file that could not be read, a
-/// pattern that timed out — is logged, shown to the examiner and survived, because nothing the
+/// (see <see cref="IsRecoverable"/>): a failed operation - a file that could not be read, a
+/// pattern that timed out - is logged, shown to the examiner and survived, because nothing the
 /// app holds was damaged by it. Anything else is a defect of unknown reach; that is logged and
 /// shown too, and then the process is allowed to end rather than carry on over state nobody can
 /// vouch for. Neither kind ends the session silently.</para>
@@ -111,8 +111,8 @@ public static class CrashHandler
     /// network call failing, malformed input, something already closed. After one of these the
     /// operation is over and the rest of the app is as it was, so it is safe to keep running.
     ///
-    /// <para>Everything else — null references, invalid casts, broken invariants, wrong-thread
-    /// access, exhausted memory — says the program is somewhere its author did not expect. The
+    /// <para>Everything else - null references, invalid casts, broken invariants, wrong-thread
+    /// access, exhausted memory - says the program is somewhere its author did not expect. The
     /// session is not continued on top of that.</para>
     /// </summary>
     internal static bool IsRecoverable(Exception? ex) => ex switch
@@ -152,7 +152,7 @@ public static class CrashHandler
 
     /// <summary>
     /// Writes the crash bundle and returns its path (null if even that failed). Capturing the
-    /// same exception object twice — once on the dispatcher, once as it leaves <c>Main</c> —
+    /// same exception object twice - once on the dispatcher, once as it leaves <c>Main</c> -
     /// writes one bundle, not two.
     /// </summary>
     public static string? Capture(Exception ex, string source)
@@ -204,9 +204,9 @@ public static class CrashHandler
 
     /// <summary>
     /// Last words for an exception that is ending the process. The text always goes to standard
-    /// error. On an interactive desktop it is also shown on screen — a system message box on
-    /// Windows, a separate dialog process on Linux and macOS (see <see cref="FatalErrorDialog"/>)
-    /// — because a window that simply vanishes tells the examiner nothing. Neither depends on
+    /// error. On an interactive desktop it is also shown on screen - a system message box on
+    /// Windows, a separate dialog process on Linux and macOS (see <see cref="FatalErrorDialog"/>) -
+    /// because a window that simply vanishes tells the examiner nothing. Neither depends on
     /// Cinder's own UI, which is what just failed. <paramref name="interactive"/> is false for
     /// unattended runs (the screenshot harness), which must never block on, or pop up, a dialog.
     /// </summary>

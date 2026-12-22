@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace Cinder.Core.Custody;
 
 /// <summary>The append-only, hash-chained custody log. Every action on a case ends up here.</summary>
@@ -11,9 +13,30 @@ public interface ICustodyLog
         string detailsJson,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Appends inside the caller's transaction, so the entry and the change it describes are
+    /// both kept or both lost.
+    /// </summary>
+    Task<CustodyEntry> AppendAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        Guid caseId,
+        string examiner,
+        string action,
+        string detailsJson,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// The entries in order. An entry whose time cannot be read is still returned, with
+    /// <see cref="CustodyEntry.TimestampReadable"/> false.
+    /// </summary>
     Task<IReadOnlyList<CustodyEntry>> ListAsync(Guid caseId, CancellationToken ct = default);
 
-    /// <summary>Re-hash every entry and confirm the chain is intact.</summary>
+    /// <summary>
+    /// Re-hashes every entry and confirms the chain is intact. A log with no entries fails:
+    /// every case starts with one, so an empty log has been emptied. Entries cut from the end
+    /// cannot be seen from the chain alone; <see cref="CustodySigner.CheckAsync"/> looks for those.
+    /// </summary>
     Task<CustodyVerificationResult> VerifyAsync(Guid caseId, CancellationToken ct = default);
 }
 

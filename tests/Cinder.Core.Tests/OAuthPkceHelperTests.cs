@@ -56,18 +56,35 @@ public sealed class OAuthPkceHelperTests
     }
 
     [Fact]
-    public async Task Callback_with_wrong_state_is_rejected_and_the_code_is_not_returned()
+    public async Task Callbacks_without_the_right_state_are_refused_and_do_not_end_the_sign_in()
     {
         // The CSRF case: something other than the sign-in Cinder started hits the listener.
         var (prefix, url) = FreeLoopback();
-        var listen = OAuthPkceHelper.AwaitRedirectCodeAsync(prefix, OAuthPkceHelper.GenerateState(), CancellationToken.None);
+        var state = OAuthPkceHelper.GenerateState();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var listen = OAuthPkceHelper.AwaitRedirectCodeAsync(prefix, state, limit.Token);
 
         using var http = new HttpClient();
-        var resp = await http.GetAsync($"{url}?code=attacker-code&state=forged");
-        resp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var forged in new[] { "?code=attacker-code&state=forged", "?error=access_denied", "favicon.ico", "" })
+        {
+            (await http.GetAsync(url + forged)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        listen.IsCompleted.Should().BeFalse("a stray request must not be able to cancel the sign-in");
 
-        var act = async () => await listen;
-        await act.Should().ThrowAsync<OAuthRedirectException>().WithMessage("*state*");
+        (await http.GetAsync($"{url}?code=the-code&state={state}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await listen).Should().Be("the-code");
+    }
+
+    [Fact]
+    public async Task Cancelling_the_wait_is_reported_as_a_cancellation()
+    {
+        var (prefix, _) = FreeLoopback();
+        using var cancel = new CancellationTokenSource();
+        var listen = OAuthPkceHelper.AwaitRedirectCodeAsync(prefix, "state", cancel.Token);
+
+        await cancel.CancelAsync();
+
+        await listen.Invoking(l => l).Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact]

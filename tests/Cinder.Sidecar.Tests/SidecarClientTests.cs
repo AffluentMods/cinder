@@ -285,6 +285,33 @@ public sealed class SidecarClientRunawayTests
     }
 }
 
+public sealed class SidecarClientBadReplyTests
+{
+    [PythonFact]
+    public async Task A_reply_that_is_not_json_fails_the_call_at_once_and_the_sidecar_keeps_working()
+    {
+        await using var sc = Workers.TestWorker("garbled_worker.py");
+
+        // Used to be logged and dropped: the call then waited out the ten minute timeout.
+        var act = () => sc.InvokeAsync("a", null).WaitAsync(Workers.Deadline);
+
+        (await act.Should().ThrowAsync<SidecarException>()).WithMessage("*could not be read*");
+        (await sc.InvokeAsync("b", null).WaitAsync(Workers.Deadline))!.GetValue<string>().Should().Be("ok");
+    }
+
+    [PythonFact]
+    public async Task A_line_with_no_end_is_cut_off_and_the_sidecar_is_stopped()
+    {
+        await using var sc = new SidecarClient(
+            PythonEnvironment.Script(Path.Combine(PythonEnvironment.TestWorkersDir, "endless_line_worker.py")), maxMessageChars: 1_000_000);
+
+        var act = () => sc.InvokeAsync("a", null).WaitAsync(Workers.Deadline);
+
+        (await act.Should().ThrowAsync<SidecarException>()).WithMessage("*longer than*was stopped*");
+        await act.Should().ThrowAsync<SidecarException>("the client says why instead of starting another call");
+    }
+}
+
 public sealed class SidecarClientTimeoutTests
 {
     [PythonFact]

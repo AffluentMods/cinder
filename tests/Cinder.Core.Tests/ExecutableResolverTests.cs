@@ -8,7 +8,7 @@ namespace Cinder.Core.Tests;
 /// The property that matters here is a negative one: a program planted in the application's own
 /// directory must never be selected. Windows resolves a bare <c>ProcessStartInfo.FileName</c>
 /// against the directory the running executable was loaded from, ahead of the system directory
-/// and ahead of PATH — so for a portable forensics tool that examiners keep next to their case
+/// and ahead of PATH - so for a portable forensics tool that examiners keep next to their case
 /// files, a bare name is a code-execution path.
 /// </summary>
 public sealed class ExecutableResolverTests : IDisposable
@@ -24,7 +24,7 @@ public sealed class ExecutableResolverTests : IDisposable
     public void Does_not_resolve_a_program_planted_in_the_application_directory()
     {
         // AppContext.BaseDirectory is the test host's own directory. Plant a uniquely named
-        // file there and confirm the resolver refuses to find it — PATH does not contain it,
+        // file there and confirm the resolver refuses to find it - PATH does not contain it,
         // and the application directory must not be searched.
         var planted = Path.Combine(
             AppContext.BaseDirectory,
@@ -82,8 +82,12 @@ public sealed class ExecutableResolverTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Ignores_dot_entries_on_PATH()
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("tools")]
+    [InlineData("./tools")]
+    public void Ignores_relative_entries_on_PATH(string entry)
     {
         // "." on PATH means the working directory. Honouring it would reintroduce the very
         // ambiguity this resolver exists to remove, so it is skipped even when the user set it.
@@ -95,7 +99,7 @@ public sealed class ExecutableResolverTests : IDisposable
         try
         {
             Directory.SetCurrentDirectory(_dir);
-            Environment.SetEnvironmentVariable("PATH", ".");
+            Environment.SetEnvironmentVariable("PATH", entry);
             ExecutableResolver.Resolve(name).Should().BeNull();
         }
         finally
