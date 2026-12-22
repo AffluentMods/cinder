@@ -65,7 +65,7 @@
     <PackageVersion Include="Dapper" Version="2.1.89" />
 
     <!-- Hashing / Crypto -->
-    <PackageVersion Include="Blake3" Version="3.0.2" />
+    <PackageVersion Include="Blake3" Version="3.1.0" />
     <PackageVersion Include="System.IO.Hashing" Version="11.0.0" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
