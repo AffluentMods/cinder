@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Dapper;
 
 namespace Cinder.Core.Cases;
@@ -118,6 +120,13 @@ public sealed class BookmarkStore
         return n > 0;
     }
 
+    /// <summary>
+    /// SHA-256 of the stored row, for the log entry that records the bookmark. A report compares
+    /// the two, so a row edited in the case file afterwards does not go to court as evidence.
+    /// </summary>
+    public static string RowSha256(string rowJson) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rowJson)));
+
     private sealed class Row
     {
         public long Id { get; set; }
@@ -130,9 +139,12 @@ public sealed class BookmarkStore
         public string? Note { get; set; }
         public string RowJson { get; set; } = "";
 
+        // An unreadable bookmark stops the list: leaving one out of a report unnoticed is worse.
         public Bookmark ToBookmark() => new(
             Id, Guid.Parse(CaseId),
-            DateTimeOffset.Parse(CreatedUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            DateTimeOffset.TryParse(CreatedUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var created)
+                ? created
+                : throw new InvalidDataException($"Bookmark #{Id} has a time that cannot be read (\"{CreatedUtc}\"), so it was changed outside Cinder."),
             Examiner, Tool, EvidencePath, Title, Note, RowJson);
     }
 }

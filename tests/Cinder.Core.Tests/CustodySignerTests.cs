@@ -280,18 +280,11 @@ public sealed class CustodySignerTests : IDisposable
         foreach (var e in entries.Where(e => e.Sequence >= sequence).OrderBy(e => e.Sequence))
         {
             var details = e.Sequence == sequence ? newDetails : e.DetailsJson;
-            var hash = Rehash(prev, e.Sequence, e.TimestampUtc, e.Examiner, e.Action, details);
+            var hash = CustodyLog.ComputeEntryHash(e.HashVersion, caseId, prev, e.Sequence, e.TimestampUtc, e.Examiner, e.Action, details);
             await conn.ExecuteAsync(
                 "UPDATE custody_entries SET details_json=@D, prev_hash=@P, entry_hash=@H WHERE case_id=@C AND sequence=@S",
                 new { D = details, P = prev, H = hash, C = caseId.ToString("D"), S = e.Sequence });
             prev = hash;
         }
-    }
-
-    private static string Rehash(string prev, long seq, DateTimeOffset ts, string examiner, string action, string details)
-    {
-        var payload = string.Join('', prev, seq.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ts.ToString("O", System.Globalization.CultureInfo.InvariantCulture), examiner, action, details);
-        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(payload)));
     }
 }

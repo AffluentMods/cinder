@@ -14,7 +14,7 @@ namespace Cinder.Core.Cases;
 public sealed class CaseStore
 {
     /// <summary>Latest schema version known to this build. Bumped when a new migration ships.</summary>
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     private const string MigrationResourcePrefix = "Cinder.Core.Sql.Migrations.";
 
@@ -131,6 +131,11 @@ public sealed class CaseStore
 
     private CaseFileException Newer() => new(CaseFileState.Newer,
         $"{Path.GetFileName(_path)} was last used with a newer version of Cinder. Update Cinder to open it. It was not changed.");
+
+    /// <summary>True when the table exists and has the column, for reading files of any age.</summary>
+    internal static bool HasColumn(SqliteConnection conn, string table, string column) =>
+        conn.ExecuteScalar<long>("SELECT COUNT(*) FROM pragma_table_info(@Table) WHERE name = @Column;",
+            new { Table = table, Column = column }) > 0;
 
     public string ConnectionString => _connectionString;
 

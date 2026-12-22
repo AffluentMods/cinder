@@ -87,4 +87,15 @@ public sealed class TabularExporterTests
         var rows = new object?[] { null, new { A = 1 }, null };
         TabularExporter.ToCsv(rows!).Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(2);
     }
+    [Fact]
+    public void A_time_with_no_known_zone_is_written_as_it_stands()
+    {
+        var row = new { When = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Unspecified), Known = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc) };
+
+        TabularExporter.ToCsv([row]).Should().Contain("2026-01-02T03:04:05.0000000,2026-01-02T03:04:05.0000000Z");
+        TabularExporter.ToDictionary(row)["When"].Should().Be("2026-01-02T03:04:05.0000000");
+        using var json = new MemoryStream();
+        TabularExporter.WriteJson([row], json);
+        System.Text.Encoding.UTF8.GetString(json.ToArray()).Should().Contain("\"When\": \"2026-01-02T03:04:05\"");
+    }
 }

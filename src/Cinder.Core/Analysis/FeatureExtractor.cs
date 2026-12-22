@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Cinder.Core.Evidence;
 
 namespace Cinder.Core.Analysis;
 
@@ -10,7 +12,14 @@ public sealed record FeatureHit(string Preset, string Value, int Index);
 public sealed record FeaturePreset(string Id, string Name, string Description, Regex Pattern, Func<string, bool>? Validate = null)
 {
     /// <summary>True when <paramref name="text"/> contains at least one valid instance.</summary>
-    public bool IsMatch(string text)
+    public bool IsMatch(string text) => IsMatch(text, null);
+
+    /// <summary>True when <paramref name="text"/> contains at least one valid instance.</summary>
+    /// <remarks>
+    /// Text that takes too long to search counts as no match, and is added to
+    /// <paramref name="completeness"/> so the result can say it is not the whole story.
+    /// </remarks>
+    public bool IsMatch(string text, ScanCompleteness? completeness)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -28,7 +37,7 @@ public sealed record FeaturePreset(string Id, string Name, string Description, R
         }
         catch (RegexMatchTimeoutException)
         {
-            // Treat a pathological input as a non-match rather than stalling the caller.
+            FeatureExtractor.RecordTimeout(this, text, completeness);
         }
         return false;
     }
@@ -121,8 +130,16 @@ public static class FeatureExtractor
     public static FeaturePreset? Find(string id) =>
         Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Every valid hit for one preset in <paramref name="text"/>.</summary>
-    public static IEnumerable<FeatureHit> Extract(string text, FeaturePreset preset)
+    internal static void RecordTimeout(FeaturePreset preset, string text, ScanCompleteness? completeness) =>
+        completeness?.Add(ScanGapKind.LimitReached, preset.Name,
+            $"a piece of text {text.Length.ToString("N0", CultureInfo.InvariantCulture)} characters long took too long to search, so matches in it may be missing");
+
+    /// <summary>
+    /// Every valid hit for one preset in <paramref name="text"/>. If the search takes too long
+    /// it stops where it is; the hits found so far are kept, and the rest is added to
+    /// <paramref name="completeness"/>.
+    /// </summary>
+    public static IEnumerable<FeatureHit> Extract(string text, FeaturePreset preset, ScanCompleteness? completeness = null)
     {
         ArgumentNullException.ThrowIfNull(preset);
         if (string.IsNullOrEmpty(text))
@@ -130,20 +147,22 @@ public static class FeatureExtractor
             yield break;
         }
 
-        MatchCollection matches;
-        try
+        Match? m = null;
+        while (true)
         {
-            matches = preset.Pattern.Matches(text);
-            // Force evaluation inside the try so a timeout surfaces here, not in the iterator.
-            _ = matches.Count;
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            yield break;
-        }
-
-        foreach (Match m in matches)
-        {
+            try
+            {
+                m = m is null ? preset.Pattern.Match(text) : m.NextMatch();
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                RecordTimeout(preset, text, completeness);
+                yield break;
+            }
+            if (!m.Success)
+            {
+                yield break;
+            }
             if (preset.Validate is null || preset.Validate(m.Value))
             {
                 yield return new FeatureHit(preset.Id, m.Value, m.Index);
@@ -152,8 +171,8 @@ public static class FeatureExtractor
     }
 
     /// <summary>Every valid hit for every preset.</summary>
-    public static IEnumerable<FeatureHit> ExtractAll(string text) =>
-        Presets.SelectMany(p => Extract(text, p));
+    public static IEnumerable<FeatureHit> ExtractAll(string text, ScanCompleteness? completeness = null) =>
+        Presets.SelectMany(p => Extract(text, p, completeness));
 
     /// <summary>
     /// Luhn check over the digits of <paramref name="candidate"/>, ignoring separators. Returns
