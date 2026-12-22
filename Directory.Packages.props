@@ -150,6 +150,9 @@
     <!-- Branding icon generator (tools/icons). Dev-time only. -->
     <PackageVersion Include="Svg.Skia" Version="4.9.0" />
     <PackageVersion Include="SkiaSharp" Version="3.119.2" />
+    <!-- Avalonia.Skia asks for 2.88.8 of the Linux native library, which SkiaSharp 3 refuses to
+         load: the app stopped at startup on Linux. Keep equal to SkiaSharp above. -->
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.2" />
 
     <!-- Testing -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
