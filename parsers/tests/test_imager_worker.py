@@ -129,8 +129,9 @@ def test_retries_per_sector_are_capped(monkeypatch, tmp_path, source) -> None:
 
     monkeypatch.setattr(iw, "_open_source", open_and_break)
     iw.image({"sourceDevice": str(path), "outputPath": str(out), "readErrorRetries": 3})
-    # One failed chunk read, then 1 + 3 attempts at the bad sector itself.
-    assert holder[0].failures == 1 + 4
+    # One failed chunk read, 1 + 3 attempts at the 4 KiB around the bad sector, then 1 + 3
+    # at the sector itself.
+    assert holder[0].failures == 1 + 4 + 4
 
 
 def test_read_error_with_retry_disabled_fails_the_job(monkeypatch, tmp_path, source) -> None:
@@ -168,14 +169,17 @@ def test_unsized_source_that_never_reads_again_stops_instead_of_zero_filling_for
         os.close(fd)
 
 
-def test_ewf_job_without_pyewf_raises_and_writes_nothing(monkeypatch, tmp_path, source) -> None:
+@pytest.mark.parametrize("fmt", [1, "Ewf", "E01"])
+def test_writing_an_e01_is_refused_whether_or_not_the_library_is_there(monkeypatch, tmp_path, source, fmt) -> None:
+    # libewf-python has no write support at all. The tests that were here ran against a stand-in
+    # that had it, and so passed for code that could never have worked.
     path, _ = source
-    monkeypatch.setitem(sys.modules, "pyewf", None)  # import pyewf -> ImportError
     out = tmp_path / "evidence.E01"
-    with pytest.raises(RuntimeError, match="libewf-python"):
-        iw.image({"sourceDevice": str(path), "outputPath": str(out), "format": 1})
-    assert not out.exists(), "raw data must never be written under an .E01 name"
-    assert list(tmp_path.glob("evidence.E01*")) == []
+    for module in (None, types.SimpleNamespace(handle=object)):
+        monkeypatch.setitem(sys.modules, "pyewf", module)
+        with pytest.raises(NotImplementedError, match="built-in imager"):
+            iw.image({"sourceDevice": str(path), "outputPath": str(out), "format": fmt})
+    assert list(tmp_path.glob("evidence.E01*")) == [], "raw data must never be written under an .E01 name"
 
 
 @pytest.mark.parametrize("fmt", [2, 3, 4, "Aff4", "Vhd", "Vhdx"])
@@ -187,114 +191,170 @@ def test_formats_without_a_writer_are_refused(tmp_path, source, fmt) -> None:
     assert not out.exists()
 
 
-class _FakeEwfHandle:
-    """Stand-in for pyewf.handle: records what is written, with a persistent read fault
-    on the source it would loop on forever without a seek and a retry cap."""
-
-    written: bytearray
-
-    def __init__(self) -> None:
-        self.written = bytearray()
-        self.closed = False
-
-    def __getattr__(self, name):
-        if name.startswith("set_"):
-            return lambda *a, **k: None
-        raise AttributeError(name)
-
-    def open(self, names, flags=None):
-        self.names = names
-
-    def write(self, buf):
-        self.written += buf
-
-    def close(self):
-        self.closed = True
-
-
-def test_ewf_path_with_a_persistent_bad_sector_terminates_and_stays_aligned(monkeypatch, tmp_path, source) -> None:
-    path, data = source
-    handles: list[_FakeEwfHandle] = []
-
-    def make_handle():
-        handles.append(_FakeEwfHandle())
-        return handles[-1]
-
-    fake = types.SimpleNamespace(
-        handle=make_handle, format_encase6=6, compression_method_deflate=1, access_flag_write=2,
-    )
-    monkeypatch.setitem(sys.modules, "pyewf", fake)
-    bad_offset = MIB + 1024
-    real_open = iw._open_source
-
-    def open_and_break(p):
-        fd, size = real_open(p)
-        FlakySource(monkeypatch, fd, {bad_offset: -1})
-        return fd, size
-
-    monkeypatch.setattr(iw, "_open_source", open_and_break)
-    out = tmp_path / "evidence.E01"
-    result = iw.image({"sourceDevice": str(path), "outputPath": str(out), "format": 1})
-
-    expected = bytearray(data)
-    expected[bad_offset:bad_offset + 512] = b"\x00" * 512
-    assert bytes(handles[0].written) == bytes(expected)
-    assert handles[0].closed
-    assert result["bad_sectors"] == 1
-    assert result["bytes_written"] == len(data)
-
-
-def test_ewf_image_then_verify_compare_the_media_stream(monkeypatch, tmp_path, source) -> None:
-    # A fake pyewf that stores the media bytes per container name. The container file on
-    # disk is deliberately different from the media, as a real (compressed) E01 is: the
-    # companion digest and verify must both be about the media stream.
-    path, data = source
-    store: dict[str, bytearray] = {}
+def _fake_pyewf(monkeypatch, media: bytes, segments: list[str]) -> bytearray:
+    """A stand-in for reading: the media stream is not the bytes of the container file."""
+    store = bytearray(media)
 
     class Handle:
-        def __getattr__(self, name):
-            if name.startswith("set_"):
-                return lambda *a, **k: None
-            raise AttributeError(name)
-
-        def open(self, names, flags=None):
-            self.name = names[0]
+        def open(self, names):
+            assert names == segments
             self.pos = 0
-            if flags is not None:
-                store[self.name] = bytearray()
-                with open(self.name, "wb") as f:
-                    f.write(b"EVF\x09\x0d\x0a\xff\x00 container bytes, not media")
-
-        def write(self, buf):
-            store[self.name] += buf
 
         def read(self, n):
-            chunk = bytes(store[self.name][self.pos:self.pos + n])
+            chunk = bytes(store[self.pos:self.pos + n])
             self.pos += len(chunk)
             return chunk
 
         def close(self):
             pass
 
-    fake = types.SimpleNamespace(handle=Handle, glob=lambda p: [p], format_encase6=6,
-                                 compression_method_deflate=1, access_flag_write=2)
-    monkeypatch.setitem(sys.modules, "pyewf", fake)
-    out = tmp_path / "evidence.E01"
-    result = iw.image({"sourceDevice": str(path), "outputPath": str(out), "format": "Ewf"})
-    assert result["sha256"] == hashlib.sha256(data).hexdigest()
-    assert (tmp_path / "evidence.E01.sha256").read_text(encoding="utf-8").split()[0] == result["sha256"]
+    monkeypatch.setitem(sys.modules, "pyewf", types.SimpleNamespace(handle=Handle, glob=lambda p: segments))
+    return store
 
-    verified = iw.verify({"image_path": str(out)})
+
+def test_verifying_an_e01_compares_the_media_stream(monkeypatch, tmp_path) -> None:
+    data = os.urandom(MIB + 5)
+    e01 = tmp_path / "evidence.E01"
+    e01.write_bytes(b"EVF\x09\x0d\x0a\xff\x00 container bytes, not media")
+    (tmp_path / "evidence.E01.sha256").write_text(hashlib.sha256(data).hexdigest(), encoding="utf-8")
+    store = _fake_pyewf(monkeypatch, data, [str(e01)])
+    verified = iw.verify({"image_path": str(e01)})
     assert verified["match"] is True and verified["bytes_verified"] == len(data)
 
-    store[str(out)][100] ^= 0xFF
-    assert iw.verify({"image_path": str(out)})["match"] is False
+    store[100] ^= 0xFF
+    assert iw.verify({"image_path": str(e01)})["match"] is False
 
     # Without pyewf an E01 cannot be verified; hashing the container file instead would
     # compare the wrong bytes.
     monkeypatch.setitem(sys.modules, "pyewf", None)
     with pytest.raises(RuntimeError, match="libewf-python"):
-        iw.verify({"image_path": str(out)})
+        iw.verify({"image_path": str(e01)})
+
+
+# -------------------- what the output may not be --------------------
+
+def _links_to(path, tmp_path):
+    yield path
+    hard = tmp_path / "hard.dd"
+    os.link(path, hard)
+    yield hard
+    if sys.platform != "win32":  # needs a privilege on Windows
+        soft = tmp_path / "soft.dd"
+        soft.symlink_to(path)
+        yield soft
+
+
+def test_the_source_is_never_the_output(tmp_path, source) -> None:
+    path, data = source
+    for target in _links_to(path, tmp_path):
+        with pytest.raises(ValueError, match="is the source"):
+            iw.image({"sourceDevice": str(path), "outputPath": str(target), "overwrite": True})
+        with pytest.raises(ValueError, match="is the source"):
+            iw.convert({"source": str(path), "destination": str(target), "overwrite": True})
+        assert path.read_bytes() == data
+
+
+def test_a_conversion_never_replaces_a_segment_of_its_source(monkeypatch, tmp_path) -> None:
+    segments = [tmp_path / "e.E01", tmp_path / "e.E02"]
+    for seg in segments:
+        seg.write_bytes(b"segment")
+    _fake_pyewf(monkeypatch, b"media", [str(x) for x in segments])
+    with pytest.raises(ValueError, match="is the source"):
+        iw.convert({"source": str(segments[0]), "destination": str(segments[1]), "overwrite": True})
+    assert segments[1].read_bytes() == b"segment"
+
+
+@pytest.mark.parametrize("device", ["\\\\.\\PhysicalDrive9", "/dev/null"])
+def test_a_device_is_never_the_output(tmp_path, source, device) -> None:
+    if device == "/dev/null" and sys.platform == "win32":
+        pytest.skip("no such device on Windows")
+    with pytest.raises(ValueError, match="is a device"):
+        iw.image({"sourceDevice": str(source[0]), "outputPath": device, "overwrite": True})
+
+
+@pytest.mark.parametrize("suffix", ["", ".partial", ".sha256"])
+def test_an_existing_file_is_replaced_only_when_asked(tmp_path, source, suffix) -> None:
+    path, data = source
+    out = tmp_path / "out.dd"
+    old = tmp_path / f"out.dd{suffix}"
+    old.write_bytes(b"an earlier image")
+    with pytest.raises(FileExistsError):
+        iw.image({"sourceDevice": str(path), "outputPath": str(out)})
+    with pytest.raises(FileExistsError):
+        iw.convert({"source": str(path), "destination": str(out)})
+    assert old.read_bytes() == b"an earlier image"
+
+    iw.image({"sourceDevice": str(path), "outputPath": str(out), "overwrite": True})
+    assert out.read_bytes() == data
+    assert iw.verify({"image_path": str(out)})["match"] is True
+
+
+# -------------------- sources that fail --------------------
+
+def _break(monkeypatch, fails, size=None):
+    """Make reads of the source fail where ``fails(position, length)`` says so."""
+    real_open, real_read = iw._open_source, os.read
+    fds: list[int] = []
+
+    def opener(p):
+        fd, real_size = real_open(p)
+        fds.append(fd)
+        return fd, size or real_size
+
+    def read(fd, n):
+        if fd in fds and fails(os.lseek(fd, 0, os.SEEK_CUR), n):
+            raise OSError(5, "Input/output error")
+        return real_read(fd, n)
+
+    monkeypatch.setattr(iw, "_open_source", opener)
+    monkeypatch.setattr(os, "read", read)
+
+
+def test_a_drive_that_drops_off_is_not_an_image_of_zeros(monkeypatch, tmp_path, source) -> None:
+    path, data = source
+    out = tmp_path / "out.dd"
+    _break(monkeypatch, lambda pos, n: pos + n > MIB)
+    with pytest.raises(OSError, match=f"unreadable at offset {MIB}"):
+        iw.image({"sourceDevice": str(path), "outputPath": str(out), "readErrorRetries": 0,
+                  "abortAfterUnreadableMiB": 1})
+    assert not out.exists()
+    assert (tmp_path / "out.dd.partial").read_bytes()[:MIB] == data[:MIB], "what was read is kept"
+
+
+def test_the_limit_can_be_lifted(monkeypatch, tmp_path, source) -> None:
+    path, data = source
+    out = tmp_path / "out.dd"
+    monkeypatch.setattr(iw, "MAX_BAD_RUN", 4096)
+    _break(monkeypatch, lambda pos, n: pos + n > MIB)
+    result = iw.image({"sourceDevice": str(path), "outputPath": str(out), "readErrorRetries": 0,
+                       "abortAfterUnreadableMiB": 0})
+    assert result["bytes_written"] == len(data)
+    assert result["bad_ranges"] == [[MIB, len(data) - MIB]]
+
+
+def test_a_source_that_ends_early_is_an_error(monkeypatch, tmp_path, source) -> None:
+    path, data = source
+    out = tmp_path / "out.dd"
+    _break(monkeypatch, lambda pos, n: False, size=len(data) + 4096)
+    with pytest.raises(OSError, match=f"ended at {len(data)} of"):
+        iw.image({"sourceDevice": str(path), "outputPath": str(out)})
+    assert not out.exists()
+
+
+def test_a_drive_with_4k_sectors_loses_only_the_bad_one(monkeypatch, tmp_path) -> None:
+    # Such a drive refuses any read that is not whole sectors. Falling back to 512 bytes
+    # turned one bad sector into a whole megabyte of zeros.
+    data = os.urandom(2 * MIB)
+    path = tmp_path / "source.bin"
+    path.write_bytes(data)
+    bad = MIB + 4096 * 5
+    _break(monkeypatch, lambda pos, n: n % 4096 != 0 or pos <= bad < pos + n)
+    out = tmp_path / "out.dd"
+    result = iw.image({"sourceDevice": str(path), "outputPath": str(out)})
+    expected = bytearray(data)
+    expected[bad:bad + 4096] = bytes(4096)
+    assert out.read_bytes() == bytes(expected)
+    assert result["bad_ranges"] == [[bad, 4096]]
 
 
 def test_convert_refuses_a_target_format_it_cannot_write(tmp_path, source) -> None:
