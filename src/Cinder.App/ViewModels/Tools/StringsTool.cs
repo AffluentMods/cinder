@@ -1,33 +1,38 @@
 using System.Collections.ObjectModel;
 using System.Text;
 using Cinder.App.Services;
-using Cinder.Core.Custody;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// STRINGS — extract printable ASCII / UTF-16 strings from a file.
+// STRINGS: extract printable ASCII / UTF-16 strings from a file.
 // =====================================================================================
 
 public sealed partial class StringsTool
 {
-    /// <summary>Full result set from the last scan. Filtered into <see cref="Hits"/> by the UI.</summary>
-    private readonly List<StringHit> _all = new();
+    /// <summary>Every string from the last scan. Replaced, never changed in place, so a filter running in the background can read it.</summary>
+    private IReadOnlyList<StringHit> _all = [];
 
-    /// <summary>What's actually shown in the DataGrid — already filtered by search + gibberish toggles.</summary>
-    public ObservableCollection<StringHit> Hits { get; } = new();
+    private readonly BulkCollection<StringHit> _hits = new();
+
+    /// <summary>What the grid shows: the strings that pass the filter.</summary>
+    public ObservableCollection<StringHit> Hits => _hits;
 
     [ObservableProperty] private string? _path;
     [ObservableProperty] private int _minLength = 6;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string? _statusLine;
 
-    /// <summary>Live filter — re-applies as the user types. Meaning depends on <see cref="FilterMode"/>.</summary>
+    /// <summary>Live filter, applied as the user types. Meaning depends on <see cref="FilterMode"/>.</summary>
     [ObservableProperty] private string? _filter;
 
-    /// <summary>Hide strings that look like compressed-byte coincidence — no letters, mostly punctuation.</summary>
+    /// <summary>
+    /// Hide strings that look like chance: no letters, mostly punctuation. Applies only while no
+    /// filter is set. A card number, a date or an address has no letters either, and an examiner
+    /// who asks for those must not have them taken away by a tidiness setting.
+    /// </summary>
     [ObservableProperty] private bool _hideGibberish = true;
 
     /// <summary>One-line callout above the result grid if the file looks like a container (ZIP, gzip, etc).</summary>
@@ -36,8 +41,7 @@ public sealed partial class StringsTool
     /// <summary>
     /// How <see cref="Filter"/> is applied: a plain substring, a .NET regex, or one of the
     /// <see cref="Cinder.Core.Analysis.FeatureExtractor"/> presets (emails, URLs, IPs, card
-    /// numbers, wallet addresses, credential-shaped tokens). The presets are the
-    /// bulk_extractor-style "what identifiers are in this blob" pass every triage starts with.
+    /// numbers, wallet addresses, credential-shaped tokens).
     /// </summary>
     [ObservableProperty] private FilterModeOption _filterMode = FilterModeOption.Substring;
 
@@ -51,50 +55,28 @@ public sealed partial class StringsTool
     /// <summary>Set when the current regex fails to compile; shown instead of a silent empty grid.</summary>
     [ObservableProperty] private string? _filterError;
 
-    partial void OnFilterChanged(string? value) => Reproject();
-    partial void OnHideGibberishChanged(bool value) => Reproject();
-    partial void OnFilterModeChanged(FilterModeOption value) => Reproject();
+    partial void OnFilterChanged(string? value) => StartFilter();
+    partial void OnHideGibberishChanged(bool value) => StartFilter();
+    partial void OnFilterModeChanged(FilterModeOption value) => StartFilter();
 
-    /// <summary>Writes the currently shown hits (after filter + gibberish toggle) to CSV or JSON.</summary>
+    /// <summary>Writes the currently shown hits (after the filter) to CSV or JSON.</summary>
     [RelayCommand]
     private async Task ExportAsync(string format, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = ActiveCaseContext.Current;
+        await FilterTask;   // export what the filter box says, not what it said a moment ago
         if (Hits.Count == 0) return;
-        var ext = string.Equals(format, "json", StringComparison.OrdinalIgnoreCase) ? "json" : "csv";
-        var path = await ToolDialog.SaveFileAsync($"Export strings as {ext.ToUpperInvariant()}", $"strings-export.{ext}", ext);
-        if (string.IsNullOrEmpty(path)) return;
+        var rows = Hits.Cast<object>().ToList();
+        if (await ToolExport.SaveRowsAsync(Id, "strings-export", format, rows, ct, ExportSource(), ExportCase) is { } status)
+        {
+            StatusLine = status;
+        }
+    }
 
-        var snapshot = Hits.Cast<object>().ToList();
-        try
-        {
-            var written = await Task.Run(() =>
-            {
-                if (ext == "json")
-                {
-                    using var fs = File.Create(path);
-                    return Cinder.Core.Export.TabularExporter.WriteJson(snapshot, fs);
-                }
-                using var w = new StreamWriter(path, append: false, Encoding.UTF8);
-                return Cinder.Core.Export.TabularExporter.WriteCsv(snapshot, w);
-            }, ct);
-            StatusLine = $"Exported {written:N0} strings → {path}";
-            await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.DataExported, new
-            {
-                Tool = "strings",
-                Format = ext,
-                Path = path,
-                Rows = written,
-                Evidence = Path,
-                Mode = FilterMode.Id,
-                Filter,
-            }, ct);
-        }
-        catch (Exception ex)
-        {
-            StatusLine = $"Export failed: {ex.Message}";
-        }
+    internal ToolExport.Source ExportSource()
+    {
+        var notice = string.Join(" ", new[] { CoverageNotice, _filterGap }.Where(s => s is not null));
+        return new ToolExport.Source(Title, Path, notice.Length == 0 ? null : notice, Coverage,
+            new { Mode = FilterMode.Id, Filter, HideGibberish, MinLength });
     }
 
     [RelayCommand]
@@ -107,150 +89,297 @@ public sealed partial class StringsTool
     }
 
     /// <summary>Strings kept per scan. Reaching it is reported with how far into the file the scan got.</summary>
-    private const int MaxStrings = 50_000;
+    internal const int MaxStrings = 50_000;
+
+    /// <summary>
+    /// Longest single string kept. A longer run is shown as several, end to end, so a file that
+    /// is one endless line cannot fill memory.
+    /// </summary>
+    internal const int MaxRun = 65_536;
 
     /// <summary>Incremented per scan, so a slower earlier scan cannot add its strings to a newer file.</summary>
     private int _scanSerial;
 
-    /// <summary>Set when the last scan stopped at <see cref="MaxStrings"/>: (offset reached, file length).</summary>
-    private (long Offset, long Length)? _stoppedAt;
+    private CancellationTokenSource? _scan;
+
+    /// <summary>Stops the scan that is running, whichever button started it.</summary>
+    [RelayCommand]
+    private void Stop() => _scan?.Cancel();
 
     [RelayCommand]
     private async Task RunAsync(CancellationToken ct)
     {
         if (string.IsNullOrEmpty(Path)) return;
+        // The scan belongs to the case it started under, even if the examiner switches case before it ends.
+        var custodyCase = ActiveCaseContext.Current;
         var serial = ++_scanSerial;
+        _scan?.Cancel();
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _scan = scan;
         var path = Path;
-        _all.Clear();
-        Hits.Clear();
+        var minLen = Math.Max(3, MinLength);
+        _all = [];
+        _hits.ReplaceAll([]);
+        _filterGap = null;
+        ReleaseResults();
+        SetCoverage(null);
         ContainerHint = null;
-        _stoppedAt = null;
         IsLoading = true;
         StatusLine = "Scanning…";
+        var detail = new { MinLength = minLen };
         try
         {
-            var hint = await Task.Run(() => DetectContainer(path), ct);
-            var minLen = Math.Max(3, MinLength);
-            var (hits, stoppedAt) = await Task.Run(() => Extract(path, minLen, ct), ct);
+            var (hint, found) = await Task.Run(() =>
+            {
+                using var source = Cinder.Imaging.EvidenceOpener.Open(path);
+                return (source is FileStream ? DetectContainer(path) : InsideImage, Extract(source, minLen, scan.Token));
+            }, scan.Token);
             if (serial != _scanSerial)
             {
                 // Another file was picked (or a re-scan started) while this one ran.
+                await ActiveCaseContext.LogRunAsync(custodyCase, Id, path, "superseded", rows: 0, detail: detail);
                 return;
             }
+            var coverage = found.Coverage(path);
             ContainerHint = hint;
-            _stoppedAt = stoppedAt;
-            _all.AddRange(hits);
-            Reproject();
+            _all = found.Hits;
+            TieResultsTo(custodyCase);
+            SetCoverage(coverage);
+            IsLoading = false;
+            StartFilter();
+            await FilterTask;
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, path, "completed", rows: found.Hits.Count,
+                truncated: !coverage.IsComplete, detail: detail, coverage: coverage);
         }
         catch (OperationCanceledException)
         {
-            if (serial == _scanSerial) StatusLine = "Stopped.";
+            if (serial == _scanSerial) StatusLine = "Stopped. The scan did not finish, so no strings are shown.";
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, path, serial == _scanSerial ? "stopped" : "superseded", rows: 0, detail: detail);
         }
         catch (Exception ex)
         {
             if (serial == _scanSerial) StatusLine = $"Could not read {System.IO.Path.GetFileName(path)}: {ex.Message}";
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, path, "failed", rows: 0, reason: ex.Message, detail: detail);
         }
         finally
         {
-            if (serial == _scanSerial) IsLoading = false;
+            if (serial == _scanSerial)
+            {
+                IsLoading = false;
+                _scan = null;
+            }
         }
     }
 
-    /// <summary>Rebuild <see cref="Hits"/> from <see cref="_all"/> using the current filter/gibberish toggle.</summary>
-    private void Reproject()
-    {
-        Hits.Clear();
-        FilterError = null;
-        var needle = (Filter ?? "").Trim();
-        var hideJunk = HideGibberish;
+    internal const string InsideImage =
+        "This is a disk image, so the strings are the ones on the disk inside it, and offsets count from the start of that disk rather than of this file.";
 
-        // Build one predicate up front so the per-row loop stays a single call.
-        Func<string, bool> accept;
-        if (FilterMode == FilterModeOption.Regex)
+    /// <summary>
+    /// Whether an offset in the results is an offset in the file itself, which is what the Hex
+    /// Viewer shows. When it is not, the status line says so and nothing is opened.
+    /// </summary>
+    internal bool CanShowInHex()
+    {
+        if (ContainerHint != InsideImage)
+        {
+            return true;
+        }
+        StatusLine = "That offset is inside the disk image, and the Hex Viewer shows the image file itself, so there is no matching place to jump to.";
+        return false;
+    }
+
+    // ---- filtering -------------------------------------------------------------------------
+
+    /// <summary>Up to this many strings a plain filter is applied at once; above it, off the UI thread after a short pause.</summary>
+    private const int ImmediateFilterRows = 2_000;
+
+    /// <summary>A pattern that has been too slow for this many strings is given up on.</summary>
+    internal const int MaxSlowStrings = 20;
+
+    private CancellationTokenSource? _filterRun;
+
+    /// <summary>What the last filter could not decide, or null when it tested every string.</summary>
+    private string? _filterGap;
+
+    /// <summary>The filter that is being applied, or a finished task. Export and the tests wait for it.</summary>
+    internal Task FilterTask { get; private set; } = Task.CompletedTask;
+
+    private void StartFilter()
+    {
+        _filterRun?.Cancel();
+        var all = _all;
+        var needle = (Filter ?? "").Trim();
+        var mode = FilterMode;
+        if (BuildTest(mode, needle, out var error) is not { } test)
+        {
+            FilterError = error;
+            _filterGap = null;
+            _hits.ReplaceAll([]);
+            StatusLine = "The pattern is not valid, so nothing is shown.";
+            FilterTask = Task.CompletedTask;
+            return;
+        }
+        FilterError = null;
+        var filtering = needle.Length > 0 || (mode != FilterModeOption.Regex && mode != FilterModeOption.Substring);
+        var hideNoise = HideGibberish && !filtering;
+        if (all.Count <= ImmediateFilterRows && mode != FilterModeOption.Regex)
+        {
+            Show(Apply(all, test, hideNoise, CancellationToken.None), all.Count, filtering);
+            FilterTask = Task.CompletedTask;
+            return;
+        }
+        var run = _filterRun = new CancellationTokenSource();
+        FilterTask = FilterAsync();
+
+        async Task FilterAsync()
+        {
+            try
+            {
+                await Task.Delay(180, run.Token);
+                var result = await Task.Run(() => Apply(all, test, hideNoise, run.Token), run.Token);
+                if (!run.IsCancellationRequested)
+                {
+                    Show(result, all.Count, filtering);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The filter changed again; the newer one shows its own result.
+            }
+        }
+    }
+
+    private void Show(FilterResult result, int total, bool filtering)
+    {
+        _hits.ReplaceAll(result.Shown);
+        _filterGap = result.DescribeGap();
+        if (!IsLoading)
+        {
+            StatusLine = Describe(result, total, filtering);
+        }
+    }
+
+    /// <summary>The test for one string, or null with the reason when the pattern is not a valid one. The test may time out.</summary>
+    internal static Func<string, bool>? BuildTest(FilterModeOption mode, string needle, out string? error)
+    {
+        error = null;
+        if (mode == FilterModeOption.Regex)
         {
             if (needle.Length == 0)
             {
-                accept = static _ => true;
+                return static _ => true;
             }
-            else
+            try
             {
-                try
+                return CompilePattern(needle).IsMatch;
+            }
+            catch (ArgumentException ex)
+            {
+                error = $"Invalid regex: {ex.Message}";
+                return null;
+            }
+        }
+        Func<string, bool> contains = needle.Length == 0
+            ? static _ => true
+            : v => v.Contains(needle, StringComparison.OrdinalIgnoreCase);
+        if (mode == FilterModeOption.Substring || Cinder.Core.Analysis.FeatureExtractor.Find(mode.Id) is not { } preset)
+        {
+            return contains;
+        }
+        // Preset AND substring: "emails containing example.com". The pattern is used directly, so
+        // a string it takes too long over is counted instead of being called "no match".
+        return v =>
+        {
+            if (!contains(v))
+            {
+                return false;
+            }
+            foreach (System.Text.RegularExpressions.Match m in preset.Pattern.Matches(v))
+            {
+                if (preset.Validate is null || preset.Validate(m.Value))
                 {
-                    var rx = new System.Text.RegularExpressions.Regex(
-                        needle,
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
-                        TimeSpan.FromMilliseconds(250));
-                    accept = v =>
-                    {
-                        try { return rx.IsMatch(v); }
-                        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
-                    };
-                }
-                catch (ArgumentException ex)
-                {
-                    FilterError = $"Invalid regex: {ex.Message}";
-                    StatusLine = BuildStatus();
-                    return;
+                    return true;
                 }
             }
-        }
-        else if (FilterMode == FilterModeOption.Substring)
-        {
-            accept = needle.Length == 0
-                ? static _ => true
-                : v => v.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-        else
-        {
-            var preset = Cinder.Core.Analysis.FeatureExtractor.Find(FilterMode.Id);
-            if (preset is null)
-            {
-                accept = static _ => true;
-            }
-            else if (needle.Length == 0)
-            {
-                accept = preset.IsMatch;
-            }
-            else
-            {
-                // Preset AND substring: "emails containing example.com".
-                accept = v => preset.IsMatch(v) && v.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
-            }
-        }
-
-        var shown = 0;
-        foreach (var h in _all)
-        {
-            if (hideJunk && IsGibberish(h.Value))
-            {
-                continue;
-            }
-            if (!accept(h.Value))
-            {
-                continue;
-            }
-            Hits.Add(h);
-            if (++shown >= MaxStrings) break;
-        }
-        StatusLine = BuildStatus();
+            return false;
+        };
     }
 
-    private string BuildStatus()
+    /// <summary>
+    /// The examiner's pattern. The engine that cannot backtrack is used when the pattern allows
+    /// it, because no input can make it slow; lookarounds and back references need the other one.
+    /// </summary>
+    private static System.Text.RegularExpressions.Regex CompilePattern(string pattern)
     {
-        if (_all.Count == 0)
+        const System.Text.RegularExpressions.RegexOptions Options =
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant;
+        var limit = TimeSpan.FromMilliseconds(250);
+        try
+        {
+            return new(pattern, Options | System.Text.RegularExpressions.RegexOptions.NonBacktracking, limit);
+        }
+        catch (NotSupportedException)
+        {
+            return new(pattern, Options, limit);
+        }
+    }
+
+    /// <summary>The strings to show, and what is not among them and why.</summary>
+    internal sealed record FilterResult(List<StringHit> Shown, int Noise, int TooSlow, int Untested)
+    {
+        public string? DescribeGap() => (TooSlow, Untested) switch
+        {
+            (0, 0) => null,
+            (_, 0) => $"{TooSlow:N0} string{(TooSlow == 1 ? "" : "s")} took too long to test against this pattern and may or may not match.",
+            _ => $"This pattern is too slow: it was given up on after {TooSlow:N0} strings it could not decide, and {Untested:N0} strings were not tested. Use a simpler pattern.",
+        };
+    }
+
+    internal static FilterResult Apply(IReadOnlyList<StringHit> all, Func<string, bool> test, bool hideNoise, CancellationToken ct)
+    {
+        var shown = new List<StringHit>();
+        var (noise, slow) = (0, 0);
+        for (var i = 0; i < all.Count; i++)
+        {
+            if ((i & 0x3FF) == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+            var hit = all[i];
+            if (hideNoise && IsGibberish(hit.Value))
+            {
+                noise++;
+                continue;
+            }
+            try
+            {
+                if (test(hit.Value))
+                {
+                    shown.Add(hit);
+                }
+            }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (++slow >= MaxSlowStrings)
+                {
+                    return new FilterResult(shown, noise, slow, all.Count - i - 1);
+                }
+            }
+        }
+        return new FilterResult(shown, noise, slow, 0);
+    }
+
+    internal static string Describe(FilterResult result, int total, bool filtering)
+    {
+        if (total == 0)
         {
             return "No readable text of that length in this file. Try a smaller minimum length.";
         }
-        var counts = Hits.Count == _all.Count
-            ? $"{_all.Count:N0} string{(_all.Count == 1 ? "" : "s")} found."
-            : $"{Hits.Count:N0} of {_all.Count:N0} strings match the filter.";
-        if (_stoppedAt is { } stop)
-        {
-            // Said every time: an unqualified "50,000 strings" reads as "that is all there is".
-            var percent = stop.Length > 0 ? 100.0 * stop.Offset / stop.Length : 0;
-            counts += $" The scan stopped at the {MaxStrings:N0}-string limit, at offset 0x{stop.Offset:X} ({percent:0.#}% of the file); the rest was not scanned. Raise the minimum length to reach further.";
-        }
-        return counts;
+        var text = filtering ? $"{result.Shown.Count:N0} of {total:N0} strings match the filter."
+            : result.Noise > 0 ? $"{result.Shown.Count:N0} of {total:N0} strings shown; {result.Noise:N0} that look like chance are hidden by \"Hide gibberish\"."
+            : $"{total:N0} string{(total == 1 ? "" : "s")} found.";
+        return result.DescribeGap() is { } gap ? $"{text} {gap}" : text;
     }
 
     /// <summary>
@@ -351,82 +480,123 @@ public sealed partial class StringsTool
         return null;
     }
 
-    private static (List<StringHit> Hits, (long Offset, long Length)? StoppedAt) Extract(string path, int minLen, CancellationToken ct)
+    /// <summary>What one scan found, and how much of the source it covers.</summary>
+    internal sealed record Extraction(List<StringHit> Hits, long Reached, long Length, bool Stopped, int Split, int DamagedChunks)
+    {
+        public Cinder.Core.Evidence.ScanCompleteness Coverage(string path)
+        {
+            var coverage = new Cinder.Core.Evidence.ScanCompleteness();
+            var name = System.IO.Path.GetFileName(path);
+            if (DamagedChunks > 0)
+            {
+                coverage.Add(Cinder.Core.Evidence.ScanGapKind.Damaged, path, "part of this image could not be decoded and was read as zeros", DamagedChunks);
+            }
+            if (Stopped)
+            {
+                var percent = Length > 0 ? 100.0 * Reached / Length : 0;
+                coverage.Add(Cinder.Core.Evidence.ScanGapKind.LimitReached, name,
+                    $"the scan stopped at the {MaxStrings:N0}-string limit, at offset 0x{Reached:X} ({percent:0.#}% of the file); the rest was not scanned. Raise the minimum length to reach further");
+            }
+            if (Split > 0)
+            {
+                coverage.Add(Cinder.Core.Evidence.ScanGapKind.LimitReached, name,
+                    $"{Split:N0} string{(Split == 1 ? "" : "s")} longer than {MaxRun:N0} characters {(Split == 1 ? "is" : "are")} shown in pieces, so a filter cannot match across two pieces");
+            }
+            return coverage;
+        }
+    }
+
+    /// <summary>One run of readable characters being collected.</summary>
+    private sealed class Run(string encoding, int minLen, int maxRun, List<StringHit> results)
+    {
+        private readonly StringBuilder _text = new();
+        private long _start;
+        private bool _continued;
+
+        public int Split { get; private set; }
+
+        public void Add(byte c, long at)
+        {
+            if (_text.Length == 0) _start = at;
+            _text.Append((char)c);
+            if (_text.Length >= maxRun)
+            {
+                if (!_continued) Split++;
+                _continued = true;
+                Emit();
+            }
+        }
+
+        public void End()
+        {
+            if (_text.Length >= minLen || (_continued && _text.Length > 0))
+            {
+                Emit();
+            }
+            _text.Clear();
+            _continued = false;
+        }
+
+        private void Emit()
+        {
+            results.Add(new StringHit(_start, encoding, _text.ToString()));
+            _text.Clear();
+        }
+    }
+
+    private static bool IsReadable(byte b) => b is >= 0x20 and < 0x7F;
+
+    /// <summary>
+    /// Every run of readable ASCII, and of ASCII stored as UTF-16LE (each character followed by
+    /// a zero byte), at least <paramref name="minLen"/> long. UTF-16 text can start at an even
+    /// or an odd offset, and the byte before it can itself be readable, so the two alignments
+    /// are followed separately: a pair of bytes only ever ends or extends the run it lines up with.
+    /// </summary>
+    internal static Extraction Extract(Stream source, int minLen, CancellationToken ct, int maxStrings = MaxStrings, int maxRun = MaxRun)
     {
         var results = new List<StringHit>();
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-        Span<byte> buf = stackalloc byte[1 << 16];
+        var ascii = new Run("ASCII", minLen, maxRun, results);
+        Run[] wide = [new Run("UTF-16LE", minLen, maxRun, results), new Run("UTF-16LE", minLen, maxRun, results)];
+        var buffer = new byte[1 << 16];
         long pos = 0;
-        var asciiSb = new StringBuilder();
-        long asciiStart = 0;
-        var utf16Sb = new StringBuilder();
-        long utf16Start = 0;
-        bool utf16High = false;
-
+        byte previous = 0;
         int read;
-        while ((read = fs.Read(buf)) > 0 && results.Count < MaxStrings)
+        while (results.Count < maxStrings && (read = source.Read(buffer, 0, buffer.Length)) > 0)
         {
             ct.ThrowIfCancellationRequested();
-            for (int i = 0; i < read; i++)
+            for (var i = 0; i < read; i++, pos++)
             {
-                var b = buf[i];
-                // ASCII printable
-                if (b is >= 0x20 and < 0x7F)
+                var b = buffer[i];
+                if (IsReadable(b))
                 {
-                    if (asciiSb.Length == 0) asciiStart = pos + i;
-                    asciiSb.Append((char)b);
+                    ascii.Add(b, pos);
                 }
                 else
                 {
-                    if (asciiSb.Length >= minLen)
-                    {
-                        results.Add(new StringHit(asciiStart, "ASCII", asciiSb.ToString()));
-                    }
-                    asciiSb.Clear();
+                    ascii.End();
                 }
-
-                // UTF-16LE: simple heuristic — printable ASCII followed by 0x00.
-                if (utf16High)
+                if (pos > 0)
                 {
-                    if (b == 0)
+                    var run = wide[(pos - 1) & 1];
+                    if (b == 0 && IsReadable(previous))
                     {
-                        // valid 16-bit char already consumed
+                        run.Add(previous, pos - 1);
                     }
                     else
                     {
-                        if (utf16Sb.Length >= minLen)
-                        {
-                            results.Add(new StringHit(utf16Start, "UTF-16LE", utf16Sb.ToString()));
-                        }
-                        utf16Sb.Clear();
-                    }
-                    utf16High = false;
-                }
-                else
-                {
-                    if (b is >= 0x20 and < 0x7F)
-                    {
-                        if (utf16Sb.Length == 0) utf16Start = pos + i;
-                        utf16Sb.Append((char)b);
-                        utf16High = true;
-                    }
-                    else
-                    {
-                        if (utf16Sb.Length >= minLen)
-                        {
-                            results.Add(new StringHit(utf16Start, "UTF-16LE", utf16Sb.ToString()));
-                        }
-                        utf16Sb.Clear();
+                        run.End();
                     }
                 }
+                previous = b;
             }
-            pos += read;
         }
-        if (asciiSb.Length >= minLen) results.Add(new StringHit(asciiStart, "ASCII", asciiSb.ToString()));
-        if (utf16Sb.Length >= minLen) results.Add(new StringHit(utf16Start, "UTF-16LE", utf16Sb.ToString()));
-        // Stopped early only if the limit was hit with file still unread.
-        (long, long)? stoppedAt = results.Count >= MaxStrings && pos < fs.Length ? (pos, fs.Length) : null;
-        return (results, stoppedAt);
+        ascii.End();
+        wide[0].End();
+        wide[1].End();
+        // Stopped early only if the limit was hit with part of the source still unread.
+        var stopped = results.Count >= maxStrings && pos < source.Length;
+        return new Extraction(results, pos, source.Length, stopped, ascii.Split + wide[0].Split + wide[1].Split,
+            (source as Cinder.Imaging.IEvidenceDamageSource)?.DamagedChunks.Count ?? 0);
     }
 }
 

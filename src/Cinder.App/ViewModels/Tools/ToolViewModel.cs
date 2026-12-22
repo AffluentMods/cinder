@@ -208,6 +208,26 @@ public abstract partial class ToolViewModel : ViewModelBase
         };
     }
 
+    // ---- what the results on screen do not cover --------------------------------------------
+
+    /// <summary>
+    /// What the results do not cover, for the warning above the tool, or null when nothing was
+    /// passed over. For the tools that are not built on <see cref="SidecarToolViewModel"/>,
+    /// which has its own banner.
+    /// </summary>
+    [ObservableProperty]
+    private string? _coverageNotice;
+
+    /// <summary>The record behind <see cref="CoverageNotice"/>, for exports and custody entries.</summary>
+    internal Cinder.Core.Evidence.ScanCompleteness Coverage { get; private set; } = new();
+
+    /// <summary>Shows what a result does not cover, or takes the warning away when it covers everything.</summary>
+    private protected void SetCoverage(Cinder.Core.Evidence.ScanCompleteness? coverage)
+    {
+        Coverage = coverage ?? new();
+        CoverageNotice = Coverage.IsComplete ? null : Coverage.Describe();
+    }
+
     /// <summary>Called each time this tool is brought on screen.</summary>
     protected virtual void OnSelected()
     {
@@ -319,9 +339,12 @@ public sealed record ParseResult(
 /// notification. A 200,000-row journal added one row at a time raises 200,000 change events on
 /// the UI thread; this raises one.
 /// </summary>
-internal sealed class RowCollection : ObservableCollection<object>
+internal sealed class RowCollection : BulkCollection<object>;
+
+/// <inheritdoc cref="RowCollection"/>
+internal class BulkCollection<T> : ObservableCollection<T>
 {
-    public void ReplaceAll(IEnumerable<object> items)
+    public void ReplaceAll(IEnumerable<T> items)
     {
         CheckReentrancy();
         Items.Clear();

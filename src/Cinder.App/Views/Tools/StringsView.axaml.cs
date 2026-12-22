@@ -26,7 +26,7 @@ public partial class StringsView : UserControl
             return;
         }
         var window = this.FindAncestorOfType<Avalonia.Controls.Window>();
-        if (window?.DataContext is MainWindowViewModel mvm)
+        if (window?.DataContext is MainWindowViewModel mvm && tool.CanShowInHex())
         {
             mvm.JumpToOffset(tool.Path, hit.Offset);
         }
