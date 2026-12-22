@@ -237,7 +237,7 @@ def _shape_dlllist(rows: list[dict[str, Any]], pid: Any = None) -> list[dict[str
             "path": _str(r.get("Path")) or "",
             "base": _str(r.get("Base")),
             "size": _int(r.get("Size")),
-            "signed": False,  # vol3 doesn't validate signing here
+            "signed": None,  # not checked: vol3 does not validate signatures
         })
     return out
 

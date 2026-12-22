@@ -262,7 +262,7 @@ public sealed class VolatilitySidecarTests
                               "remote_port": null, "state": "LISTENING", "created_at": null}]}
                 """,
             "dlllist" => """
-                {"entries": [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "140715000000000", "size": null, "signed": false},
+                {"entries": [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "140715000000000", "size": null, "signed": null},
                              {"pid": 4, "name": "big.dll", "path": "C:\\big.dll", "base": "4096", "size": 6000000000, "signed": false}]}
                 """,
             "malfind" => """

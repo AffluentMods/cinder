@@ -107,7 +107,7 @@ public sealed class VolatilitySidecar
                 Path: Str(r["path"]),
                 BaseAddress: SidecarJson.String(r["base"]),
                 Size: SidecarJson.Int64(r["size"]),
-                IsSigned: SidecarJson.Boolean(r["signed"]) ?? false);
+                IsSigned: SidecarJson.Boolean(r["signed"]));
         }
     }
 

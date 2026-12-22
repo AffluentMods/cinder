@@ -142,7 +142,7 @@ def test_dlllist_netscan_cmdline_shapes_tolerate_absent_values() -> None:
         {"PID": 4, "Name": "ntdll.dll", "Path": NotAvailableValue(), "Base": Hex(4096), "Size": UnreadableValue()},
         {"PID": 8, "Name": "x.dll", "Path": "C:\\x.dll", "Base": Hex(8192), "Size": 10},
     ], pid="4")
-    assert dlls == [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "4096", "size": None, "signed": False}]
+    assert dlls == [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "4096", "size": None, "signed": None}]
     net = vw._shape_netscan([{"PID": NotAvailableValue(), "Proto": "TCPv4", "LocalAddr": "0.0.0.0", "LocalPort": 445,
                               "ForeignAddr": "*", "ForeignPort": NotApplicableValue(), "State": "LISTENING",
                               "Created": NotApplicableValue()}])
