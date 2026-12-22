@@ -1,4 +1,4 @@
-# cinder-ram-windows — Cinder RAM Acquisition Driver (Windows)
+# cinder-ram-windows: Cinder RAM Acquisition Driver (Windows)
 
 Live RAM acquisition kernel driver for Windows 10/11. Maps `\Device\PhysicalMemory` (or
 uses `MmMapIoSpaceEx` on the boot pool), reads in `PAGE_SIZE` blocks, and streams them up to
@@ -7,19 +7,19 @@ that volatility3 can ingest.
 
 ## Status
 
-**SOURCE-ONLY — same signing chain as cinder-wb-windows applies.**
+**A plan. There is no source yet.** It would need the same signing chain as cinder-wb-windows.
 
-This driver depends on:
+The driver would depend on:
 - WDK 10+
 - Microsoft attestation signing (free) for unattended deployments
 - HVCI compatibility — no PsCreateSystemThread on imported sections, no large allocations on
   paged pool below high IRQL
 - `dbghelp.dll` redistributable for converting dumped pages into a `.dmp`
 
-Until signing infra is set up, Cinder shells out to `winpmem.exe` (Velocidex) when present
-on PATH; that's the path documented in `LIMITATIONS.md → ram-acquisition-windows`.
+Cinder does not capture memory, and it does not run WinPmem either. Capture with WinPmem
+yourself and open the dump in the Memory tool.
 
-## Architecture
+## Architecture (planned)
 
 - Loads as a non-PnP kernel-mode service
 - Exposes `\\.\CinderRamCapture` device, accepts IOCTLs:

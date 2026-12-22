@@ -156,8 +156,14 @@ public sealed class EwfReaderTests
 
         using var reader = new EwfReader(new MemoryStream(container));
         long last = 0;
-        await reader.VerifyAsync(new Progress<long>(b => last = Math.Max(last, b)));
-        last.Should().BeGreaterThan(0);
+        await reader.VerifyAsync(new Direct(b => last = Math.Max(last, b)));
+        last.Should().Be(media.Length);
+    }
+
+    /// <summary>Reports on the calling thread. <see cref="Progress{T}"/> posts, and can arrive after the assertion.</summary>
+    private sealed class Direct(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
     }
 
     // ------------------------------------------------------------ damaged input ----

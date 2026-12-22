@@ -23,6 +23,7 @@ public static class Program
 
     public static IReadOnlyList<CliCommand> Commands { get; } =
     [
+        .. ImageCommand.Commands,
         .. CaseCommand.Commands,
         CustodyVerifyCommand.Command,
         ReportCommand.Command,
@@ -97,6 +98,7 @@ public static class Program
         {
             context.Error.WriteLine($"cinder: {command.Verb}: {ex.Message}");
             context.Error.WriteLine($"usage: cinder-cli {command.Verb} {command.Usage}");
+            context.Error.WriteLine($"Run \"cinder-cli {command.Verb} --help\" for more.");
             return ExitUsage;
         }
         catch (OperationCanceledException)
@@ -121,7 +123,7 @@ public static class Program
         foreach (var c in Commands)
         {
             output.WriteLine($"  {c.Verb} {c.Usage}");
-            output.WriteLine($"      {c.Summary}");
+            output.WriteLine($"      {c.Summary.ReplaceLineEndings("\n").Replace("\n", Environment.NewLine + "      ")}");
         }
         output.WriteLine();
         output.WriteLine("  --help, --version");

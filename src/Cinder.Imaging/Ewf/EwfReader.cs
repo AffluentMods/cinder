@@ -9,12 +9,18 @@ namespace Cinder.Imaging.Ewf;
 /// In-process reader for the EnCase / FTK EWF (Expert Witness Format) container.
 ///
 /// Handles both single-segment .E01 captures and multi-segment chains
-/// (.E01 + .E02 + .E03 + … + .E99 + .EAA + .EAB + … up to .EZZ — the EnCase
-/// segment-naming convention). Each segment parses its own EVF magic + section
-/// chain (header2 / volume / table / sectors / done); chunk-offset tables from
-/// every segment are concatenated, with per-chunk segment ownership tracked so
-/// reads route to the correct backing file. Per-chunk on-demand decompression
-/// uses ZLib (RFC 1950) via <see cref="ZLibStream"/>.
+/// (.E01 to .E99, then .EAA to .EZZ, .FAA and on to .ZZZ: the EnCase segment-naming
+/// convention). Each segment parses its own EVF magic + section chain (header2 /
+/// volume / sectors / table / table2 / done). Only the place of each chunk table is kept;
+/// its entries are read when a chunk it covers is needed, so the size of the image does not
+/// decide how much memory opening it takes. Per-chunk on-demand decompression uses ZLib
+/// (RFC 1950) via <see cref="ZLibStream"/>.
+///
+/// <para><b>Checksums.</b> The format puts an Adler-32 on every section descriptor, table,
+/// digest and stored chunk, and writes each chunk table twice. All of them are checked: a chunk
+/// whose checksum is wrong counts as damaged, a damaged table is replaced by its second copy,
+/// and what was wrong is listed in <see cref="StructureWarnings"/>. A field left at zero means
+/// the writer recorded no checksum there.</para>
 ///
 /// <para><b>Hostile input.</b> Every length, count and offset in an EWF container is
 /// attacker-controlled — the whole point of the tool is to open images of unknown
@@ -27,7 +33,9 @@ namespace Cinder.Imaging.Ewf;
 /// <para><b>Damaged chunks.</b> A chunk that fails to decompress is zero-filled to its
 /// declared length and recorded in <see cref="DamagedChunks"/> rather than shortening the
 /// stream. Silently returning fewer bytes would present a truncated image to the hasher
-/// and the carver as if it were complete — see <see cref="EwfStream"/>.</para>
+/// and the carver as if it were complete; see <see cref="EwfStream"/>. A chunk that decodes but
+/// does not match its own checksum is returned as it stands, because most of its bytes are
+/// still evidence, and is recorded as damaged all the same.</para>
 ///
 /// Reference: ASR Data's "Expert Witness Compression Format Specification v0.1.5"
 /// and the libewf source.
@@ -52,11 +60,22 @@ public sealed class EwfReader : IDisposable
     private const long MaxSectionDataBytes = 64L * 1024 * 1024;
 
     /// <summary>
-    /// Ceiling on chunks across the whole chain. Each chunk costs 12 bytes of index, so this
-    /// bounds the index at ~800 MB. At the usual 32 KiB chunk size it admits a ~2 TB image;
-    /// larger images need the streaming index tracked in ROADMAP Phase 2.
+    /// Ceiling on chunks across the whole chain: chunk numbers are 32-bit throughout. At the
+    /// usual 32 KiB chunk that is 64 TiB, and the writer uses larger chunks beyond it.
     /// </summary>
-    private const int MaxTotalChunks = 1 << 26;
+    private const long MaxTotalChunks = int.MaxValue;
+
+    /// <summary>
+    /// Table entries checked against the file size while opening. Past this the check happens
+    /// when a table is first used, so that opening a very large image stays quick.
+    /// </summary>
+    private const long EagerEntryLimit = 1 << 22;
+
+    /// <summary>Decoded tables kept in memory at a time.</summary>
+    private const int CachedTables = 8;
+
+    /// <summary>Structure warnings kept; a wholly corrupt image must not grow the list without limit.</summary>
+    private const int MaxWarnings = 1000;
 
     /// <summary>Ceiling on the decompressed size of a header string. Bounds a zlib bomb.</summary>
     private const int MaxHeaderStringBytes = 8 * 1024 * 1024;
@@ -84,7 +103,28 @@ public sealed class EwfReader : IDisposable
     private readonly bool _ownsStreams;
     private readonly List<int> _damagedChunks = [];
     private readonly List<string> _ignoredSegments = [];
+    private readonly List<string> _warnings = [];
+    private readonly List<ChunkTable> _tables = [];
+    private readonly List<(ChunkTable Table, uint[] Entries)> _tableCache = [];
+    private readonly List<(long FirstSector, long Count)> _recordedBadSectors = [];
+    private long _chunkTotal;
+    private long _entriesChecked;
     private byte[]? _setIdentifier;
+
+    /// <summary>Where one chunk table sits. <see cref="Second"/> is the format's own backup copy (<c>table2</c>).</summary>
+    private sealed class ChunkTable
+    {
+        public required int Segment { get; init; }
+        public required long EntriesAt { get; init; }
+        public required int Count { get; init; }
+        public required long BaseOffset { get; init; }
+        public required bool HasChecksum { get; init; }
+
+        /// <summary>End of the chunk data this table describes; bounds its last chunk.</summary>
+        public required long DataEnd { get; init; }
+        public long FirstChunk { get; set; }
+        public ChunkTable? Second { get; set; }
+    }
 
     /// <summary>How a segment's section chain ended, or why the segment was not taken.</summary>
     private enum SegmentEnd { Continues, Done, Foreign }
@@ -118,25 +158,40 @@ public sealed class EwfReader : IDisposable
     public bool EndsWithDone { get; private set; }
 
     /// <summary>
-    /// Chunks that failed to decompress and were zero-filled, in the order they were first
-    /// read. Populated lazily by <see cref="ReadChunk"/>; empty until the media is read.
+    /// Structural damage found so far that did not stop the image from opening: section
+    /// descriptors, tables or digests whose checksum is wrong, and tables read from their second
+    /// copy. Grows while the media is read, because tables are read on demand. Empty for a sound
+    /// container.
+    /// </summary>
+    public IReadOnlyList<string> StructureWarnings => _warnings;
+
+    /// <summary>
+    /// Sectors the acquisition itself could not read (the <c>error2</c> section), as first
+    /// sector and count. The media holds filler there, whatever the hashes say.
+    /// </summary>
+    public IReadOnlyList<(long FirstSector, long Count)> RecordedBadSectors => _recordedBadSectors;
+
+    /// <summary>
+    /// Chunks that failed to decompress and were zero-filled, or that do not match their own
+    /// checksum, in the order they were first read. Populated lazily by <see cref="ReadChunk"/>; empty until the media is read.
     /// A non-empty list means the image is damaged and any hash over it will not match the
     /// acquisition hash.
     /// </summary>
     public IReadOnlyList<int> DamagedChunks => _damagedChunks;
 
-    /// <summary>Per-chunk segment index (0-based) into <see cref="_segments"/>.</summary>
-    internal int[] ChunkSegment { get; private set; } = [];
-
-    /// <summary>Per-chunk physical offset (within its segment). Bit 63 set ⇒ compressed.</summary>
-    internal long[] ChunkOffsets { get; private set; } = [];
-
     /// <summary>
-    /// Chunks actually present in the concatenated chunk tables. This is the authority for
-    /// what can be read; <see cref="NumberOfChunks"/> is only what the volume section claims,
-    /// and a malformed container can disagree.
+    /// Chunks actually present in the chunk tables. This is the authority for what can be
+    /// read; <see cref="NumberOfChunks"/> is only what the volume section claims, and a
+    /// malformed container can disagree.
     /// </summary>
-    internal int ChunkCount => ChunkOffsets.Length;
+    internal int ChunkCount => (int)_chunkTotal;
+
+    /// <summary>A chunk's physical offset within its segment and whether it is stored compressed.</summary>
+    internal (long Offset, bool Compressed) ChunkLocation(int chunkIndex)
+    {
+        var (_, offset, compressed, _) = Locate(chunkIndex);
+        return (offset, compressed);
+    }
 
     /// <summary>
     /// Single-stream constructor (used by tests / smoke tools). Treats the stream as the
@@ -195,60 +250,44 @@ public sealed class EwfReader : IDisposable
     }
 
     /// <summary>
-    /// Walks the directory containing <paramref name="firstSegmentPath"/> and gathers every
-    /// sibling segment in EnCase naming order: <c>.E02 … .E99</c>, then <c>.EAA … .EZZ</c>
-    /// for chains longer than 99 segments. The walk stops at the first gap — a chain with a
-    /// hole is truncated rather than silently stitched across the missing segment, so the
-    /// caller sees a short media size instead of misaligned data.
+    /// Gathers every sibling segment of <paramref name="firstSegmentPath"/> in EnCase naming
+    /// order: <c>.E02</c> to <c>.E99</c>, then <c>.EAA</c> to <c>.EZZ</c>, <c>.FAA</c> and on to
+    /// <c>.ZZZ</c>. The walk stops at the first gap: a chain with a hole is truncated rather than
+    /// silently stitched across the missing segment, so the caller sees a short media size
+    /// instead of misaligned data. A first segment that still carries the <c>.partial</c> name of
+    /// an unfinished acquisition finds its siblings under theirs.
     /// </summary>
     public static IReadOnlyList<string> DiscoverSegments(string firstSegmentPath)
     {
         var first = Path.GetFullPath(firstSegmentPath);
-        var dir = Path.GetDirectoryName(first) ?? ".";
-        var ext = Path.GetExtension(first);
-        if (ext.Length < 4)
+        var suffix = first.EndsWith(InProcessImager.PartialSuffix, StringComparison.OrdinalIgnoreCase)
+            ? first[^InProcessImager.PartialSuffix.Length..]
+            : "";
+        var named = first[..^suffix.Length];
+        if (!EwfWriter.IsFirstSegmentName(named))
         {
             return [first];
         }
 
-        var stem = Path.GetFileNameWithoutExtension(first);
-        var letter = ext[1];           // 'E' for .E01, 'L' for .L01, etc.
         var found = new List<string> { first };
-
-        for (int n = 2; n <= 99; n++)
+        var stem = Path.Combine(Path.GetDirectoryName(named) ?? ".", Path.GetFileNameWithoutExtension(named));
+        for (int n = 2; n <= EwfWriter.LastSegmentFor(Path.GetExtension(named)[1]); n++)
         {
-            var candidate = Path.Combine(dir, stem + "." + letter + n.ToString("D2", CultureInfo.InvariantCulture));
-            if (!File.Exists(candidate))
+            // Names differ only in case between tools, which matters on a case-sensitive disk.
+            var ext = Path.GetExtension(EwfWriter.SegmentPath(named, n));
+            string[] spellings = [ext, ext.ToUpperInvariant(), ext.ToLowerInvariant(), ext[..2] + ext[2..].ToUpperInvariant()];
+            var match = spellings.Distinct().Select(e => stem + e + suffix).FirstOrDefault(File.Exists);
+            if (match is null)
             {
-                return found;
+                break;
             }
-            found.Add(candidate);
+            found.Add(match);
         }
-
-        // Letter-suffix segments .xAA … .xZZ continue a chain that filled all 99 numeric
-        // slots. Only reachable when the numeric run completed, so a stray .EAA next to a
-        // two-segment chain is not appended.
-        for (char a = 'A'; a <= 'Z'; a++)
-        {
-            for (char b = 'A'; b <= 'Z'; b++)
-            {
-                var candidate = Path.Combine(dir, stem + "." + letter + a + b);
-                if (!File.Exists(candidate))
-                {
-                    return found;
-                }
-                found.Add(candidate);
-            }
-        }
-
         return found;
     }
 
     private void ParseAllSegments()
     {
-        var globalChunkSeg = new List<int>();
-        var globalChunkOff = new List<long>();
-
         // Segment files are found by name, and a name proves nothing: the files after the
         // real last segment may be left over from an earlier image. The chain therefore ends
         // where the format says it ends (`done`), and a file that identifies itself as some
@@ -257,7 +296,7 @@ public sealed class EwfReader : IDisposable
         string? stopReason = null;
         for (int segIx = 0; segIx < _segments.Count; segIx++)
         {
-            var end = ParseSegment(segIx, globalChunkSeg, globalChunkOff, out var foreignReason);
+            var end = ParseSegment(segIx, out var foreignReason);
             if (end == SegmentEnd.Foreign)
             {
                 stopReason = foreignReason;
@@ -286,16 +325,36 @@ public sealed class EwfReader : IDisposable
         {
             throw new InvalidDataException("EWF: no usable volume section found in any segment.");
         }
-        if (globalChunkOff.Count == 0)
+        if (_chunkTotal == 0)
         {
             throw new InvalidDataException("EWF: no table section found in any segment.");
         }
-
-        ChunkSegment = [.. globalChunkSeg];
-        ChunkOffsets = [.. globalChunkOff];
+        if (NumberOfSectors == 0)
+        {
+            // An acquisition tool that died before its last step leaves the count at zero, with
+            // all of the data in place. Reading that as an image of nothing would lose it.
+            var last = ChunkCount - 1;
+            NumberOfSectors = (ulong)((long)last * SectorsPerChunk + (MeasureChunk(last) + BytesPerSector - 1) / BytesPerSector);
+            Warn($"the volume section gives a size of 0 sectors; the size was worked out from the {_chunkTotal:N0} chunks that are present");
+        }
     }
 
-    private SegmentEnd ParseSegment(int segIx, List<int> globalChunkSeg, List<long> globalChunkOff, out string? foreignReason)
+    private void Warn(string text)
+    {
+        if (_warnings.Count < MaxWarnings && !_warnings.Contains(text))
+        {
+            _warnings.Add(text);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="data"/> matches the Adler-32 recorded for it. A recorded value of
+    /// zero means there is none: Adler-32 is never zero for real data.
+    /// </summary>
+    private static bool ChecksumOk(ReadOnlySpan<byte> data, uint recorded) =>
+        recorded == 0 || EwfWriter.Adler32(data) == recorded;
+
+    private SegmentEnd ParseSegment(int segIx, out string? foreignReason)
     {
         foreignReason = null;
         var file = _segments[segIx];
@@ -323,8 +382,12 @@ public sealed class EwfReader : IDisposable
         string? segMd5 = null, segSha1 = null, segCaseDescription = null;
 
         long pos = SegmentHeaderLength;
-        var segTables = new List<List<long>>();
-        var segTableBases = new List<long>();
+        var segTables = new List<ChunkTable>();
+        var segBad = new List<(long, long)>();
+        // A table that cannot be used, until it is known whether its second copy can.
+        InvalidDataException? brokenTable = null;
+        ChunkTable? previousTable = null;
+        long sectorsEnd = 0;
 
         // The chain is required to move strictly forward. Without that a container whose
         // sections point at each other (or at themselves) would loop here forever.
@@ -350,6 +413,14 @@ public sealed class EwfReader : IDisposable
             var type = ReadCString(hdr.AsSpan(0, 16));
             var next = BitConverter.ToInt64(hdr, 16);
             var size = BitConverter.ToInt64(hdr, 24);
+            if (!ChecksumOk(hdr.AsSpan(0, 72), BitConverter.ToUInt32(hdr, 72)))
+            {
+                Warn($"segment {segIx + 1}: the descriptor of section '{type}' at offset {pos:N0} does not match its checksum");
+            }
+            if (type != "table2" && brokenTable is not null)
+            {
+                throw brokenTable;
+            }
 
             // `next` and `done` end a segment and carry no payload. They are recognised before
             // the size is looked at because EnCase writes their section size as 0 rather than
@@ -403,28 +474,100 @@ public sealed class EwfReader : IDisposable
                     if (type != "data" && BytesPerSector == 0 && dataLen >= 32)
                     {
                         ParseVolume(ReadAt(file, dataStart, 32), segIx);
+                        if (dataLen >= GeometrySectionLength)
+                        {
+                            var whole = ReadAt(file, dataStart, GeometrySectionLength);
+                            if (!ChecksumOk(whole.AsSpan(0, GeometrySectionLength - 4), BitConverter.ToUInt32(whole, GeometrySectionLength - 4)))
+                            {
+                                Warn("the volume section, which gives the size of the media, does not match its checksum");
+                            }
+                        }
                     }
                     break;
 
+                case "sectors":
+                    sectorsEnd = dataStart + dataLen;
+                    break;
+
                 case "table":
+                    previousTable = null;
                     if (dataLen >= 24)
                     {
-                        segEntryTotal += ParseTable(file, dataStart, dataLen, segIx, segTables, segTableBases,
-                            segEntryTotal, globalChunkOff.Count, fileLength);
+                        try
+                        {
+                            previousTable = ParseTable(file, dataStart, dataLen, segIx, sectorsEnd, segEntryTotal, fileLength);
+                            segTables.Add(previousTable);
+                            segEntryTotal += previousTable.Count;
+                        }
+                        catch (InvalidDataException ex)
+                        {
+                            brokenTable = ex;
+                        }
+                    }
+                    break;
+
+                case "table2":
+                    if (dataLen >= 24)
+                    {
+                        try
+                        {
+                            // The copy does not count towards the segment's entries unless it
+                            // stands in for the original.
+                            var second = ParseTable(file, dataStart, dataLen, segIx, sectorsEnd,
+                                segEntryTotal - (previousTable?.Count ?? 0), fileLength);
+                            if (previousTable is null)
+                            {
+                                Warn($"segment {segIx + 1}: a chunk table is damaged and its second copy at offset {pos:N0} was used");
+                                segTables.Add(second);
+                                segEntryTotal += second.Count;
+                            }
+                            else if (previousTable.Count == second.Count)
+                            {
+                                previousTable.Second = second;
+                            }
+                            else
+                            {
+                                Warn($"segment {segIx + 1}: the two copies of the chunk table at offset {pos:N0} differ in length");
+                            }
+                            brokenTable = null;
+                        }
+                        catch (InvalidDataException) when (previousTable is not null)
+                        {
+                            Warn($"segment {segIx + 1}: the second copy of a chunk table at offset {pos:N0} is damaged; the first is in use");
+                        }
+                        previousTable = null;
+                    }
+                    break;
+
+                case "error2":
+                    if (dataLen >= 520)
+                    {
+                        ParseErrors(file, dataStart, dataLen, segIx, segBad);
                     }
                     break;
 
                 case "hash":
                     if (dataLen >= 16)
                     {
-                        segMd5 ??= HexUnlessZero(ReadAt(file, dataStart, 16));
+                        var h = ReadAt(file, dataStart, (int)Math.Min(dataLen, 36));
+                        if (h.Length == 36 && !ChecksumOk(h.AsSpan(0, 32), BitConverter.ToUInt32(h, 32)))
+                        {
+                            Warn("the section holding the recorded MD5 does not match its checksum and was not used");
+                            break;
+                        }
+                        segMd5 ??= HexUnlessZero(h.AsSpan(0, 16));
                     }
                     break;
 
                 case "digest":
                     if (dataLen >= 36)
                     {
-                        var h = ReadAt(file, dataStart, 36);
+                        var h = ReadAt(file, dataStart, (int)Math.Min(dataLen, 80));
+                        if (h.Length == 80 && !ChecksumOk(h.AsSpan(0, 76), BitConverter.ToUInt32(h, 76)))
+                        {
+                            Warn("the section holding the recorded MD5 and SHA-1 does not match its checksum and was not used");
+                            break;
+                        }
                         segMd5 ??= HexUnlessZero(h.AsSpan(0, 16));
                         segSha1 ??= HexUnlessZero(h.AsSpan(16, 20));
                     }
@@ -440,48 +583,120 @@ public sealed class EwfReader : IDisposable
             if (next < pos)
             {
                 throw new InvalidDataException(
-                    $"EWF: segment #{segIx} section chain moves backwards ({pos} → {next}).");
+                    $"EWF: segment #{segIx} section chain moves backwards ({pos} to {next}).");
             }
             pos = next;
         }
 
     SegmentDone:
+        if (brokenTable is not null)
+        {
+            throw brokenTable;
+        }
         CaseDescription ??= segCaseDescription;
         RecordedMd5 ??= segMd5;
         RecordedSha1 ??= segSha1;
+        _recordedBadSectors.AddRange(segBad);
 
-        for (int t = 0; t < segTables.Count; t++)
+        foreach (var table in segTables)
         {
-            var entries = segTables[t];
-            var baseOff = segTableBases[t];
-
-            if (globalChunkOff.Count + entries.Count > MaxTotalChunks)
+            table.FirstChunk = _chunkTotal;
+            _chunkTotal += table.Count;
+            _tables.Add(table);
+            if (_entriesChecked >= EagerEntryLimit)
             {
-                throw new InvalidDataException(
-                    $"EWF: chunk table exceeds the {MaxTotalChunks:N0}-chunk ceiling.");
+                continue;
             }
-
-            foreach (var rawOff in entries)
+            _entriesChecked += table.Count;
+            foreach (var raw in LoadTable(table))
             {
-                bool compressed = (rawOff & 0x80000000L) != 0;
-                long phys = (rawOff & 0x7FFFFFFFL) + baseOff;
-
-                // Offsets are used verbatim as stream positions later; reject the ones that
-                // could not possibly address data in this segment.
+                // Offsets become stream positions later; reject the ones that could not
+                // possibly address data in this segment.
+                var phys = (raw & 0x7FFF_FFFFL) + table.BaseOffset;
                 if (phys < 0 || phys >= fileLength)
                 {
                     throw new InvalidDataException(
                         $"EWF: segment #{segIx} chunk offset {phys} lies outside the file ({fileLength} bytes).");
                 }
-
-                long encoded = compressed
-                    ? phys | unchecked((long)0x8000_0000_0000_0000)
-                    : phys;
-                globalChunkSeg.Add(segIx);
-                globalChunkOff.Add(encoded);
             }
         }
         return end;
+    }
+
+    /// <summary>
+    /// A table's entries, from memory or from the file. Each copy carries a checksum over its
+    /// entries; when the first copy fails its own, the second is used if it passes.
+    /// </summary>
+    private uint[] LoadTable(ChunkTable table)
+    {
+        for (int i = 0; i < _tableCache.Count; i++)
+        {
+            if (ReferenceEquals(_tableCache[i].Table, table))
+            {
+                var hit = _tableCache[i];
+                if (i > 0)
+                {
+                    _tableCache.RemoveAt(i);
+                    _tableCache.Insert(0, hit);
+                }
+                return hit.Entries;
+            }
+        }
+
+        var entries = ReadEntries(table, out var ok);
+        if (!ok)
+        {
+            var second = table.Second is null ? null : ReadEntries(table.Second, out ok);
+            if (ok)
+            {
+                entries = second!;
+                Warn($"segment {table.Segment + 1}: the chunk table at offset {table.EntriesAt:N0} does not match its checksum; its second copy was used");
+            }
+            else
+            {
+                Warn($"segment {table.Segment + 1}: the chunk table at offset {table.EntriesAt:N0} does not match its checksum and has no sound second copy; chunks may be misplaced");
+            }
+        }
+        _tableCache.Insert(0, (table, entries));
+        if (_tableCache.Count > CachedTables)
+        {
+            _tableCache.RemoveAt(_tableCache.Count - 1);
+        }
+        return entries;
+    }
+
+    private uint[] ReadEntries(ChunkTable table, out bool ok)
+    {
+        var length = checked(table.Count * 4);
+        var raw = ReadAt(_segments[table.Segment], table.EntriesAt, length + (table.HasChecksum ? 4 : 0));
+        ok = !table.HasChecksum || ChecksumOk(raw.AsSpan(0, length), BitConverter.ToUInt32(raw, length));
+        var entries = new uint[table.Count];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            entries[i] = BitConverter.ToUInt32(raw, i * 4);
+        }
+        return entries;
+    }
+
+    /// <summary>Reads the list of sectors the acquisition could not read. It is a note about the evidence, so a broken one is reported, not fatal.</summary>
+    private void ParseErrors(Stream file, long dataStart, long dataLen, int segIx, List<(long, long)> into)
+    {
+        var count = BitConverter.ToUInt32(ReadAt(file, dataStart, 4), 0);
+        var needed = 520 + (long)count * 8;
+        if (needed > dataLen)
+        {
+            Warn($"segment {segIx + 1}: the list of unreadable sectors declares {count:N0} entries, more than its section holds, and was not used");
+            return;
+        }
+        var raw = ReadAt(file, dataStart + 520, checked((int)(count * 8L)));
+        if (dataLen >= needed + 4 && !ChecksumOk(raw, BitConverter.ToUInt32(ReadAt(file, dataStart + needed, 4), 0)))
+        {
+            Warn($"segment {segIx + 1}: the list of unreadable sectors does not match its checksum");
+        }
+        for (int i = 0; i < count; i++)
+        {
+            into.Add((BitConverter.ToUInt32(raw, i * 8), BitConverter.ToUInt32(raw, i * 8 + 4)));
+        }
     }
 
     /// <summary>
@@ -524,7 +739,7 @@ public sealed class EwfReader : IDisposable
 
     /// <summary>Sections the parser reads into memory, and therefore bounds.</summary>
     private static bool IsMetadataSection(string type) =>
-        type is "header" or "header2" or "volume" or "disk" or "table" or "hash" or "digest";
+        type is "header" or "header2" or "volume" or "disk" or "table" or "table2" or "hash" or "digest" or "error2";
 
     /// <summary>
     /// Hex of a recorded digest, or null when the field is all zero. Writers that compute only
@@ -576,27 +791,28 @@ public sealed class EwfReader : IDisposable
     }
 
     /// <summary>
-    /// Reads one table section and returns how many entries it added.
+    /// Reads the head of one table section and returns where its entries are.
     ///
-    /// <para>Both limits are enforced here, before anything is allocated, because nothing in
+    /// <para>The limits are enforced here, before anything is allocated, because nothing in
     /// the section chain stops table sections from overlapping: a file a few megabytes long can
     /// declare thousands of tables that each claim the rest of the file. Every entry occupies
     /// four bytes of its segment, so the tables of one segment (<paramref name="segmentEntries"/>
-    /// so far) can never legitimately hold more entries than a quarter of the segment's length;
-    /// and the chain as a whole (<paramref name="earlierSegmentEntries"/> from the segments
-    /// before this one) stays under <see cref="MaxTotalChunks"/>.</para>
+    /// so far) can never legitimately hold more entries than a quarter of the segment's
+    /// length.</para>
     /// </summary>
-    private static long ParseTable(Stream file, long dataStart, long dataLen, int segIx,
-        List<List<long>> segTables, List<long> segTableBases, long segmentEntries, long earlierSegmentEntries, long segmentLength)
+    private ChunkTable ParseTable(Stream file, long dataStart, long dataLen, int segIx, long sectorsEnd, long segmentEntries, long segmentLength)
     {
-        var entriesSoFar = segmentEntries + earlierSegmentEntries;
         var head = ReadAt(file, dataStart, 24);
         var entryCount = BitConverter.ToUInt32(head, 0);
         var tableBase = BitConverter.ToUInt64(head, 8);
+        if (!ChecksumOk(head.AsSpan(0, 20), BitConverter.ToUInt32(head, 20)))
+        {
+            throw new InvalidDataException($"EWF: segment #{segIx} table header at offset {dataStart} does not match its checksum.");
+        }
 
         // The declared entry count must fit the section that declared it. Without this check a
         // container claiming four billion entries either allocates 32 GB or walks off the end
-        // of the section — the classic malformed-evidence crash.
+        // of the section, the classic malformed-evidence crash.
         var needed = 24L + (long)entryCount * 4;
         if (needed > dataLen)
         {
@@ -608,28 +824,64 @@ public sealed class EwfReader : IDisposable
             throw new InvalidDataException(
                 $"EWF: segment #{segIx} tables declare {segmentEntries + entryCount:N0} entries between them, more than a {segmentLength:N0}-byte segment can hold. The table sections overlap.");
         }
-        if (entriesSoFar + entryCount > MaxTotalChunks)
+        var total = _chunkTotal + segmentEntries + entryCount;
+        if (total > MaxTotalChunks)
         {
             throw new InvalidDataException(
-                $"EWF: segment #{segIx} table brings the chain to {entriesSoFar + entryCount:N0} entries, above the {MaxTotalChunks:N0}-chunk ceiling.");
+                $"EWF: segment #{segIx} table brings the chain to {total:N0} entries, above the {MaxTotalChunks:N0}-chunk ceiling.");
         }
-        if (tableBase > long.MaxValue)
+        if (tableBase > long.MaxValue - 0x8000_0000UL)
         {
             throw new InvalidDataException($"EWF: segment #{segIx} table declares an out-of-range base offset.");
         }
-
-        var raw = ReadAt(file, dataStart + 24, checked((int)(entryCount * 4L)));
-        var entries = new List<long>((int)entryCount);
-        for (int i = 0; i < entryCount; i++)
+        return new ChunkTable
         {
-            entries.Add(BitConverter.ToUInt32(raw, i * 4));
-        }
-        segTables.Add(entries);
-        segTableBases.Add((long)tableBase);
-        return entryCount;
+            Segment = segIx,
+            EntriesAt = dataStart + 24,
+            Count = (int)entryCount,
+            BaseOffset = (long)tableBase,
+            // Exactly entries plus checksum. The older SMART layout keeps chunk data behind the
+            // entries instead, and has no checksum there to look at.
+            HasChecksum = dataLen == needed + 4,
+            DataEnd = sectorsEnd > 0 && sectorsEnd <= dataStart ? sectorsEnd : segmentLength,
+        };
     }
 
     public Stream OpenStream() => new EwfStream(this);
+
+    /// <summary>Finds a chunk: its table, its offset in the segment, how it is stored, and how many bytes it can occupy.</summary>
+    private (ChunkTable Table, long Offset, bool Compressed, long Extent) Locate(int chunkIndex)
+    {
+        int lo = 0, hi = _tables.Count - 1;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (_tables[mid].FirstChunk <= chunkIndex)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        var table = _tables[lo];
+        var entries = LoadTable(table);
+        var index = (int)(chunkIndex - table.FirstChunk);
+        var offset = (entries[index] & 0x7FFF_FFFFL) + table.BaseOffset;
+
+        // The chunk ends where the next one of the same table starts, or with the chunk data.
+        var end = offset < table.DataEnd ? table.DataEnd : _segments[table.Segment].Length;
+        if (index + 1 < entries.Length)
+        {
+            var next = (entries[index + 1] & 0x7FFF_FFFFL) + table.BaseOffset;
+            if (next > offset)
+            {
+                end = Math.Min(end, next);
+            }
+        }
+        return (table, offset, (entries[index] & 0x8000_0000u) != 0, Math.Max(0, end - offset));
+    }
 
     /// <summary>
     /// Decodes one chunk. Always returns exactly the chunk's logical length: a chunk that
@@ -640,64 +892,48 @@ public sealed class EwfReader : IDisposable
     /// </summary>
     internal byte[] ReadChunk(int chunkIndex)
     {
-        if ((uint)chunkIndex >= (uint)ChunkOffsets.Length)
-        {
-            throw new ArgumentOutOfRangeException(nameof(chunkIndex));
-        }
-
-        long raw = ChunkOffsets[chunkIndex];
-        bool compressed = (raw & unchecked((long)0x8000_0000_0000_0000)) != 0;
-        long phys = raw & 0x7FFFFFFFFFFFFFFFL;
-        int segIx = ChunkSegment[chunkIndex];
-        var file = _segments[segIx];
+        ArgumentOutOfRangeException.ThrowIfNegative(chunkIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(chunkIndex, ChunkCount);
 
         var chunkBytes = LogicalChunkLength(chunkIndex);
         if (chunkBytes <= 0)
         {
             return [];
         }
-
+        var (table, phys, compressed, extent) = Locate(chunkIndex);
+        var file = _segments[table.Segment];
         if (phys < 0 || phys >= file.Length)
         {
             return Damaged(chunkIndex, chunkBytes);
         }
 
         var buf = new byte[chunkBytes];
-        file.Position = phys;
-
         if (!compressed)
         {
-            // A stored chunk is raw bytes. A short read means the segment is truncated.
+            // A stored chunk is raw bytes followed by their Adler-32. A short read means the
+            // segment is truncated.
+            file.Position = phys;
             var filled = ReadUpTo(file, buf);
             if (filled < buf.Length)
             {
                 Array.Clear(buf, filled, buf.Length - filled);
                 RecordDamage(chunkIndex);
             }
+            else if (extent >= chunkBytes + 4)
+            {
+                var recorded = new byte[4];
+                if (ReadUpTo(file, recorded) < 4 || !ChecksumOk(buf, BitConverter.ToUInt32(recorded)))
+                {
+                    RecordDamage(chunkIndex);
+                }
+            }
             return buf;
         }
 
         try
         {
-            // Bound the deflate stream to this chunk's physical extent so a corrupt chunk
-            // can't consume the following chunk's bytes as if they were its own.
-            using var slice = new BoundedStream(file, phys, PhysicalChunkLength(chunkIndex, file.Length));
-            using var zlib = new ZLibStream(slice, CompressionMode.Decompress, leaveOpen: true);
-
-            var filled = 0;
-            while (filled < buf.Length)
+            if (Inflate(file, phys, extent, buf, out var sound) < buf.Length || !sound)
             {
-                int r = zlib.Read(buf, filled, buf.Length - filled);
-                if (r == 0)
-                {
-                    break;
-                }
-                filled += r;
-            }
-
-            if (filled < buf.Length)
-            {
-                Array.Clear(buf, filled, buf.Length - filled);
                 RecordDamage(chunkIndex);
             }
             return buf;
@@ -712,11 +948,65 @@ public sealed class EwfReader : IDisposable
         }
     }
 
-    /// <summary>Logical (decoded) length of a chunk — full chunk size except for a short final chunk.</summary>
+    /// <summary>
+    /// Inflates one chunk into <paramref name="buf"/> and returns how much it gave.
+    /// <paramref name="sound"/> is false when the data came out in full but does not match the
+    /// checksum at its end, which zlib only looks at once it is asked for more.
+    /// </summary>
+    private static int Inflate(Stream file, long offset, long extent, byte[] buf, out bool sound)
+    {
+        // Bound the deflate stream to this chunk's physical extent so a corrupt chunk
+        // can't consume the following chunk's bytes as if they were its own.
+        using var slice = new BoundedStream(file, offset, extent);
+        using var zlib = new ZLibStream(slice, CompressionMode.Decompress, leaveOpen: true);
+        var filled = 0;
+        while (filled < buf.Length)
+        {
+            int r = zlib.Read(buf, filled, buf.Length - filled);
+            if (r == 0)
+            {
+                break;
+            }
+            filled += r;
+        }
+        sound = true;
+        if (filled == buf.Length)
+        {
+            try
+            {
+                zlib.ReadByte();
+            }
+            catch (InvalidDataException)
+            {
+                sound = false;
+            }
+        }
+        return filled;
+    }
+
+    /// <summary>How many media bytes a chunk really holds, for an image that does not say how long it is.</summary>
+    private int MeasureChunk(int chunkIndex)
+    {
+        var (table, phys, compressed, extent) = Locate(chunkIndex);
+        if (!compressed)
+        {
+            return (int)Math.Clamp(extent - 4, 0, ChunkSize);
+        }
+        try
+        {
+            return Inflate(_segments[table.Segment], phys, extent, new byte[ChunkSize], out _);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        {
+            return ChunkSize;
+        }
+    }
+
+    /// <summary>Logical (decoded) length of a chunk: full chunk size except for a short final chunk.</summary>
     private int LogicalChunkLength(int chunkIndex)
     {
         var full = ChunkSize;
-        if (chunkIndex != ChunkOffsets.Length - 1)
+        if (chunkIndex != ChunkCount - 1)
         {
             return full;
         }
@@ -726,26 +1016,6 @@ public sealed class EwfReader : IDisposable
             return 0;
         }
         return (int)Math.Min(full, remaining * BytesPerSector);
-    }
-
-    /// <summary>
-    /// Physical extent of a chunk within its segment: the distance to the next chunk that
-    /// lives in the same segment, or the rest of the segment for the last one.
-    /// </summary>
-    private long PhysicalChunkLength(int chunkIndex, long segmentLength)
-    {
-        long start = ChunkOffsets[chunkIndex] & 0x7FFFFFFFFFFFFFFFL;
-        long endOffset = segmentLength;
-
-        if (chunkIndex + 1 < ChunkOffsets.Length && ChunkSegment[chunkIndex + 1] == ChunkSegment[chunkIndex])
-        {
-            var next = ChunkOffsets[chunkIndex + 1] & 0x7FFFFFFFFFFFFFFFL;
-            if (next > start)
-            {
-                endOffset = Math.Min(endOffset, next);
-            }
-        }
-        return Math.Max(0, endOffset - start);
     }
 
     private byte[] Damaged(int chunkIndex, int length)
@@ -961,7 +1231,7 @@ public sealed class EwfReader : IDisposable
 /// <param name="ComputedSha1">SHA-1 actually computed over the decoded media.</param>
 /// <param name="Md5Match">True/false when the container recorded an MD5; null when it did not.</param>
 /// <param name="Sha1Match">True/false when the container recorded a SHA-1; null when it did not.</param>
-/// <param name="DamagedChunkCount">Chunks that had to be zero-filled during the read.</param>
+/// <param name="DamagedChunkCount">Chunks that could not be decoded, or do not match their own checksum.</param>
 public sealed record EwfVerificationResult(
     long BytesVerified,
     string? ExpectedMd5,
@@ -999,7 +1269,7 @@ public sealed record EwfVerificationResult(
         var failed = new List<string>();
         if (Md5Match is false) failed.Add($"MD5 expected {ExpectedMd5}, got {ComputedMd5}");
         if (Sha1Match is false) failed.Add($"SHA-1 expected {ExpectedSha1}, got {ComputedSha1}");
-        if (DamagedChunkCount > 0) failed.Add($"{DamagedChunkCount:N0} damaged chunk(s) zero-filled");
+        if (DamagedChunkCount > 0) failed.Add($"{DamagedChunkCount:N0} damaged chunk(s)");
         return "VERIFICATION FAILED — " + string.Join("; ", failed);
     }
 }

@@ -15,23 +15,32 @@ public sealed partial class ShadowCopyTool
 
     public ObservableCollection<Cinder.Native.ShadowCopy> Snapshots { get; } = new();
 
+    /// <summary>Replaced in tests, which must not depend on this computer's snapshots.</summary>
+    internal Func<Cinder.Native.IShadowCopyEnumerator> CreateEnumerator { get; init; } = ShadowCopyService.ForCurrentPlatform;
+
     [RelayCommand]
     private async Task RefreshAsync(CancellationToken ct)
     {
         Snapshots.Clear();
-        StatusLine = "Listing snapshots…";
+        StatusLine = "Listing snapshots.";
         try
         {
             // Enumeration shells out to the OS snapshot tools; keep it off the UI thread.
-            var found = await Task.Run(() => ShadowCopyService.ForCurrentPlatform().Enumerate().ToList(), ct);
+            var (found, problems) = await Task.Run(() =>
+            {
+                var enumerator = CreateEnumerator();
+                return (enumerator.Enumerate(), enumerator.Problems);
+            }, ct);
             foreach (var s in found)
             {
                 Snapshots.Add(s);
             }
-            EmptyTitle = "No snapshots found";
-            StatusLine = found.Count == 0
-                ? "This computer has no snapshots, or Cinder is not running as Administrator / root."
-                : $"{found.Count:N0} snapshot{(found.Count == 1 ? "" : "s")} found.";
+            // A tool that failed may be hiding the snapshots it would have listed.
+            EmptyTitle = problems.Count > 0 ? "Could not list all snapshots" : "No snapshots found";
+            StatusLine = (found.Count == 0
+                ? "No snapshots were found on this computer."
+                : $"{found.Count:N0} snapshot{(found.Count == 1 ? "" : "s")} found.")
+                + (problems.Count > 0 ? " The list may be incomplete: " + string.Join(" ", problems) : "");
         }
         catch (Exception ex)
         {
@@ -47,7 +56,8 @@ public sealed partial class ShadowCopyTool
         {
             Snapshot = s.Id,
             Volume = s.Origin,
-            CreatedUtc = s.CreatedUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            CreatedUtc = s.CreatedUtc?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            Device = s.DevicePath,
             s.Notes,
         }).ToList();
         if (await ToolExport.SaveRowsAsync(Id, "snapshots", format, rows, ct) is { } status) StatusLine = status;

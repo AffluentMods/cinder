@@ -1,7 +1,7 @@
 # LIMITATIONS
 
 Things that exist as code in this repo but **do not work end-to-end without external work
-that cannot happen inside an AI coding session**. Each entry has a stable anchor so other docs
+that cannot be done in this repository**. Each entry has a stable anchor so other docs
 can link to it.
 
 ---
@@ -9,46 +9,42 @@ can link to it.
 ## <a id="write-blocker-windows"></a> Windows software write-blocker
 
 - **Where:** [`drivers/cinder-wb-windows/`](drivers/cinder-wb-windows/)
-- **State:** C / WDK source written; produces no `.sys` from a normal `dotnet build`.
-- **Blockers:**
-  - Microsoft Windows Driver Kit (WDK 10+) installed on a Windows build agent
-  - Code-signing certificate (EV) cross-signed by a Microsoft-trusted CA
-  - Microsoft attestation signing portal account (free) OR full WHQL submission ($$ + time)
-  - HVCI compatibility audit
-- **Workaround until then:** `WindowsWriteBlocker.TryEngage()` returns `false`. UI prompts the
-  user to use a hardware write-blocker (Tableau, WiebeTech) instead — Cinder detects those by
-  vendor/product ID and badges the status bar accordingly.
+- **State:** driver source only. It was type-checked, never built with the Windows Driver Kit,
+  signed, loaded or run. Nothing in Cinder uses it: `WindowsWriteBlocker.TryEngage()` always
+  returns `false`, and the app does not call it.
+- **Blockers:** the Windows Driver Kit, an INF and project file, an EV code-signing certificate,
+  Microsoft attestation signing or WHQL, a memory-integrity (HVCI) audit, and tests on a
+  virtual machine.
+- **Until then:** use a hardware write-blocker. **Cinder does not detect one.** The drive picker
+  of the Disk imager shows whether Windows reports a drive as read-only, and the acquisition log
+  records it. A write-blocker causes that, and so do other things: it is not proof of one.
 
-## <a id="ram-acquisition-windows"></a> Windows RAM acquisition driver
+## <a id="write-blocker-linux"></a> Linux software write-blocker
 
-- **Where:** [`drivers/cinder-ram-windows/`](drivers/cinder-ram-windows/)
-- **State:** README-only (interface, layout, build plan).
-- **Blockers:** identical to the write-blocker — WDK + signing infra.
-- **Workaround:** Cinder shells out to `winpmem.exe` (Velocidex) when present on PATH. If
-  it isn't, the imager UI surfaces an actionable error pointing users at the winpmem download.
+- **Where:** [`Cinder.Imaging.LinuxWriteBlocker`](src/Cinder.Imaging/WriteBlocker.cs)
+- **State:** sets the kernel's read-only flag on disks and partitions and restores it. No screen
+  or command uses it yet, and it was tested against a stand-in for the kernel only. The flag
+  stops ordinary writes; it does not stop raw SCSI commands from a program running as root.
 
-## <a id="ram-acquisition-linux"></a> Linux RAM acquisition
+## <a id="ram-acquisition-windows"></a> <a id="ram-acquisition-linux"></a> RAM acquisition
 
-- **Where:** [`drivers/cinder-ram-linux/`](drivers/cinder-ram-linux/)
-- **State:** README-only. Cinder does NOT author its own kernel module — uses LiME upstream.
-- **Blockers:**
-  - Pre-built LiME `.ko` for the user's kernel (kernel modules are not portable across versions)
-- **Workaround:** Cinder detects `uname -r`, looks for `lime-<kver>.ko` next to the binary,
-  prompts the user to build LiME if absent. CI step in `release.yml` should pre-build for
-  popular kernels (Ubuntu LTS, Debian stable, Arch -lts).
+- **Where:** [`drivers/cinder-ram-windows/`](drivers/cinder-ram-windows/),
+  [`drivers/cinder-ram-linux/`](drivers/cinder-ram-linux/)
+- **State:** two plans, no code. Cinder does not capture memory and does not run WinPmem or
+  LiME, whether or not they are installed.
+- **What to do:** capture with WinPmem (Windows) or LiME (Linux) and open the dump in the Memory
+  tool.
 
-## <a id="windows-e01-mount"></a> Windows E01 image mounting
+## <a id="windows-e01-mount"></a> Mounting images
 
-- **Where:** [`Cinder.Imaging.WindowsImageMounter`](src/Cinder.Imaging/IImageMounter.cs)
-- **State:** VHD/VHDX/ISO mounting works via `Mount-DiskImage`. E01 / AFF4 throw
-  `NotSupportedException`.
-- **Blockers:** Microsoft Windows ships no native E01 mounter. Options:
-  1. Wrap [Arsenal Image Mounter](https://arsenalrecon.com/products/arsenal-image-mounter)
-     CLI when installed — license is friendly to wrappers but requires the user-mode binary
-  2. Build a userland virtual-disk shim using the libewf Windows DLL + a custom storage
-     port (significant project of its own; not started)
-- **Workaround:** the imager UI prompts the user to install Arsenal Image Mounter the first
-  time they try to mount an E01 on Windows.
+- **Where:** [`Cinder.Imaging.WindowsImageMounter`, `LinuxLoopMounter`](src/Cinder.Imaging/IImageMounter.cs)
+- **State:** Windows attaches VHD, VHDX and ISO. Linux attaches raw images that hold a single
+  file system; the partitions of a whole-disk image are not attached. Both need Administrator or
+  root. macOS cannot mount.
+- **E01 and AFF4** cannot be mounted anywhere. Cinder does not look for or use Arsenal Image
+  Mounter. Convert to VHDX or raw first, or read the image with the Filesystem tool.
+- Cinder detaches only what it attached itself since it was started. An image that is still
+  attached when Cinder closes has to be detached with the system's own tools.
 
 ## <a id="tantivy-ffi"></a> Tantivy FFI
 
@@ -86,7 +82,7 @@ reader to check results against. Two tools start Python of the examiner's own: M
 
 | Worker | Python packages |
 |---|---|
-| `parsers/imager` | `libewf-python` |
+| `parsers/imager` | `libewf-python`, to read E01 only |
 | `parsers/filesystem` | `pytsk3`, `libewf-python` |
 | `parsers/windows` | `regipy`, `python-evtx`, `pylnk3` |
 | `parsers/linux` | none; the `journalctl` program for systemd journals |
@@ -115,13 +111,31 @@ fixture-vs-reference diff is in CI.
   intent present) and fails rather than falling back to a converter that cannot. It has
   not been run through an independent validator such as veraPDF.
 
-## AFF4
+## <a id="imaging-formats"></a> Image formats
 
-Read support covers physical disk images as pyaff4, libaff4 and Evimetry write them: `Image →
-Map → ImageStream` chains with zlib / snappy / LZ4 / stored chunks in either index layout.
-Logical containers (one object per file), encrypted volumes and striped multi-volume sets are
-not read. The writer produces v1.0 containers with a single map range; unreadable sectors are
-zero-filled in the stream and listed in the `.log.json` rather than as a separate map target.
+- **AFF4, reading:** physical disk images as pyaff4, libaff4 and Evimetry write them, with zlib,
+  Snappy, LZ4 or stored chunks in either index layout. Areas an acquisition marked as unreadable
+  or unknown are filled as the standard says and reported. Logical containers (one object per
+  file), encrypted volumes and striped sets of several volumes are not read.
+- **AFF4, writing:** v1.0 containers with one map range. Unreadable sectors are zeros in the
+  stream and are listed in the `.log.json`, not as a separate map target.
+- **E01, writing:** the segment size is raised when an image would otherwise need more segments
+  than the naming scheme has names. Very large images were tested with sizes and offsets, not
+  by writing terabytes.
+- **VHD:** images over 2040 GiB are refused, which is the limit Microsoft documents. That limit
+  was not tested by attaching such a disk.
+- **Ex01, Lx01, L01, VMDK, QCOW and VDI** are recognised and refused. They are not read.
+
+## <a id="imaging-resume"></a> Imaging: continuing and checking
+
+- Only an unfinished **raw** image can be continued. An unfinished E01 or AFF4 can be opened and
+  read up to where it stopped, but has to be started again to be completed.
+- The check after imaging, and Image verify right after it, may be answered from the memory of
+  the operating system instead of from the drive that holds the image. They prove that the
+  right data was written. Verify again later, or on another computer, to prove that it can be
+  read from that drive.
+- Imaging a running system disk gives an image that changed while it was made. Cinder warns and
+  does not prevent it.
 
 ## <a id="custody-anchor"></a> Chain-of-custody log has no external anchor
 
@@ -158,10 +172,11 @@ real thing:
 - **Carver.** Format probes (including the GIF block walk and the PDF `%%EOF` chain) were
   written from specifications and tested on synthetic objects, not on a corpus of real files.
   A PDF whose later `startxref` is wrong is carved to its last verifiable revision.
-- **Imaging on real devices.** The unbuffered device path, the Linux write blocker, the Linux
-  loop mounter (its per-file-system read-only options, btrfs in particular) and
-  `Mount-DiskImage` were exercised through fakes, not hardware or a real kernel. On Linux a
-  whole-disk image with a partition table cannot be mounted (partitions are not attached).
+- **Imaging on real devices.** Nothing was run against a real drive: reading a device or a
+  volume, the drive picker, the check that an image is not saved on the drive being imaged, the
+  Linux write blocker, the Linux loop mounter (its read-only options, btrfs in particular),
+  `Mount-DiskImage` and the snapshot lists of both systems were exercised through stand-ins and
+  recorded output.
 - **Volatility.** The Memory tool's process handling (probe, cancel, the `volatility3.cli`
   entry point) is untested: Volatility was not installed where this was written.
 - **SRUM.** Column names for the application table were corrected from knowledge of the
@@ -171,10 +186,9 @@ real thing:
   whole test suite does run on Linux in CI.
 - **Plugins.** Native-library loading through the new trust gate is untested. Signatures are
   informational; revocation is not checked online.
-- **Python sidecar.** It still has no caller in the desktop app. Its E01 writer uses libewf
-  calls that could not be checked without the library, and compressed (MAM) Prefetch is
-  reported but not decoded there. The sidecar imager does not honour the new
-  "do not overwrite" flag.
+- **Python sidecar.** It still has no caller in the desktop app. Its imager writes raw images
+  only: `libewf-python` cannot write E01 files. Compressed (MAM) Prefetch is reported but not
+  decoded there.
 - **Update check.** The "Check for updates" command was tested against a fake server, not
   the live GitHub API.
 - **Cloud pull and RAM capture** remain non-functional. They are no longer listed in the

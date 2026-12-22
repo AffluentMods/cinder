@@ -1075,31 +1075,45 @@ the original.
    source for reading only, but it does not stop Windows or other programs from
    writing to a drive that is connected without one.
 2. Give the source: a device (`\\.\PhysicalDrive1` on Windows, `/dev/sdb` on
-   Linux — both need Administrator / root), a plain file, or an E01 (which is
-   decoded as it is read, so this doubles as E01 → raw conversion).
+   Linux; both need Administrator / root), a plain file, or an E01 (which is
+   decoded as it is read, so this doubles as conversion from E01 to raw).
+   "List drives" shows the drives of this computer with model, serial number and
+   size, so that you can match them with the label on the drive.
 3. Pick the destination and format.
    - **Raw**: MD5 / SHA-1 / SHA-256 are computed as the bytes are read, a `.sha256`
      companion file (sha256sum format, so the Verify tool reads it) and a
      `.log.json` acquisition log are written beside the image, and the run is
      recorded in the custody log.
-   - **E01**: EnCase 6 layout, 32 KiB chunks, zlib compression, 1.5 GB segments
-     (`.E01`, `.E02`, …), case details in the header, MD5 + SHA-1 in the
+   - **E01**: EnCase 6 layout, 32 KiB chunks, zlib compression, 2 GB segments
+     (`.E01`, `.E02` and so on; larger for a very large drive), case details in the header, MD5 + SHA-1 in the
      container, unreadable sectors in its error section.
    - **AFF4**: AFF4 Standard v1.0 ZIP volume, zlib-compressed 32 KiB chunks,
      MD5 / SHA-1 / SHA-256 and case details recorded inside.
    - **VHD / VHDX**: dynamic virtual disks that Hyper-V or Disk Management can
      attach. These need the source size up front, so a device that does not
      report one must go to raw or E01.
-4. Read errors: Cinder retries, then re-reads the failing block one sector at a
-   time so a bad sector costs 512 zero bytes rather than a megabyte. Every
-   zero-filled sector is counted, and its offset is listed in the log.
-
-5. Stopping and failures: while it runs, the image is written under the output
+4. Read errors: Cinder retries, then re-reads the failing block in smaller pieces
+   down to one sector, so a bad sector costs 512 zero bytes rather than a
+   megabyte. Every zero-filled sector is counted, and its offset is listed in the
+   log. After a number of unreadable megabytes in a row (64 unless you change it)
+   the drive is taken to have failed and imaging ends.
+5. When the image is complete it is read back and compared with the hashes, unless
+   you turn that off. Stopping during this check leaves a finished image that has
+   not been checked, and the result says so.
+6. Stopping and failures: while it runs, the image is written under the output
    name plus `.partial` and renamed when it finishes, so nothing unfinished
-   ever sits at the final name. **Stop** deletes the partial file. If the source
-   stops responding (a failing or unplugged disk), imaging ends, the partial
-   file is kept, and the log beside it is marked incomplete: it is real data
-   from a dying disk, but it is not a full image and must not be treated as one.
+   ever sits at the final name. **Stop** deletes the partial file unless you ticked
+   "Keep what was read when I stop". If the source stops responding (a failing or
+   unplugged disk), imaging ends, the partial file is kept, and the log beside it is
+   marked incomplete: it is real data from a dying disk, but it is not a full image
+   and must not be treated as one.
+7. Continuing: an unfinished **raw** image has a `.map` file beside it that says
+   which areas were read. Choose the same output and "Continue the unfinished
+   image" to read the missing areas and try the unreadable ones again. Cinder first
+   checks that it is the same source. The other formats have to be started again.
+
+Cinder refuses to write an image over its own source, or onto the drive that is
+being imaged.
 
 ## What the hashes mean
 They are the hash of what was *written*, which — if there were bad sectors — is
@@ -1134,7 +1148,8 @@ sat on slow storage for a while.
    that reference is the MD5 / SHA-1 the acquisition tool wrote inside the
    container; for an AFF4 container it is the MD5 / SHA-1 / SHA-256 recorded
    inside it; for a raw image it is a .sha256 / .sha1 / .md5 companion file, or a
-   SHA256SUMS line naming the image, sitting next to it.
+   SHA256SUMS line naming the image, sitting next to it. A raw image split into
+   .001, .002 and so on is read as the one image it is.
 
 ## Reading the result
 There are three distinct outcomes, and the difference matters.
@@ -1146,6 +1161,14 @@ There are three distinct outcomes, and the difference matters.
 - Unverifiable — there was nothing to compare against. This is not a pass. It
   means the container recorded no acquisition hash and no companion file was
   found, so nothing about the image's integrity has been established.
+
+Warnings are listed under the outcome whatever it is: a missing segment, a damaged
+table, or areas that the acquisition itself could not read. An image can match its
+hash and still hold filler where the original drive had bad sectors.
+
+Right after imaging, part of the image may be read from memory instead of from the
+drive it was saved to. Verify again later, or on another computer, to prove that the
+stored copy is good.
 
 ## Why the recorded hash isn't enough
 The Filesystem tool shows an E01's recorded MD5 and SHA-1 in its metadata row,
@@ -1171,11 +1194,12 @@ When you need to run another program that cannot read forensic image formats.
 2. The tool shows where the image was mounted.
 
 ## Limits
-- Which image formats can be mounted depends on what is installed on this computer:
-  Windows can attach VHD, VHDX and ISO files by itself; other formats need extra
-  software, and the tool reports it when the mount fails.
-- Cinder cannot unmount the image again. Detach it with the operating system's own
-  tools (Disk Management or "Eject" on Windows, `umount` on Linux).
+- Windows can attach VHD, VHDX and ISO files. Linux can attach raw images. Both need
+  Administrator or root. Convert any other format first.
+- "Unmount image" detaches what this screen attached. An image that was already
+  attached by you or another program is refused and left alone.
+- An image stays attached when Cinder is closed. Detach it with the operating
+  system's own tools then (Disk Management or "Eject" on Windows, `umount` on Linux).
 - Mounting is not available on macOS.
 """;
 }
@@ -1214,6 +1238,7 @@ public sealed partial class ShadowCopyTool
     public override string HelpMarkdown => """
 ## What this is
 Windows periodically takes a snapshot of a drive, called a Volume Shadow Copy.
+On Linux, btrfs, LVM and ZFS can take snapshots.
 Snapshots often still contain files that have since been changed or deleted.
 
 ## When you'd use it
@@ -1226,8 +1251,11 @@ when it was created.
 
 ## Limits
 - Lists the snapshots of this computer only. Snapshots inside a disk image are not
-  read, and a snapshot cannot be opened or mounted from here.
-- Listing snapshots may need Cinder to be run as Administrator.
+  read.
+- A snapshot with a device name can be imaged: give that name as the source in the
+  Disk imager.
+- Windows shows snapshots to administrators only. Without those rights the tool says
+  so instead of reporting that there are none.
 """;
 }
 

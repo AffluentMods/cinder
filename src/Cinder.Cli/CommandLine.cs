@@ -6,6 +6,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error,
     /// <summary>Asks for a passphrase with the given prompt.</summary>
     public Func<string, string?> ReadPassphrase { get; init; } = CaseCommand.ReadPassphrase;
 
+    /// <summary>Asks the system for its drives.</summary>
+    public Func<IReadOnlyList<Cinder.Imaging.BlockDevice>> ListDrives { get; init; } = Cinder.Imaging.BlockDevices.List;
+
     /// <summary>Another place for the examiner's signing key, for tests. Null is the user's own.</summary>
     public string? KeyPath { get; init; }
 }
