@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cinder.App.Services;
+using Cinder.Core.Evidence;
 using Cinder.Filesystems;
 using Cinder.Imaging;
 using Cinder.Imaging.Ewf;
@@ -58,11 +59,20 @@ public sealed partial class FilesystemTool
 
         // Hash-set lookup is opt-in: it reads every file on the volume.
         HashSetService? hashSets = null;
+        string? hashSetProblem = null;
         if (settings.HashFilesOnEnumerate)
         {
-            if (!string.IsNullOrEmpty(settings.HashSetDatabase) && File.Exists(settings.HashSetDatabase))
+            if (!string.IsNullOrEmpty(settings.HashSetDatabase))
             {
-                hashSets = new HashSetService(settings.HashSetDatabase);
+                try
+                {
+                    hashSets = HashSetService.Open(settings.HashSetDatabase, readOnly: true);
+                }
+                catch (Exception ex)
+                {
+                    // The listing is still worth having, but "no verdict" must not read as "unknown file".
+                    hashSetProblem = $"The hash set {settings.HashSetDatabase} could not be used, so files have a SHA-1 but no verdict: {ex.Message}";
+                }
             }
             var hs = hashSets;
             options = options with
@@ -120,12 +130,16 @@ public sealed partial class FilesystemTool
             {
                 cells.Add(NoteCells("[deleted entries]", $"Could not list deleted entries: {err}"));
             }
+            if (hashSetProblem is not null)
+            {
+                result.Completeness.Add(ScanGapKind.LimitReached, "Hash set", hashSetProblem);
+            }
             if (options.HashFiles)
             {
                 cells.Add(NoteCells("[hashing]",
                     $"Hashed {result.HashedFiles:N0} files ({result.HashedBytes:N0} bytes) and skipped {result.HashSkipped:N0}. " +
                     (hashSets is null
-                        ? "No hash-set database is chosen in Settings, so files have a SHA-1 but no verdict."
+                        ? hashSetProblem ?? "No hash-set database is chosen in Settings, so files have a SHA-1 but no verdict."
                         : $"Verdicts come from {Path.GetFileName(settings.HashSetDatabase)}.")));
             }
 

@@ -856,19 +856,32 @@ folder of evidence at once.
 
 ## How to use it in Cinder
 1. Click "Index a folder…", choose the folder to read, and choose an empty folder to
-   keep the index in. Documents are indexed by their text; other files by the
-   readable strings inside them.
-2. Type what you are looking for and press Enter. Use "quotes" for a phrase and
-   AND / OR between words.
-3. Each result shows the file, where it is, and the matching text. An index built
-   earlier can be reopened with "Open existing index…".
+   keep the index in. Documents are indexed by their text, other files by the
+   readable text inside them, and every file by its name and path.
+2. Type what you are looking for and press Enter. A file has to contain every word
+   you type. Use "quotes" for a phrase, OR between two words for either of them, and
+   * for any ending (`invoic*`). Addresses, paths, file names and times can be typed
+   or pasted as they are: `evil.com` also finds mail.evil.com/login.
+3. Each result shows the file, where it is, and the text around the match. The text
+   is empty when only the name or path matched. An index built earlier can be
+   reopened with "Open existing index…".
+4. Tick "Lucene syntax" for queries such as `path:downloads AND NOT tags:exe`,
+   `word~` (similar spelling) or `/regular expression/`.
 
 ## Limits
-- Only the folders you index are searched. Rows shown in other tools — registry
-  values, event log entries, browser history — are not in the index unless the
+- Only the folders you index are searched. Rows shown in other tools (registry
+  values, event log entries, browser history) are not in the index unless the
   files they came from are in a folder you indexed, and then only as raw text.
-- Very large files are skipped, and the status line reports how many.
-- A search shows a limited number of results and says so when there are more.
+- Files inside a .zip or other archive are not unpacked.
+- Files over 2 GB are in the index by name and path only. Of a Word, Excel,
+  PowerPoint, OpenDocument, EPUB or PDF file, the first 2,000,000 characters are
+  searched, and nothing but its name if it is over 50 MB or has a password. The
+  status line reports such files, and an empty result repeats it.
+- In programs and other binary files, text shorter than 5 characters (4 in UTF-16)
+  is passed over, and Chinese, Japanese or Korean text is found only if it is UTF-8.
+- An index built by an older version of Cinder cannot be opened. Index the folder
+  again.
+- A search shows a limited number of files and says so when there are more.
 """;
 }
 
@@ -886,7 +899,9 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
 ## How to use it in Cinder
 1. "New hash set…" creates a database file; "Open hash set…" opens one you made
    earlier. Cinder remembers the choice.
-2. "Import NSRL list…" reads an NSRL minimal CSV file into it.
+2. "Import NSRL list…" reads an NSRL list into it. The first line of the file has to
+   name the columns; Cinder looks for SHA-1, MD5 and SHA-256. Lines without a valid
+   hash are left out and counted. An import that is stopped or fails adds nothing.
 3. Paste a hash and choose "Look up" to see whether it is in the database.
 4. To use the database on a whole disk image, turn on "Hash files during filesystem
    enumeration" in Settings. The Filesystem tool then gives every file a SHA-1 and a
@@ -894,7 +909,8 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
    knows.
 
 ## Limits
-Only the NSRL minimal CSV layout can be imported. A lookup needs the exact hash.
+Only comma-separated lists with named columns can be imported, not the database (.db)
+form NSRL also publishes. A lookup needs the exact hash.
 """;
 }
 

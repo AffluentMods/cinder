@@ -78,14 +78,15 @@ public sealed class SearchIndexReviewTests : IDisposable
     [InlineData("\"unterminated")]
     [InlineData("[draft")]
     [InlineData("text:")]
-    public void A_query_that_cannot_be_parsed_is_an_error_not_zero_hits(string query)
+    public void A_lucene_query_that_cannot_be_parsed_is_an_error_and_plain_words_need_no_syntax(string query)
     {
         using var idx = new CaseIndex(_dir);
         idx.OpenForWrite();
         idx.IndexDocument(Doc("a", "draft unterminated text"));
         idx.Commit();
 
-        var search = () => idx.Search(query);
+        var search = () => idx.Search(query, syntax: true);
         search.Should().Throw<FormatException>();
+        idx.Search(query).Should().ContainSingle("without the syntax these are just words, and the text has them");
     }
 }
