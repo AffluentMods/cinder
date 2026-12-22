@@ -29,8 +29,13 @@ public sealed class RecentsStore
         }
         try
         {
-            return JsonSerializer.Deserialize<RecentsSnapshot>(File.ReadAllText(_path))
-                ?? new RecentsSnapshot();
+            // A file edited by hand can hold null lists or null entries.
+            var read = JsonSerializer.Deserialize<RecentsSnapshot>(File.ReadAllText(_path)) ?? new RecentsSnapshot();
+            return new RecentsSnapshot
+            {
+                Cases = [.. (read.Cases ?? []).Where(c => c is { Name: not null, Examiner: not null })],
+                Evidence = [.. (read.Evidence ?? []).Where(e => e is { Path: not null })],
+            };
         }
         catch
         {

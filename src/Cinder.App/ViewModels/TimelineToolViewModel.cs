@@ -3,6 +3,7 @@ using Avalonia.Platform.Storage;
 using Cinder.App.Services;
 using Cinder.App.ViewModels.Tools;
 using Cinder.Core.Custody;
+using Cinder.Core.Evidence;
 using Cinder.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -13,8 +14,10 @@ namespace Cinder.App.ViewModels;
 /// The super-timeline: every timestamped event read from one or more evidence folders, in time
 /// order, with date, user, source, text and ATT&amp;CK filters.
 ///
-/// <para>Two rules keep what is on screen and what is written to disk honest:</para>
+/// <para>Three rules keep what is on screen and what is written to disk honest:</para>
 /// <list type="bullet">
+/// <item>Each open case has its own timeline, with its own filters. Switching case switches the
+/// timeline, so one case's events are never shown, bookmarked or exported under another.</item>
 /// <item>An ingest never changes the timeline the grid is reading. It builds a new one on the
 /// thread pool (the existing events plus the new folder's) and the finished timeline replaces
 /// the old one on the UI thread. While it runs, Refresh and Export are disabled.</item>
@@ -31,8 +34,31 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     private const int HistogramBuckets = 64;
     private const int HistogramHeight = 44;
 
+    /// <summary>One case's timeline, or the one built while no case was open.</summary>
+    private sealed class CaseTimeline(CaseSession? session)
+    {
+        public CaseSession? Case { get; } = session;
+        public SuperTimeline Timeline { get; set; } = new();
+        public ScanCompleteness Coverage { get; set; } = new();
+        public List<string> Folders { get; } = [];
+        public int WithoutTime { get; set; }
+        public DateTimeOffset From { get; set; } = DateTimeOffset.UtcNow.AddYears(-1);
+        public DateTimeOffset To { get; set; } = DateTimeOffset.UtcNow;
+        public (string? User, string? Text, string? Source, string? Mitre) Filters { get; set; }
+
+        /// <summary>The folders read, as the evidence named on bookmarks, exports and custody entries.</summary>
+        public string? Evidence => Folders.Count == 0 ? null : string.Join("; ", Folders);
+    }
+
+    private readonly List<CaseTimeline> _timelines = [];
+    private CaseTimeline _current;
+
     /// <summary>The current timeline. Replaced, never modified in place, once events are in it.</summary>
-    public SuperTimeline Timeline { get; private set; } = new();
+    public SuperTimeline Timeline => _current.Timeline;
+
+    /// <summary>What the folders read so far could not give the timeline, or null when nothing was passed over.</summary>
+    [ObservableProperty]
+    private string? _coverageNotice;
 
     public ObservableCollection<TimelineEvent> Events { get; } = new();
     public ObservableCollection<int> Histogram { get; } = new();
@@ -84,12 +110,65 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
 
     public TimelineToolViewModel()
     {
+        _current = TimelineOf(ActiveCaseContext.Current);
+        ActiveCaseContext.Changed += ShowTimelineOf;
         _applied = Snapshot();
         Events.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(ShowEmptyState));
             OnPropertyChanged(nameof(ShowNoMatches));
         };
+    }
+
+    /// <summary>The timeline kept for <paramref name="session"/> (null for work done with no case open), made when there is none yet.</summary>
+    private CaseTimeline TimelineOf(CaseSession? session)
+    {
+        var found = _timelines.Find(t => session is null ? t.Case is null : session.IsSameCase(t.Case));
+        if (found is null)
+        {
+            _timelines.Add(found = new CaseTimeline(session));
+        }
+        return found;
+    }
+
+    /// <summary>Puts away the timeline on screen, with its filters, and shows the one that belongs to the case now open.</summary>
+    private void ShowTimelineOf(CaseSession? session)
+    {
+        var next = TimelineOf(session);
+        if (ReferenceEquals(next, _current))
+        {
+            return;
+        }
+        var previous = _current;
+        previous.From = From;
+        previous.To = To;
+        previous.Filters = (UserFilter, TextFilter, SourceFilter, MitreFilter);
+
+        _current = next;
+        From = next.From;
+        To = next.To;
+        (UserFilter, TextFilter, SourceFilter, MitreFilter) = next.Filters;
+        SelectedEvent = null;
+        BookmarkNote = null;
+        OnPropertyChanged(nameof(Timeline));
+        ShowCurrent();
+        if (next.Timeline.Count == 0 && previous.Timeline.Count > 0)
+        {
+            StatusLine = "No events yet. Each case has its own timeline; the one you were looking at " +
+                         (previous.Case is null ? "was built with no case open and returns when none is." : $"belongs to \"{previous.Case.Name}\".");
+        }
+    }
+
+    /// <summary>Lets go of a closed case's timeline. The evidence is untouched and can be read again.</summary>
+    internal void Forget(CaseSession session) => _timelines.RemoveAll(t => session.IsSameCase(t.Case) && !ReferenceEquals(t, _current));
+
+    private void UpdateCoverageNotice()
+    {
+        var gaps = _current.Coverage.IsComplete ? null : _current.Coverage.Describe();
+        var undated = _current.WithoutTime == 0 ? null
+            : $"{_current.WithoutTime:N0} record{(_current.WithoutTime == 1 ? " has" : "s have")} no usable time and {(_current.WithoutTime == 1 ? "is" : "are")} not on the timeline.";
+        var notice = string.Join(" ", new[] { gaps, undated }.Where(s => s is not null));
+        CoverageNotice = notice.Length == 0 ? null : "This timeline does not hold everything in the folders read. " + notice;
     }
 
     /// <summary>True when at least one event has been ingested.</summary>
@@ -126,6 +205,11 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
             StatusLine = "Open a case first — bookmarks live in the case file.";
             return;
         }
+        if (!session.IsSameCase(_current.Case))
+        {
+            StatusLine = "Not bookmarked: this timeline does not belong to the open case.";
+            return;
+        }
         try
         {
             var values = new Dictionary<string, string?>
@@ -138,16 +222,17 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
             };
             var title = $"Timeline: {e.Timestamp:u} {e.Source} — {(e.Summary.Length > 60 ? e.Summary[..60] + "…" : e.Summary)}";
             var store = new Cinder.Core.Cases.BookmarkStore(new Cinder.Core.Cases.CaseStore(session.Path));
-            var bm = await store.AddAsync(session.Id, Environment.UserName, "timeline", null, title, BookmarkNote,
+            var bm = await store.AddAsync(session.Id, Environment.UserName, "timeline", _current.Evidence, title, BookmarkNote,
                 System.Text.Json.JsonSerializer.Serialize(values), ct);
             await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.Annotation, new
             {
                 Kind = "bookmark",
                 BookmarkId = bm.Id,
                 Tool = "timeline",
+                Evidence = _current.Evidence,
                 Title = title,
                 Note = BookmarkNote,
-            }, ct);
+            }, CancellationToken.None);
             StatusLine = $"Bookmarked #{bm.Id}: {title}";
             BookmarkNote = null;
         }
@@ -223,9 +308,9 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     }
 
     /// <summary>Every event matching <paramref name="filter"/>, in time order.</summary>
-    private IEnumerable<TimelineEvent> Matching(AppliedFilter filter)
+    private static IEnumerable<TimelineEvent> Matching(SuperTimeline timeline, AppliedFilter filter)
     {
-        foreach (var e in Timeline.Range(filter.From, filter.To, filter.Filter))
+        foreach (var e in timeline.Range(filter.From, filter.To, filter.Filter))
         {
             if (filter.Matches(e))
             {
@@ -235,13 +320,15 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     }
 
     /// <summary>What Export writes: everything matching the filter the grid is showing.</summary>
-    internal List<TimelineEvent> EventsForExport() => [.. Matching(_applied)];
+    internal List<TimelineEvent> EventsForExport() => [.. Matching(Timeline, _applied)];
 
     private bool CanUseTimeline() => !IsIngesting;
 
     /// <summary>Applies the filter boxes: the grid, the histogram and later exports all use this snapshot.</summary>
     [RelayCommand(CanExecute = nameof(CanUseTimeline))]
-    private void Refresh()
+    private void Refresh() => ShowCurrent();
+
+    private void ShowCurrent()
     {
         _applied = Snapshot();
         FiltersEdited = false;
@@ -252,7 +339,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
         var counts = new int[HistogramBuckets];
         var span = (applied.To - applied.From).Ticks;
         var matched = 0;
-        foreach (var e in Matching(applied))
+        foreach (var e in Matching(Timeline, applied))
         {
             if (matched < MaxShown)
             {
@@ -273,6 +360,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
         }
 
         StatusLine = DescribeShown(Events.Count, matched, Timeline.Count);
+        UpdateCoverageNotice();
         OnPropertyChanged(nameof(HasEvents));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(ShowNoMatches));
@@ -303,8 +391,12 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanUseTimeline))]
     private async Task ExportAsync(string format, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
+        // Everything the export needs is taken now: the examiner can switch case while the save
+        // dialog is open, and the file has to hold, and be logged to, the case they exported from.
+        var source = _current;
+        var applied = _applied;
+        var unapplied = FiltersEdited;
+        var notice = CoverageNotice;
         var (ext, label) = format switch
         {
             "jsonl" => ("jsonl", "Timesketch JSONL"),
@@ -318,12 +410,21 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
             return;
         }
 
+        ct.ThrowIfCancellationRequested();
+        await ExportToAsync(path, format, label, source, applied, unapplied, notice);
+    }
+
+    /// <summary>Exports the timeline on screen to <paramref name="path"/>, as the command does after the save dialog.</summary>
+    internal Task ExportToAsync(string path, string format) =>
+        ExportToAsync(path, format, format, _current, _applied, FiltersEdited, CoverageNotice);
+
+    private async Task ExportToAsync(
+        string path, string format, string label, CaseTimeline source, AppliedFilter applied, bool unapplied, string? notice)
+    {
         StatusLine = $"Exporting {label}…";
         try
         {
-            var applied = _applied;
-            var events = EventsForExport();
-
+            var events = Matching(source.Timeline, applied).ToList();
             var written = await Task.Run(() =>
             {
                 using var w = new StreamWriter(path, append: false, System.Text.Encoding.UTF8);
@@ -333,15 +434,16 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
                     "body" => TimelineExporter.WriteBodyfile(events, w),
                     _ => TimelineExporter.WriteTimesketchCsv(events, w),
                 };
-            }, ct);
+            });
+            var notes = await ToolExport.WriteCoverageNotesAsync(
+                path, "Super-timeline", source.Evidence, notice, source.Coverage, CancellationToken.None);
 
-            StatusLine = $"Exported {written:N0} events to {path}" +
-                         (FiltersEdited ? ". The export used the filters the grid is showing; the changes in the filter boxes have not been applied." : "");
-            await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.DataExported, new
+            await ActiveCaseContext.LogAsync(source.Case, CustodyAction.DataExported, new
             {
                 Tool = "timeline",
                 Format = label,
                 Path = path,
+                Evidence = source.Evidence,
                 Events = written,
                 applied.From,
                 applied.To,
@@ -352,11 +454,11 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
                     Source = string.Join(", ", applied.SourceTerms),
                     Mitre = applied.Filter.MitreTechnique,
                 },
-            }, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            StatusLine = "Export stopped.";
+                CoverageNotes = notes,
+            }, CancellationToken.None);
+            StatusLine = $"Exported {written:N0} events to {path}" +
+                         (unapplied ? ". The export used the filters the grid is showing; the changes in the filter boxes have not been applied." : "") +
+                         ToolExport.Aftermath(notes, source.Case);
         }
         catch (Exception ex)
         {
@@ -372,8 +474,8 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     [RelayCommand(IncludeCancelCommand = true)]
     private async Task IngestFolderAsync(CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
+        // The events go into the timeline of the case that was open when the command was given.
+        var target = _current;
         var owner = (Avalonia.Application.Current?.ApplicationLifetime
             as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.MainWindow;
         if (owner is null) return;
@@ -384,6 +486,14 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
         var path = folders.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return;
 
+        await IngestPathAsync(path, target, ct);
+    }
+
+    /// <summary>Reads <paramref name="path"/> into the timeline on screen, as the command does after the folder picker.</summary>
+    internal Task IngestPathAsync(string path, CancellationToken ct) => IngestPathAsync(path, _current, ct);
+
+    private async Task IngestPathAsync(string path, CaseTimeline target, CancellationToken ct)
+    {
         IsIngesting = true;
         StatusLine = $"Reading {path}…";
         var progress = new Progress<string>(s =>
@@ -395,37 +505,51 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
         });
         try
         {
-            var result = await IngestIntoCopyAsync(Timeline, path, progress, ct);
-            Timeline = result.Timeline;
-            OnPropertyChanged(nameof(Timeline));
+            var result = await IngestIntoCopyAsync(target.Timeline, path, progress, ct);
+            var added = result.Timeline.Count - result.CountBefore;
+            target.Timeline = result.Timeline;
+            target.Folders.Add(path);
+            target.WithoutTime += result.Stats.Skipped;
+            var coverage = new ScanCompleteness();
+            coverage.Merge(target.Coverage);
+            coverage.Merge(result.Stats.Completeness);
+            target.Coverage = coverage;
             if (result.Earliest is { } first && result.Latest is { } last)
             {
                 // Widen the window so everything just read is visible.
-                From = AddDaysClamped(first, -1);
-                To = AddDaysClamped(last, 1);
+                target.From = AddDaysClamped(first, -1);
+                target.To = AddDaysClamped(last, 1);
             }
             IsIngesting = false;
-            Refresh();
-            var added = result.Timeline.Count - result.CountBefore;
-            StatusLine = added == 0
-                ? $"No timestamped events were found under {path}. {result.Stats}"
-                : $"Added {added:N0} events from {path} ({result.Stats}). {StatusLine}";
-            await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.ParserRan, new
+            if (ReferenceEquals(target, _current))
             {
-                Tool = "timeline.ingest",
-                Folder = path,
-                Added = added,
-                Events = Timeline.Count,
-                Stats = result.Stats.ToString(),
-            }, CancellationToken.None);
+                From = target.From;
+                To = target.To;
+                OnPropertyChanged(nameof(Timeline));
+                ShowCurrent();
+                StatusLine = added == 0
+                    ? $"No timestamped events were found under {path}. {result.Stats}"
+                    : $"Added {added:N0} events from {path} ({result.Stats}). {StatusLine}";
+            }
+            else
+            {
+                StatusLine = $"Added {added:N0} events from {path} to the timeline of " +
+                             $"{(target.Case is null ? "the work done with no case open" : $"\"{target.Case.Name}\"")}, where the read was started. {DescribeShown(Events.Count, Events.Count, Timeline.Count)}";
+            }
+            await ActiveCaseContext.LogRunAsync(target.Case, "timeline.ingest", path, "completed", rows: added,
+                truncated: !result.Stats.Completeness.IsComplete,
+                detail: new { EventsOnTimeline = target.Timeline.Count, Stats = result.Stats.ToString(), RecordsWithoutTime = result.Stats.Skipped },
+                coverage: result.Stats.Completeness);
         }
         catch (OperationCanceledException)
         {
             StatusLine = "Stopped. Nothing from this folder was added.";
+            await ActiveCaseContext.LogRunAsync(target.Case, "timeline.ingest", path, "stopped", rows: 0);
         }
         catch (Exception ex)
         {
             StatusLine = $"Could not read {path}: {ex.Message}";
+            await ActiveCaseContext.LogRunAsync(target.Case, "timeline.ingest", path, "failed", rows: 0, reason: ex.Message);
         }
         finally
         {
@@ -481,9 +605,12 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanUseTimeline))]
     private void Clear()
     {
-        Timeline = new SuperTimeline();
+        _current.Timeline = new SuperTimeline();
+        _current.Coverage = new ScanCompleteness();
+        _current.Folders.Clear();
+        _current.WithoutTime = 0;
         OnPropertyChanged(nameof(Timeline));
-        Refresh();
+        ShowCurrent();
         StatusLine = "Timeline cleared.";
     }
 

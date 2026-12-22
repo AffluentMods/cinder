@@ -112,6 +112,35 @@ public static class ActiveCaseContext
         }
     }
 
+    /// <summary>
+    /// The one shape of a custody entry for a tool run, however it ended. A run that was
+    /// stopped, failed or overtaken by a newer one still read evidence, so it is recorded too,
+    /// with <paramref name="outcome"/> saying how it ended. Never cancelled by the run's own
+    /// token: pressing Stop must not also remove the record that the run took place.
+    /// </summary>
+    public static Task<bool> LogRunAsync(
+        CaseSession? session, string tool, string? evidence, string outcome, int rows,
+        bool truncated = false, string? reason = null, object? detail = null,
+        Cinder.Core.Evidence.ScanCompleteness? coverage = null, string? input = null) =>
+        LogAsync(session, CustodyAction.ParserRan,
+            DescribeRun(tool, evidence, outcome, rows, truncated, reason, detail, coverage, input), CancellationToken.None);
+
+    /// <summary>What <see cref="LogRunAsync"/> writes, for callers that need the entry itself.</summary>
+    public static object DescribeRun(
+        string tool, string? evidence, string outcome, int rows, bool truncated, string? reason, object? detail,
+        Cinder.Core.Evidence.ScanCompleteness? coverage, string? input) => new
+    {
+        Tool = tool,
+        Evidence = evidence,
+        Input = input,
+        Outcome = outcome,
+        Reason = reason,
+        Rows = rows,
+        Truncated = truncated,
+        Detail = detail,
+        Coverage = coverage is { HasNotes: true } c ? c.ToDetail() : null,
+    };
+
     // ---- failure bursts -------------------------------------------------------------------
 
     private static readonly object FailureSync = new();

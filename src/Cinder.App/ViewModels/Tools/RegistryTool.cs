@@ -12,18 +12,18 @@ public sealed partial class RegistryTool
 
     protected override async Task<ParseResult> ParseAsync(string evidencePath, CancellationToken ct)
     {
-        // Registry parsing is CPU-bound on big hives (50–500 MB SOFTWARE), so it runs on the pool.
-        var (rows, truncated) = await Task.Run(() => Parse(evidencePath, ct), ct);
-        return new ParseResult(rows, truncated);
+        // Registry parsing is CPU-bound on big hives (50 to 500 MB SOFTWARE), so it runs on the pool.
+        return await Task.Run(() => Parse(evidencePath, ct), ct);
     }
 
-    private static (List<object> Rows, bool Truncated) Parse(string path, CancellationToken ct)
+    internal static ParseResult Parse(string path, CancellationToken ct)
     {
-        var hive = HiveReader.Open(path);
+        var opened = HiveReader.Load(path);
+        var hive = opened.Hive;
         var rows = new List<object>(capacity: 4096);
         var truncated = false;
         Walk(hive.Root, rows, ct, DepthBudget, RowBudget, ref truncated);
-        return (rows, truncated);
+        return opened.Finish(new ParseResult(rows, truncated));
     }
 
     private static void Walk(global::Registry.Abstractions.RegistryKey? key,
@@ -60,7 +60,7 @@ public sealed partial class RegistryTool
                 Key = key.KeyPath,
                 Name = string.IsNullOrEmpty(v.ValueName) ? "(default)" : v.ValueName,
                 Type = v.ValueType,
-                Value = TruncateValue(v.ValueData),
+                Value = v.ValueData ?? "",
                 KeyLastWrite = HiveReader.LastWrite(key),
             });
         }
@@ -69,11 +69,5 @@ public sealed partial class RegistryTool
         {
             Walk(child, rows, ct, depthBudget - 1, rowBudget, ref truncated);
         }
-    }
-
-    private static string TruncateValue(string? s)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        return s.Length <= 256 ? s : s[..256] + "…";
     }
 }

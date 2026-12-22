@@ -10,7 +10,7 @@
         Enter or Refresh, and Export writes what the applied filter matches. Histogram shows
         where the activity is; the grid is the first 5,000 matching events.
     -->
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
 
         <!-- ===== Toolbar ===== -->
         <Border Grid.Row="0" Height="44" Padding="14,0,12,0"
@@ -146,6 +146,17 @@
                 BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1">
             <TextBlock Text="{Binding StatusLine}" Classes="dim" FontSize="11.5" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusLine}" />
+        </Border>
+
+        <!-- What the folders read could not give. Stays put while the status line moves on. -->
+        <Border Grid.Row="5" Padding="14,8" Background="{DynamicResource CinderWarnSoftBrush}"
+                BorderBrush="{DynamicResource CinderWarnBrush}" BorderThickness="0,1,0,0"
+                IsVisible="{Binding CoverageNotice, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Grid ColumnDefinitions="Auto,*">
+                <c:CinderIcon Data="{x:Static c:Icons.Alert}" Width="15" Height="15" VerticalAlignment="Top" Margin="0,1,10,0"
+                              Foreground="{DynamicResource CinderWarnBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding CoverageNotice}" TextWrapping="Wrap" FontSize="12.5" />
+            </Grid>
         </Border>
 
         <!-- ===== Events ===== -->

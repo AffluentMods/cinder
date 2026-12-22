@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -23,10 +24,17 @@ public sealed partial class PrefetchTool
         }
 
         int files = 0, failed = 0, needsWindows = 0;
-        foreach (var pf in Directory.EnumerateFiles(path, "*.pf", FolderScan.TopLevel))
+        var truncated = false;
+        var skips = new ScanCompleteness();
+        foreach (var pf in EvidenceFolder.Files(path, skips, ct)
+                     .Where(f => Path.GetExtension(f).Equals(".pf", StringComparison.OrdinalIgnoreCase)))
         {
             ct.ThrowIfCancellationRequested();
-            if (rows.Count >= RowBudget) break;
+            if (rows.Count >= RowBudget)
+            {
+                truncated = true;
+                break;
+            }
             files++;
             try
             {
@@ -35,6 +43,7 @@ public sealed partial class PrefetchTool
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
+                skips.Add(ScanGapKind.UnreadFile, pf, ex.Message);
                 if (ex is PlatformNotSupportedException)
                 {
                     needsWindows++;
@@ -44,7 +53,7 @@ public sealed partial class PrefetchTool
         }
         if (files == 0)
         {
-            throw new InvalidOperationException("This folder has no .pf files. Pick the Prefetch folder (Windows\\Prefetch) or a single .pf file.");
+            throw new InvalidOperationException("This folder has no .pf files in it or in its subfolders. Pick the Prefetch folder (Windows\\Prefetch) or a single .pf file.");
         }
         if (needsWindows == files)
         {
@@ -53,7 +62,7 @@ public sealed partial class PrefetchTool
                 "Every Prefetch file in this folder is compressed the way Windows 10 and 11 write them, and unpacking them uses a part of Windows. " +
                 "Open the folder with Cinder running on Windows.");
         }
-        return ParseResult.WithBudget(rows, RowBudget, FolderScan.Note(files, failed));
+        return new ParseResult(rows, truncated, Note: FolderScan.Note(files, failed), Completeness: skips);
     }
 
     /// <summary>
@@ -87,7 +96,8 @@ public sealed partial class PrefetchTool
         var pf = Prefetch.PrefetchFile.Open(path);
         // Run times are most recent first.
         var runTimes = pf.LastRunTimes
-            .Select(t => t.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture))
+            .Select(t => LnkTool.HeaderTime(t))
+            .Where(t => t.Length > 0)
             .ToArray();
         return Row(
             display,

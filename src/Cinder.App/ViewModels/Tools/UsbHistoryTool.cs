@@ -9,7 +9,12 @@ public sealed partial class UsbHistoryTool
 
     private static ParseResult Parse(string path, CancellationToken ct)
     {
-        var hive = HiveReader.Open(path);
+        var opened = HiveReader.Load(path);
+        return opened.Finish(Parse(opened.Hive, path, ct));
+    }
+
+    private static ParseResult Parse(global::Registry.RegistryHive hive, string path, CancellationToken ct)
+    {
         var sets = HiveReader.ControlSets(hive);
         if (sets.Count == 0)
         {

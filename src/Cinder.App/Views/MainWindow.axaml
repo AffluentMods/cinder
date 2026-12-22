@@ -322,6 +322,13 @@
                     </Grid>
                 </Border>
 
+                <!-- The results on screen came from another case (or from before this one was opened). -->
+                <Border DockPanel.Dock="Top" Padding="16,7" Background="{DynamicResource CinderWarnSoftBrush}"
+                        BorderBrush="{DynamicResource CinderWarnBrush}" BorderThickness="0,0,0,1"
+                        IsVisible="{Binding Workspace.SelectedTool.CaseNotice, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+                    <TextBlock Text="{Binding Workspace.SelectedTool.CaseNotice}" TextWrapping="Wrap" FontSize="12.5" />
+                </Border>
+
                 <ContentControl x:Name="ToolArea" Content="{Binding Workspace.SelectedTool}"
                                 ContentTemplate="{StaticResource ToolContentTemplate}" />
             </DockPanel>

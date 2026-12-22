@@ -142,6 +142,72 @@ public abstract partial class ToolViewModel : ViewModelBase
         }
     }
 
+    // ---- the case a result belongs to -----------------------------------------------------
+
+    private bool _hasTiedResults;
+
+    /// <summary>
+    /// The case that was open when the results on screen were produced, or null when none was.
+    /// The run is recorded in that case's custody log, so exports of the results are too.
+    /// </summary>
+    public CaseSession? ResultCase { get; private set; }
+
+    /// <summary>
+    /// A sentence for the examiner when the results on screen were not produced under the case
+    /// that is open now. Null when they were, or when there is nothing on screen.
+    /// </summary>
+    [ObservableProperty]
+    private string? _caseNotice;
+
+    /// <summary>True when the results came from a case other than the one open now, so they may not be bookmarked into it.</summary>
+    internal bool ResultsAreFromAnotherCase =>
+        _hasTiedResults && ResultCase is not null && !ResultCase.IsSameCase(Services.ActiveCaseContext.Current);
+
+    /// <summary>Where an export of the results is recorded: the case they came from, else the open one.</summary>
+    protected CaseSession? ExportCase => (_hasTiedResults ? ResultCase : null) ?? Services.ActiveCaseContext.Current;
+
+    /// <summary>Records which case (null for none) the results now on screen were produced under.</summary>
+    protected void TieResultsTo(CaseSession? session)
+    {
+        ResultCase = session;
+        if (!_hasTiedResults)
+        {
+            _hasTiedResults = true;
+            Services.ActiveCaseContext.Changed += OnCaseChangedUnderResults;
+        }
+        UpdateCaseNotice();
+    }
+
+    /// <summary>Forgets the tie, because the results are gone from the screen.</summary>
+    protected void ReleaseResults()
+    {
+        if (_hasTiedResults)
+        {
+            _hasTiedResults = false;
+            Services.ActiveCaseContext.Changed -= OnCaseChangedUnderResults;
+        }
+        ResultCase = null;
+        UpdateCaseNotice();
+    }
+
+    private void OnCaseChangedUnderResults(CaseSession? session) => UpdateCaseNotice();
+
+    private void UpdateCaseNotice()
+    {
+        var open = Services.ActiveCaseContext.Current;
+        CaseNotice = (_hasTiedResults, ResultCase, open) switch
+        {
+            (false, _, _) or (_, null, null) => null,
+            (_, null, { } now) =>
+                $"These results were produced before \"{now.Name}\" was opened, so the run is not in its custody log. Run the tool again to record it.",
+            (_, { } from, null) =>
+                $"These results were produced under the case \"{from.Name}\", which is no longer open.",
+            (_, { } from, { } now) => from.IsSameCase(now)
+                ? null
+                : $"These results belong to the case \"{from.Name}\", not to \"{now.Name}\". They cannot be bookmarked here; run the tool again to use them in this case.",
+        };
+    }
+
     /// <summary>Called each time this tool is brought on screen.</summary>
     protected virtual void OnSelected()
     {
@@ -473,6 +539,11 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             StatusLine = "Open a case first — bookmarks live in the case file.";
             return;
         }
+        if (ResultsAreFromAnotherCase)
+        {
+            StatusLine = $"Not bookmarked. {CaseNotice}";
+            return;
+        }
 
         try
         {
@@ -593,16 +664,8 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     protected virtual string? CustodyInput => null;
 
     /// <summary>The custody entry for one run: what was examined, with what, and how much of it was shown.</summary>
-    internal object DescribeRunForCustody(int rows, bool truncated, object? detail = null) => new
-    {
-        Tool = Id,
-        Evidence = CustodyEvidence,
-        Input = CustodyInput,
-        Rows = rows,
-        Truncated = truncated,
-        Detail = detail,
-        Coverage = Completeness is { HasNotes: true } c ? c.ToDetail() : null,
-    };
+    internal object DescribeRunForCustody(int rows, bool truncated, object? detail = null) =>
+        Services.ActiveCaseContext.DescribeRun(Id, CustodyEvidence, "completed", rows, truncated, null, detail, Completeness, CustodyInput);
 
     /// <summary>The heading of the error banner when a run fails.</summary>
     protected virtual string FailureTitle(string path) =>
@@ -633,6 +696,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         Completeness = null;
         AvailableRowCount = null;
         SelectedRow = null;
+        ReleaseResults();
         _rows.ReplaceAll([]);
         _visibleRows.ReplaceAll([]);
         OnPropertyChanged(nameof(RowCountDisplay));
@@ -665,8 +729,8 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private async Task ExportAsync(string format, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
+        // The case the rows were produced under, even if another one is open by now.
+        var custodyCase = ExportCase;
         if (_filterPending)
         {
             // The examiner typed a filter and went straight to Export: write what they asked for.
@@ -701,8 +765,10 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
 
         // What the grid shows — the row filter is part of what the examiner chose to export.
         var snapshot = VisibleRows.ToList();
+        var fromAnotherCase = ResultsAreFromAnotherCase;
         try
         {
+            ct.ThrowIfCancellationRequested();
             var written = await Task.Run(() =>
             {
                 if (ext == "json")
@@ -712,12 +778,16 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 }
                 using var w = new StreamWriter(path, append: false, System.Text.Encoding.UTF8);
                 return Cinder.Core.Export.TabularExporter.WriteCsv(snapshot, w);
-            }, ct);
-            var notes = await ToolExport.WriteCoverageNotesAsync(path, Title, CustodyEvidence, IsTruncated ? TruncationNotice : null, Completeness, ct);
+            }, CancellationToken.None);
+            // The file exists from here on, so nothing may stop its notes and its custody entry.
+            var notes = await ToolExport.WriteCoverageNotesAsync(path, Title, CustodyEvidence, IsTruncated ? TruncationNotice : null, Completeness, CancellationToken.None);
 
             StatusLine = $"Exported {written:N0} row{(written == 1 ? "" : "s")} to {path}" +
                          (notes is not null
                              ? $". The export is not the whole artifact; what is missing is written in {System.IO.Path.GetFileName(notes)} beside it."
+                             : "") +
+                         (fromAnotherCase && custodyCase is not null
+                             ? $". Recorded in the custody log of \"{custodyCase.Name}\", the case these rows came from."
                              : "");
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.DataExported, new
             {
@@ -729,7 +799,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 Input = CustodyInput,
                 Truncated = IsTruncated,
                 CoverageNotes = notes,
-            }, ct);
+            }, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -752,7 +822,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [CommunityToolkit.Mvvm.Input.RelayCommand(IncludeCancelCommand = true)]
     private async Task LoadEvidenceAsync(string? path, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
+        // The run belongs to the case it started under, even if the examiner switches case before it ends.
         var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
         if (string.IsNullOrEmpty(path))
         {
@@ -772,12 +842,18 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         AvailableRowCount = null;
         SelectedRow = null;
         _searchText = null;
+        ReleaseResults();
         _rows.ReplaceAll([]);
         _visibleRows.ReplaceAll([]);
         OnPropertyChanged(nameof(RowCountDisplay));
         OnPropertyChanged(nameof(ShowNoRows));
         var name = DisplayName(path) ?? path;
         StatusLine = $"Reading {name}…";
+
+        // Taken now: by the time a superseded run ends, these describe the run that replaced it.
+        var (evidence, input) = (CustodyEvidence, CustodyInput);
+        Task LogEndAsync(string outcome, string? reason) => Services.ActiveCaseContext.LogRunAsync(
+            custodyCase, Id, evidence, outcome, rows: 0, reason: reason, input: input);
 
         try
         {
@@ -789,6 +865,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             var result = await ParseAsync(path, ct);
             if (run != _runSerial)
             {
+                await LogEndAsync("superseded", null);
                 return;
             }
             ct.ThrowIfCancellationRequested();
@@ -806,6 +883,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 }, ct);
                 if (run != _runSerial)
                 {
+                    await LogEndAsync("superseded", null);
                     return;
                 }
             }
@@ -813,6 +891,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             _searchText = text;
             _rows.ReplaceAll(rows);
             _visibleRows.ReplaceAll(visible);
+            TieResultsTo(custodyCase);
             // A gap in coverage gets the same banner as a row limit: either way the grid is not
             // the whole artifact, and the examiner has to be told so on screen.
             Completeness = result.Completeness;
@@ -842,10 +921,14 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         }
         catch (OperationCanceledException)
         {
+            // Starting another run cancels this one before that run takes its number. Let it,
+            // so "stopped by the examiner" and "replaced by another run" can be told apart.
+            await Task.Yield();
             if (run == _runSerial)
             {
                 StatusLine = StoppedStatus;
             }
+            await LogEndAsync(run == _runSerial ? "stopped" : "superseded", null);
         }
         catch (Exception ex)
         {
@@ -855,6 +938,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 ErrorMessage = ex.Message;
                 StatusLine = FailureStatus(name);
             }
+            await LogEndAsync("failed", ex.Message);
         }
         finally
         {
