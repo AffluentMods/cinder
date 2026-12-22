@@ -8,7 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// CUSTODY — open .cinder file, walk + verify chain.
+// CUSTODY - open .cinder file, walk + verify chain.
 // =====================================================================================
 
 public sealed partial class CustodyTool

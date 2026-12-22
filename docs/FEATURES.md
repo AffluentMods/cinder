@@ -1,4 +1,4 @@
-# Cinder — feature reference
+# Cinder: feature reference
 
 A single-document map of what Cinder is, how it is built, and what every tool actually does
 today. Written so that someone (or some other AI session) picking up the codebase can
@@ -21,8 +21,8 @@ FTK Imager, the Eric Zimmerman suite, Volatility, Hindsight, ExifTool, Plaso and
 editor. C# / .NET 10, Avalonia 11 UI, Apache-2.0, no telemetry.
 
 Honest positioning: the durable value is **one modern shell over the best .NET forensics
-libraries** — Eric Zimmerman's parsers, DiscUtils, Lucene.NET, QuestPDF, SharpPcap,
-MetadataExtractor, MsgReader — plus the parts Cinder builds itself: the case store with a
+libraries** - Eric Zimmerman's parsers, DiscUtils, Lucene.NET, QuestPDF, SharpPcap,
+MetadataExtractor, MsgReader - plus the parts Cinder builds itself: the case store with a
 hash-chained custody log with signed, RFC 3161-timestamped attestations, in-process
 acquisition and conversion across raw / E01 / AFF4 / VHD / VHDX (E01 output verified with
 libewf, AFF4 with pyaff4), the three NTFS journals (`$MFT` walk, `$UsnJrnl`, `$LogFile`),
@@ -36,18 +36,18 @@ Python sidecars remain only for Volatility 3 and RAM capture.
 
 | Project | Role | Notes |
 |---|---|---|
-| `Cinder.App` | Avalonia shell, every view-model, every tool implementation, app services | ~55% of all code. **Parsing logic lives here**, in `ViewModels/Tools/*.cs`, not in the library projects — the biggest structural debt (see §9). |
+| `Cinder.App` | Avalonia shell, every view-model, every tool implementation, app services | ~55% of all code. **Parsing logic lives here**, in `ViewModels/Tools/*.cs`, not in the library projects - the biggest structural debt (see §9). |
 | `Cinder.Core` | Case store (SQLite + Dapper + migrations), custody log, hash service (MD5/SHA-1/SHA-256/BLAKE3 streaming), signature scanner (60+ magics), encrypted-container heuristic, `ExecutableResolver`, `TabularExporter`, `FeatureExtractor` | The genuinely reusable core. |
 | `Cinder.Imaging` | `EwfReader`/`EwfStream` (in-process E01, multi-segment, verification), `Aff4Reader`/`Aff4Writer` (AFF4 standard + pre-standard index layouts, zlib/snappy/LZ4/stored), `EwfWriter`, `InProcessImager` (raw/E01/AFF4/VHD/VHDX, retry + sector fallback), `ImageConverter` (any ↔ any with re-read), `EvidenceOpener` (E01 / AFF4 / VHD / VHDX / raw → `Stream`, detected by magic), mounters (VHD/VHDX/ISO via PowerShell; Linux loop), shadow-copy enumeration, write-blocker wrappers, sidecar imager/verifier | EWF reader is hardened against malformed input; damaged chunks are zero-filled and reported, never silently truncated. |
 | `Cinder.Carving` | `FileCarver` (header/footer, vectorised, 30+ signatures), `SlackUnallocCarver` | |
 | `Cinder.Hex` | `HexViewer` control (virtualised, `ILogicalScrollable`), `MmapHexBuffer`, `HexSearch` (streaming find), bookmarks, overlays | |
-| `Cinder.Search` | Lucene.NET `CaseIndex`, `SuperTimeline` + `TimelineExporter` + `MitreTagger`, `HashSetService` (NSRL, SQLite), `CommunicationGraph`, `GeoPoint` index, `VirusTotalClient`, `YaraScanner` (sidecar stub — real scanning is `Cinder.App/Services/YaraLite`) | |
+| `Cinder.Search` | Lucene.NET `CaseIndex`, `SuperTimeline` + `TimelineExporter` + `MitreTagger`, `HashSetService` (NSRL, SQLite), `CommunicationGraph`, `GeoPoint` index, `VirusTotalClient`, `YaraScanner` (sidecar stub - real scanning is `Cinder.App/Services/YaraLite`) | |
 | `Cinder.Reports` | `ReportBuilder` (Markdown model), `ReportExporter` (MD/HTML/PDF/DOCX/JSON), `QuestPdfDocument`, `DocxReportWriter` (OpenXml) | PDF and DOCX are real, in-process. |
 | `Cinder.Cases` | `Workspace` (recent cases), `EncryptedBundle` (AES-256-GCM case bundles, PBKDF2 600k), `CaseBranching` (multi-examiner branches/commits) | |
 | `Cinder.AI` | `IAiProvider`, Ollama / LM Studio / OpenAI-compatible providers, `PromptBuilder`, `AnomalyDetector` (statistical, no LLM), `NaturalLanguageQuery` (scaffold) | |
 | `Cinder.Workflow` | JSON DAG model + topological executor | Handlers live in `Cinder.App/ViewModels/Tools/WorkflowHandlers.cs`. |
 | `Cinder.Plugins` | `IPlugin` contract, `PluginLoader` (per-user trust store, SHA-256 approval per file and per dependency), `PythonScriptingHost` | Plugins run in-process; isolation is planned. |
-| `Cinder.Artifacts`, `.Windows`, `.Linux` | `IArtifact` contract; sidecar clients for the Python workers | The Windows/Linux projects are thin — the real parsers are in `Cinder.App`. |
+| `Cinder.Artifacts`, `.Windows`, `.Linux` | `IArtifact` contract; sidecar clients for the Python workers | The Windows/Linux projects are thin - the real parsers are in `Cinder.App`. |
 | `Cinder.Filesystems`, `.Memory`, `.Mobile`, `.Network`, `.Cloud` | Sidecar clients (pytsk, vol3, backup, pcap) and cloud OAuth/PKCE connectors | Cloud token exchange is unfinished. |
 | `Cinder.Sidecar` | JSON-RPC 2.0 over NDJSON stdio, `SidecarClient` | |
 | `Cinder.Native`, `.Windows`, `.Linux` | `IPlatform` abstraction; raw-device IO is stubbed | |
@@ -80,10 +80,10 @@ shell to open a file or a case).
 One SQLite file per case (`CaseStore`, migrations embedded). Tables include the case row
 and `custody_entries` (sequence, timestamp, examiner, action, details JSON, prev/entry hash).
 Chain: `SHA-256(prev ‖ US ‖ seq ‖ US ‖ ts ‖ US ‖ examiner ‖ US ‖ action ‖ US ‖ details)`
-with U+001F rejected from every field. **Tamper-evident, not tamper-proof** — the hash is
+with U+001F rejected from every field. **Tamper-evident, not tamper-proof** - the hash is
 unkeyed and stored beside the data; SECURITY.md explains.
 
-## 3. Tools — Examine
+## 3. Tools: Examine
 
 | Tool | Status | What it does | Where |
 |---|---|---|---|
@@ -119,11 +119,11 @@ columns (`VisibleRows`); **Export CSV / JSON** (formula-injection safe, exports 
 filter shows); **Bookmark selected** with a note → case `bookmarks` table + custody
 annotation; every run is written to the custody log.
 
-## 4. Tools — Analyze
+## 4. Tools: Analyze
 
 | Tool | Status | What it does |
 |---|---|---|
-| **Super-timeline** | works | `TimelineIngester` walks a triage folder: EVTX records, Prefetch run times, LNK MAC times, NTUSER UserAssist (ROT13), Chromium/Firefox history, `.eml/.msg` dates, `$I` deletions, `$UsnJrnl$J` change records, `$LogFile` name events at `$FILE_NAME` creation. Merged, sorted, histogram, filters (from/to, user, source, text, **ATT&CK**). **ATT&CK auto-tagging** on ingest (`MitreTagger`: Security/Sysmon/PowerShell event ids, execution evidence, deletions). **Export** to Timesketch JSONL, Timesketch CSV, and Sleuth Kit bodyfile — every matching event, not just the visible 5,000. |
+| **Super-timeline** | works | `TimelineIngester` walks a triage folder: EVTX records, Prefetch run times, LNK MAC times, NTUSER UserAssist (ROT13), Chromium/Firefox history, `.eml/.msg` dates, `$I` deletions, `$UsnJrnl$J` change records, `$LogFile` name events at `$FILE_NAME` creation. Merged, sorted, histogram, filters (from/to, user, source, text, **ATT&CK**). **ATT&CK auto-tagging** on ingest (`MitreTagger`: Security/Sysmon/PowerShell event ids, execution evidence, deletions). **Export** to Timesketch JSONL, Timesketch CSV, and Sleuth Kit bodyfile - every matching event, not just the visible 5,000. |
 | **Map** | works | EXIF GPS auto-ingest from a folder of images; manual points |
 | **Comm graph** | works | `.eml/.msg/.mbox` From/To → directed who-talked-to-whom, deduped identities, degrees |
 | **Full-text search** | works | Lucene.NET index built from a folder (DocumentReader for structured formats, strings fallback for binaries); standard query syntax |
@@ -133,23 +133,23 @@ annotation; every run is written to the custody log.
 | **VirusTotal** | works (needs your API key) | Hash-only lookup; only a well-formed MD5 / SHA-1 / SHA-256 is sent; logged to custody |
 | **AI Copilot** | works (BYOM) | Ollama / LM Studio / OpenAI-compatible; structured prompts from parsed artifacts (never raw bytes); disabled by default; help text warns about cloud egress; API key encrypted at rest |
 
-## 5. Tools — Acquire
+## 5. Tools: Acquire
 
 | Tool | Status | What it does |
 |---|---|---|
 | **Disk imager** | works (raw, E01, AFF4, VHD, VHDX) | `InProcessImager`: file / block device / E01 / AFF4 → `.dd`, EnCase 6 `.E01` chain (`EwfWriter`, libewf-verified), AFF4 v1.0 container (`Aff4Writer`, pyaff4-verified), or a dynamic VHD/VHDX (DiscUtils). Hash-on-read, retry then sector-level fallback with bad-sector offsets in `.log.json` (and the E01 error section), custody entry. Devices need Administrator/root. No sidecar for any format |
-| **Image verify** | works | In-process. E01: `EwfReader.VerifyAsync` re-reads the decoded media and compares to the recorded MD5/SHA-1. AFF4: re-reads the map and compares every digest recorded in `information.turtle` (MD5/SHA-1/SHA-256). VHD/VHDX: hashes the disk *contents* (what the imager's companion covers), not the container file. Raw: hashes and compares to a `.sha256/.sha1/.md5` companion or a `SHA256SUMS` line. Three distinct outcomes — verified / failed / **unverifiable** — and the result is written to custody with digests |
+| **Image verify** | works | In-process. E01: `EwfReader.VerifyAsync` re-reads the decoded media and compares to the recorded MD5/SHA-1. AFF4: re-reads the map and compares every digest recorded in `information.turtle` (MD5/SHA-1/SHA-256). VHD/VHDX: hashes the disk *contents* (what the imager's companion covers), not the container file. Raw: hashes and compares to a `.sha256/.sha1/.md5` companion or a `SHA256SUMS` line. Three distinct outcomes - verified / failed / **unverifiable** - and the result is written to custody with digests |
 | **Mount image** | partial | VHD/VHDX/ISO via `Mount-DiskImage` (Windows); Linux `losetup`+`mount` read-only; E01 needs Arsenal Image Mounter |
 | **Convert format** | works (any ↔ any) | `ImageConverter.ConvertAsync`: raw / E01 / AFF4 / VHD / VHDX in any direction; output re-read through its own reader and checked against the digest computed while writing; a container source is checked against its recorded acquisition hash too |
 | **Shadow copies** | works | `vssadmin` (Windows), btrfs/LVM/ZFS snapshots (Linux) |
 | **File carver** | works | Vectorised header/footer carving, 30+ signatures, validators for JPEG/PNG/PE, exact window ownership (no duplicate hits), slack/unallocated regions |
 
 All helper binaries (`python`, `powershell`, `vssadmin`, `lsblk`, `blockdev`, `zfs`,
-`wkhtmltopdf`, browsers) are resolved through `ExecutableResolver` — system directory then
+`wkhtmltopdf`, browsers) are resolved through `ExecutableResolver` - system directory then
 PATH, never the application or working directory (a verified planting vector for a
 portable exe run as Administrator).
 
-## 6. Tools — Case
+## 6. Tools: Case
 
 | Tool | Status | What it does |
 |---|---|---|
@@ -168,9 +168,9 @@ Also: **Home dashboard** (recent cases/evidence, first-run guide), **command pal
 ## 7. Cross-cutting behaviours worth knowing
 
 - **Evidence opening.** `EvidenceOpener.Open(path)` returns a seekable `Stream` over the
-  *media* for E01 (multi-segment), AFF4, VHD, VHDX or raw — detected by magic, not extension,
+  *media* for E01 (multi-segment), AFF4, VHD, VHDX or raw - detected by magic, not extension,
   so a renamed container still opens as a disk. Everything byte-oriented consumes that.
-- **Truncation is never silent.** Parsers cap rows (5k–100k); `IsTruncated` drives a banner
+- **Truncation is never silent.** Parsers cap rows (5k-100k); `IsTruncated` drives a banner
   and the status line, and the custody entry records it.
 - **Custody logging.** `ActiveCaseContext.LogAsync(CustodyAction.X, details)` from anywhere;
   no-op without an open case; never throws.
@@ -188,7 +188,7 @@ Also: **Home dashboard** (recent cases/evidence, first-run guide), **command pal
 
 `tests/`: `Cinder.Core.Tests` (custody, cases, hashing, signatures, search, DOCX, plugin
 loader, `ExecutableResolver`, `EncryptedBundle`, `TabularExporter`, `TimelineExporter`,
-`MitreTagger`, `FeatureExtractor`), `Cinder.Imaging.Tests` (synthetic EWF containers —
+`MitreTagger`, `FeatureExtractor`), `Cinder.Imaging.Tests` (synthetic EWF containers -
 round-trip, verification pass/fail/unverifiable, damage, every hostile-input case),
 `Cinder.Carving.Tests` (window boundaries, duplicates, non-seekable sources, slack regions),
 `Cinder.Hex.Tests` (termination, boundary spanning, mmap, short reads), `Cinder.Native.Tests`.
@@ -204,7 +204,7 @@ snappy/LZ4 reference vectors, VHD/VHDX read back through DiscUtils),
 `EvidenceOpenerHardeningTests` (renamed virtual disks, scrambled bevy, hostile geometry and
 turtle), `InProcessImagerTests` (byte-exact, bad sectors zero-filled and listed).
 Independent readers checked Cinder's writer output: libewf (pyewf 20240506) for E01, pyaff4
-0.34 for AFF4 — hashes and metadata round-trip in both.
+0.34 for AFF4 - hashes and metadata round-trip in both.
 
 CI (`.github/workflows/ci.yml`): build + test on Windows and Linux with job timeouts,
 `dotnet format` gate, dependency-audit gate, Python lint. Release (`release.yml`) refuses to
@@ -215,7 +215,7 @@ publish unless the suite passes on both platforms; Windows binary is currently u
 
 1. **Parser parity is unverified for the Windows-artifact parsers.** None is diffed against a
    reference tool; needs the CFReDS/tsk corpora. README marks Phase 4 "shipped, unverified".
-   The filesystem walker is the exception — it has a real NTFS fixture image.
+   The filesystem walker is the exception - it has a real NTFS fixture image.
 2. **Most parsing still lives in view-models.** The files under
    `src/Cinder.App/ViewModels/Tools/` hold the real parsers; the
    `Cinder.Artifacts.*` projects are thin. The filesystem walker has been moved down to
@@ -289,7 +289,7 @@ The grid colours bytes by class (printable, whitespace, control, high, null), le
 column to 16 digits above 4 GiB. The minimap is a Shannon-entropy strip sampled 4 KiB per
 band off the UI thread; ≥ 7.2 bits is drawn in the "high" hue, zeros are empty, and it is
 a scrollbar you can click and drag. The inspector shows the caret byte (hex / dec / char /
-binary), the selection with copy-as-hex and copy-as-text, a LE / BE data inspector (int8 –
+binary), the selection with copy-as-hex and copy-as-text, a LE / BE data inspector (int8 -
 uint64, float32 / 64, GUID, Unix, FILETIME, DOS, WebKit, HFS+, OLE) with `future` /
 `unlikely` plausibility notes, and the bookmark list. Both controls resolve their brushes
 from the theme tokens and repaint on theme change, so light mode is readable.

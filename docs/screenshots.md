@@ -9,7 +9,7 @@ consistent, and so nothing in them can come back to bite the project.
    generated yourself, or a public test corpus with a licence that permits
    redistribution (NIST CFReDS, Digital Corpora). If you cannot say where a byte
    in the frame came from, do not publish the frame.
-2. **No personal data in the chrome either** — check the window title, the
+2. **No personal data in the chrome either**: check the window title, the
    recents list, the path bar, and the case name. The recents list is the one
    people forget; it persists across runs and will happily show
    `C:\Users\<your-name>\Cases\real-client-matter`.
@@ -24,7 +24,7 @@ consistent, and so nothing in them can come back to bite the project.
   for.
 - **Scaling:** capture on a display scaled to 150 % or 200 % and downscale to 1600px
   wide, so the text edges stay crisp on high-density displays.
-- **Format:** PNG. Strip metadata before committing — `exiftool -all= *.png`.
+- **Format:** PNG. Strip metadata before committing - `exiftool -all= *.png`.
   A screenshot carries the capturing machine's details otherwise.
 
 ## The six shots

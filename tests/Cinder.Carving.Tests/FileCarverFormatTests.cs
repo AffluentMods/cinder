@@ -498,8 +498,8 @@ public sealed class FileCarverFormatTests : IDisposable
     // --------------------------------------------------------------------------- streams ----
 
     /// <summary>
-    /// A seekable stream of any length that is all zeros except where bytes were put — a
-    /// multi-gigabyte image without the memory — and that records how it was read.
+    /// A seekable stream of any length that is all zeros except where bytes were put - a
+    /// multi-gigabyte image without the memory - and that records how it was read.
     /// </summary>
     private sealed class SparseStream(long length) : Stream
     {

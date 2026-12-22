@@ -306,7 +306,7 @@ internal static class DocxReportWriter
     /// A text run that is safe to serialise. Evidence strings routinely carry C0 control
     /// characters (an ESC in a file name, a NUL in a registry value, a lone surrogate from a
     /// truncated UTF-16 buffer). XML 1.0 cannot represent them at all, and the Open XML SDK
-    /// throws on save — one such character in one bookmark used to fail the whole export.
+    /// throws on save - one such character in one bookmark used to fail the whole export.
     /// </summary>
     private static Text SafeText(string? text) =>
         new(XmlSafe(text)) { Space = SpaceProcessingModeValues.Preserve };

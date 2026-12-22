@@ -9,8 +9,8 @@ namespace Cinder.App.Services;
 ///
 /// <para>When this runs, the application's own UI cannot be trusted: the exception that is
 /// ending the process came out of it. So the message is shown by a separate, ordinary desktop
-/// program — <c>osascript</c> on macOS; <c>zenity</c>, <c>kdialog</c> or <c>xmessage</c> on
-/// Linux, whichever is installed — started as its own process. It needs nothing from Cinder
+/// program - <c>osascript</c> on macOS; <c>zenity</c>, <c>kdialog</c> or <c>xmessage</c> on
+/// Linux, whichever is installed - started as its own process. It needs nothing from Cinder
 /// beyond its command line and stays on screen after Cinder has exited.</para>
 ///
 /// <para>The text is always passed as an argument, never spliced into a script or a shell
@@ -35,7 +35,7 @@ internal static class FatalErrorDialog
 
     /// <summary>
     /// Shows the message with the first helper that works. Returns false when none did (no
-    /// helper installed, no display, or every attempt failed) — the caller has already written
+    /// helper installed, no display, or every attempt failed) - the caller has already written
     /// the same text to standard error, which is then all there is.
     /// </summary>
     public static bool TryShow(string title, string text)

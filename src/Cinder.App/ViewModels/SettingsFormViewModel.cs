@@ -170,7 +170,7 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
         }
     }
 
-    // Hash sets (NSRL) — shared by the Hash sets tool and the Filesystem walk.
+    // Hash sets (NSRL) - shared by the Hash sets tool and the Filesystem walk.
     [ObservableProperty] private string? _hashSetDatabase;
     [ObservableProperty] private string? _timestampAuthorityUrl;
     [ObservableProperty] private bool _hashFilesOnEnumerate;
@@ -182,7 +182,7 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
     [ObservableProperty] private string? _dropboxAppKey;
 
     /// <summary>
-    /// Why the last <see cref="SaveCommand"/> did not save, or — straight after opening — why
+    /// Why the last <see cref="SaveCommand"/> did not save, or - straight after opening - why
     /// the settings file could not be read. Null when there is nothing wrong. The view can
     /// bind this, and should keep the dialog open while it is set.
     /// </summary>

@@ -3,7 +3,7 @@ namespace Cinder.Core.Signatures;
 /// <summary>
 /// Heuristic detector for TrueCrypt / VeraCrypt encrypted containers.
 ///
-/// These formats deliberately have NO fixed magic header — the design goal is plausible
+/// These formats deliberately have NO fixed magic header - the design goal is plausible
 /// deniability, so the bytes on disk are indistinguishable from random data. We can't
 /// "detect" them in the magic-number sense. But we can flag the SHAPE of a probable
 /// container so an examiner sees a hint instead of nothing:
@@ -14,7 +14,7 @@ namespace Cinder.Core.Signatures;
 ///   4. None of the standard <see cref="MagicSignatures"/> match the header.
 ///
 /// All four conditions together produce a "probable encrypted container" badge. Each
-/// alone is meaningless — random data files exist (`/dev/random` dumps, packed archives,
+/// alone is meaningless - random data files exist (`/dev/random` dumps, packed archives,
 /// already-encrypted files of other types). The combination is what's diagnostic.
 /// </summary>
 public static class EncryptedContainerHeuristic
@@ -52,7 +52,7 @@ public static class EncryptedContainerHeuristic
             return new Result(false, entropy, $"Entropy {entropy:F2} below {EntropyThreshold:F2} threshold");
         }
         return new Result(true, entropy,
-            $"High entropy ({entropy:F2}), sector-aligned ({fileLengthBytes:N0} bytes), no known signature — probable TrueCrypt / VeraCrypt container");
+            $"High entropy ({entropy:F2}), sector-aligned ({fileLengthBytes:N0} bytes), no known signature - probable TrueCrypt / VeraCrypt container");
     }
 
     private static double ShannonEntropy(ReadOnlySpan<byte> data)

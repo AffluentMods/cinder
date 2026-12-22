@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace Cinder.Cli;
 
 /// <summary>
-/// <c>cinder-cli custody verify &lt;case-path&gt;</c> — walks the chain-of-custody log of every case
+/// <c>cinder-cli custody verify &lt;case-path&gt;</c> - walks the chain-of-custody log of every case
 /// in a case file and reports, per case, whether the hash chain is intact.
 ///
 /// <para>The exit code is the contract, because this verb is what a script or a CI job gates
@@ -93,7 +93,7 @@ public static class CustodyVerifyCommand
             return ExitUnreadable;
         }
 
-        // Custody entries whose case record is gone are still verified — and reported, since a
+        // Custody entries whose case record is gone are still verified - and reported, since a
         // chain without its case is itself a finding.
         var known = cases.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         var orphans = idsWithEntries.Where(id => !known.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToList();

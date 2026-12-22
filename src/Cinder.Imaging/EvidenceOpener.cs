@@ -15,12 +15,12 @@ public static class EvidenceOpener
 {
     /// <summary>
     /// Opens <paramref name="path"/> as a read-only seekable stream. Caller owns the
-    /// returned stream — dispose it (or wrap in <c>using</c>) when finished.
+    /// returned stream - dispose it (or wrap in <c>using</c>) when finished.
     /// </summary>
     public static Stream Open(string path)
     {
         // Sniff first 8 bytes; if EVF magic, hand back the EWF-backed Stream.
-        // Otherwise it's a raw file — return a FileStream so callers see byte-for-byte.
+        // Otherwise it's a raw file - return a FileStream so callers see byte-for-byte.
         var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
@@ -59,8 +59,8 @@ public static class EvidenceOpener
         }
         catch
         {
-            // Whatever went wrong while working out what the file is — a container with the
-            // right magic and a broken structure throws from deep inside its parser — the
+            // Whatever went wrong while working out what the file is - a container with the
+            // right magic and a broken structure throws from deep inside its parser - the
             // sniffing handle must not outlive the call: it would keep the evidence file locked
             // until the finalizer got round to it.
             fs.Dispose();
@@ -294,7 +294,7 @@ public static class EvidenceOpener
     }
 
     /// <summary>
-    /// EwfStream alone doesn't own the underlying <see cref="EwfReader"/> — wrap it so
+    /// EwfStream alone doesn't own the underlying <see cref="EwfReader"/> - wrap it so
     /// the caller's `using` properly tears down both the stream and the open segment files.
     /// </summary>
     private sealed class EwfDisposingStream : Stream, IEvidenceDamageSource, IUnreadableRangeSource

@@ -140,7 +140,7 @@ public sealed class CaseBranching
     /// <summary>Records a new commit at the head of <paramref name="branch"/> and returns its id.</summary>
     /// <exception cref="InvalidOperationException">
     /// The branch does not exist. A commit to a misspelt branch used to be inserted and then
-    /// attached to nothing — an id came back, and the work was unreachable.
+    /// attached to nothing - an id came back, and the work was unreachable.
     /// </exception>
     public string Commit(string branch, string examiner, string message, object payload)
     {
@@ -169,7 +169,7 @@ public sealed class CaseBranching
     /// <summary>Creates <paramref name="name"/> pointing at the current head of <paramref name="parent"/>.</summary>
     /// <exception cref="InvalidOperationException">
     /// The parent branch does not exist, or <paramref name="name"/> already does. A parent that
-    /// exists but has no commits yet — <c>main</c> in a new case — is a valid starting point.
+    /// exists but has no commits yet - <c>main</c> in a new case - is a valid starting point.
     /// </exception>
     public void CreateBranch(string name, string parent = "main")
     {
@@ -340,7 +340,7 @@ public sealed class CaseBranching
     /// <summary>
     /// The merge base of two heads: a commit reachable from both (following both parents of
     /// merge commits) that is not an ancestor of any other such commit. Null when the histories
-    /// share nothing — the base is then the empty state.
+    /// share nothing - the base is then the empty state.
     ///
     /// <para>"Closest by hop count" is not the same thing: after a merge, the merged-in head
     /// and the original fork point are equally many hops back, and picking the fork point
@@ -436,7 +436,7 @@ public sealed class CaseBranching
 
     /// <summary>
     /// Returns the branch's head (null when it has no commits yet) and throws when the branch
-    /// itself does not exist — two states a bare <c>SELECT head_commit</c> cannot tell apart.
+    /// itself does not exist - two states a bare <c>SELECT head_commit</c> cannot tell apart.
     /// </summary>
     private static string? RequireBranch(SqliteConnection c, SqliteTransaction? tx, string name)
     {

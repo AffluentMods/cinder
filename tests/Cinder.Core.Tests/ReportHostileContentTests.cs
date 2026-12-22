@@ -10,8 +10,8 @@ namespace Cinder.Core.Tests;
 /// <summary>
 /// A report is built from bookmarks, and a bookmark is a row out of evidence: a page title, a
 /// file name, a registry value. These tests feed the exporters the strings an adversary would
-/// plant and assert that the output stays inert — no markup, no script, no fetch, no forged
-/// table cell — and that an unprintable byte does not fail the export.
+/// plant and assert that the output stays inert - no markup, no script, no fetch, no forged
+/// table cell - and that an unprintable byte does not fail the export.
 /// </summary>
 public sealed partial class ReportHostileContentTests : IDisposable
 {
@@ -89,7 +89,7 @@ public sealed partial class ReportHostileContentTests : IDisposable
             value.Should().NotStartWithEquivalentOf("javascript:").And.NotStartWithEquivalentOf("data:").And.NotStartWithEquivalentOf("file:");
         }
 
-        // The hostile strings are still there for the reader — as text.
+        // The hostile strings are still there for the reader - as text.
         html.Should().Contain("&lt;script&gt;fetch(");
         html.Should().Contain("&lt;img src=x onerror=alert(");
     }

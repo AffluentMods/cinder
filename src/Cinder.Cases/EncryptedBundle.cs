@@ -26,8 +26,8 @@ namespace Cinder.Cases;
 /// <c>chunk size</c> bytes, which is what lets a reader seek.</para>
 ///
 /// <para><b>Format version 1</b> (one AES-GCM operation over the whole archive) is still read.
-/// It could not be written or read above 2 GiB — a .NET array cannot be larger, and the format
-/// needs ciphertext and plaintext each in one array — which is why it was replaced. Builds
+/// It could not be written or read above 2 GiB - a .NET array cannot be larger, and the format
+/// needs ciphertext and plaintext each in one array - which is why it was replaced. Builds
 /// older than this one cannot read version 2.</para>
 ///
 /// Key derivation: PBKDF2-SHA256, 600,000 iterations (OWASP-recommended as of 2024). The
@@ -129,8 +129,8 @@ public static class EncryptedBundle
     /// <summary>
     /// Encrypts an already-built ZIP into the bundle framing. Split out of
     /// <see cref="PackAsync"/> so tests can seal a
-    /// deliberately malformed archive — entry names that escape the destination, contents that
-    /// inflate without bound — which packing a real directory would never produce.
+    /// deliberately malformed archive - entry names that escape the destination, contents that
+    /// inflate without bound - which packing a real directory would never produce.
     /// </summary>
     internal static Task EncryptZipAsync(string zipPath, string outputBundlePath, string passphrase, CancellationToken ct = default)
         => EncryptZipWithChunkSizeAsync(zipPath, outputBundlePath, passphrase, DefaultChunkSize, ct);
@@ -243,7 +243,7 @@ public static class EncryptedBundle
             }
             finally
             {
-                // SECURITY: zero the key before GC. Best-effort — copies may survive elsewhere —
+                // SECURITY: zero the key before GC. Best-effort - copies may survive elsewhere -
                 // but it closes the obvious "leave the AES key sitting in RAM" window.
                 if (key is not null) CryptographicOperations.ZeroMemory(key);
             }
@@ -543,7 +543,7 @@ public static class EncryptedBundle
 
     /// <summary>
     /// Extracts an authenticated archive. SECURITY: entries are walked by hand so that
-    ///   1. ZIP-slip — any entry whose resolved destination escapes the output directory — is refused;
+    ///   1. ZIP-slip - any entry whose resolved destination escapes the output directory - is refused;
     ///   2. the total decompressed size is capped on bytes actually written (zip-bomb defense);
     ///   3. entry names containing NUL or a drive / stream qualifier are refused.
     /// </summary>
@@ -729,8 +729,8 @@ public static class EncryptedBundle
     /// Write-only stream that seals what is written to it as format-2 chunks. A full buffer is
     /// held back until more data arrives, because only then is it known not to be the last
     /// chunk; <see cref="Complete"/> seals whatever remains with the <c>last</c> flag set.
-    /// Disposing without completing leaves the output unterminated — and therefore
-    /// unreadable — on purpose: an aborted pack must not look like a whole bundle.
+    /// Disposing without completing leaves the output unterminated - and therefore
+    /// unreadable - on purpose: an aborted pack must not look like a whole bundle.
     /// </summary>
     private sealed class ChunkWriter : Stream
     {

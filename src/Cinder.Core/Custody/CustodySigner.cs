@@ -59,7 +59,7 @@ public sealed record AttestationVerification(
     /// <summary>
     /// True when the key that made the signature is one this verifier trusts: the local
     /// examiner key, a key in the trusted-keys directory, or one the caller supplied. False for
-    /// a key nobody vouched for — the signature may be mathematically perfect and still mean
+    /// a key nobody vouched for - the signature may be mathematically perfect and still mean
     /// nothing, because anyone who can write the case file can generate a key and sign with it.
     /// </summary>
     public bool KeyTrusted { get; init; }
@@ -88,8 +88,8 @@ public sealed record AttestationVerification(
     public string? ClockNote { get; init; }
 
     /// <summary>
-    /// Signature valid, made by a trusted key, chain unchanged at the attested point and —
-    /// when a timestamp is present — the timestamp holds.
+    /// Signature valid, made by a trusted key, chain unchanged at the attested point and -
+    /// when a timestamp is present - the timestamp holds.
     /// </summary>
     public bool Ok => SignatureValid && KeyTrusted && ChainMatches && (Timestamp is null || Timestamp.SignatureValid);
 }
@@ -102,7 +102,7 @@ public sealed record AttestationVerification(
 ///
 /// <para><b>Trust model.</b> Every attestation carries the public key that verifies it, and
 /// that key is stored in the case file next to the signature. A signature that verifies under
-/// its own embedded key therefore proves only that <em>someone</em> signed — an attacker who
+/// its own embedded key therefore proves only that <em>someone</em> signed - an attacker who
 /// rewrites the log can delete the examiner's attestation and insert one made with a key
 /// generated five minutes ago. What makes an attestation mean something is that its key is one
 /// the verifier already knows, from outside the case file. <see cref="VerifyAsync(Guid, CancellationToken)"/>
@@ -110,7 +110,7 @@ public sealed record AttestationVerification(
 /// <list type="number">
 /// <item>the local examiner key (the private key at <see cref="KeyPath"/>, or its <c>.pub</c>
 /// if only that is present);</item>
-/// <item>a public key file in <see cref="TrustedKeysDirectory"/> — the place to drop a
+/// <item>a public key file in <see cref="TrustedKeysDirectory"/> - the place to drop a
 /// colleague's <c>.pub</c> after checking its fingerprint with them over another channel;</item>
 /// <item>a key the caller passes explicitly, as base64 SPKI or as a fingerprint.</item>
 /// </list>
@@ -127,8 +127,8 @@ public sealed record AttestationVerification(
 /// produces) somewhere the examiner does not control is what closes that, and is a process
 /// decision rather than code.</para>
 ///
-/// <para><b>What is signed.</b> Payload version 2 —
-/// <c>cinder-custody-attestation/2|case_id|sequence|entry_hash|signed_utc|examiner</c> — binds
+/// <para><b>What is signed.</b> Payload version 2 -
+/// <c>cinder-custody-attestation/2|case_id|sequence|entry_hash|signed_utc|examiner</c> - binds
 /// the examiner name. Version 1 (<c>case_id|sequence|entry_hash|signed_utc</c>) did not, so the
 /// name on a version-1 attestation is unauthenticated; those still verify and are reported
 /// with <see cref="AttestationVerification.ExaminerBound"/> false. New attestations are always
@@ -235,7 +235,7 @@ public sealed class CustodySigner
     /// The keys <see cref="VerifyAsync(Guid, CancellationToken)"/> trusts on this workstation:
     /// the local examiner key, then every readable key in <see cref="TrustedKeysDirectory"/>,
     /// then <paramref name="additional"/> (each a base64 SPKI or a <c>SHA256:…</c>
-    /// fingerprint). Unreadable or malformed entries are skipped — a file that is not a public
+    /// fingerprint). Unreadable or malformed entries are skipped - a file that is not a public
     /// key grants no trust. Never creates a key.
     /// </summary>
     public IReadOnlyList<TrustedKey> GetTrustedKeys(IEnumerable<string>? additional = null)
@@ -533,7 +533,7 @@ public sealed class CustodySigner
     /// <paramref name="trustedKeys"/>: each a base64 SubjectPublicKeyInfo (the
     /// <c>public_key_spki</c> of an exported attestation, or the contents of a <c>.pub</c>
     /// file) or a <c>SHA256:…</c> fingerprint as Cinder displays it. Only pass keys whose
-    /// origin has been checked outside the case file being verified — a key copied out of
+    /// origin has been checked outside the case file being verified - a key copied out of
     /// that file proves nothing about it.
     /// </summary>
     public async Task<IReadOnlyList<AttestationVerification>> VerifyAsync(
@@ -617,7 +617,7 @@ public sealed class CustodySigner
     /// <summary>
     /// True when the signature verifies under the attestation's own embedded public key, for
     /// either payload version. This is the cryptographic check only: it says nothing about
-    /// whose key that is — see <see cref="AttestationVerification.KeyTrusted"/>.
+    /// whose key that is - see <see cref="AttestationVerification.KeyTrusted"/>.
     /// </summary>
     public static bool VerifySignature(CustodyAttestation a) => VerifiedPayloadVersion(a) > 0;
 
@@ -649,7 +649,7 @@ public sealed class CustodySigner
 
     /// <summary>
     /// The attestation as a self-contained JSON document. Publish it somewhere outside the
-    /// examiner's control — mail it to a supervisor, a ticket, a WORM share — and the chain
+    /// examiner's control - mail it to a supervisor, a ticket, a WORM share - and the chain
     /// gains an anchor that even the examiner cannot move.
     /// </summary>
     public static string ExportAttestation(CustodyAttestation a) => ExportAttestation(a, indented: true);

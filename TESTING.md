@@ -1,7 +1,7 @@
 # Testing Cinder before you publish
 
 This is the runbook for verifying a Cinder build end-to-end before tagging
-a release or showing the project off. It's intentionally exhaustive — work
+a release or showing the project off. It's intentionally exhaustive - work
 top-to-bottom for a fresh repo or a fresh PR, or jump to a specific section.
 
 > Everything below is **local** verification on your dev machine. The
@@ -10,10 +10,10 @@ top-to-bottom for a fresh repo or a fresh PR, or jump to a specific section.
 
 ## Table of contents
 
-1. [Build & test gates](#1-build--test-gates) — should be all-green before anything else
-2. [Smoke launch](#2-smoke-launch) — does the app actually start?
-3. [Per-tool functional walkthrough](#3-per-tool-functional-walkthrough) — exercise every tool against known evidence
-4. [Where to get sample evidence](#4-where-to-get-sample-evidence) — public, license-clean test data
+1. [Build & test gates](#1-build--test-gates) - should be all-green before anything else
+2. [Smoke launch](#2-smoke-launch) - does the app actually start?
+3. [Per-tool functional walkthrough](#3-per-tool-functional-walkthrough) - exercise every tool against known evidence
+4. [Where to get sample evidence](#4-where-to-get-sample-evidence) - public, license-clean test data
 5. [Security & supply-chain checks](#5-security--supply-chain-checks)
 6. [Release-pipeline dry run](#6-release-pipeline-dry-run)
 7. [Documentation review](#7-documentation-review)
@@ -61,7 +61,7 @@ re-commit.
 dotnet list package --vulnerable --include-transitive
 ```
 
-**Pass criterion:** "no vulnerable packages found" — across every
+**Pass criterion:** "no vulnerable packages found" - across every
 project. If `Tmds.DBus.Protocol`, `System.Text.Json`, or anything else
 shows up, pin a patched version in `Directory.Packages.props`.
 
@@ -86,7 +86,7 @@ of each.
 
 ## 2. Smoke launch
 
-### 2.1 First-launch — fresh user state
+### 2.1 First-launch: fresh user state
 
 Move your existing `%LOCALAPPDATA%\Cinder\` (Windows) or
 `~/.config/cinder/` (Linux) aside, then:
@@ -117,7 +117,7 @@ otherwise `python` on PATH. Verify:
 - With the packages installed, a PST opens in Email and a memory image lists
   its processes in Memory.
 
-### 2.3 Re-launch — state persistence
+### 2.3 Re-launch: state persistence
 
 Quit, relaunch. Verify:
 
@@ -131,7 +131,7 @@ Quit, relaunch. Verify:
 ## 3. Per-tool functional walkthrough
 
 Exercise each tool against the smallest piece of real evidence that
-proves it works. Capture a screenshot of each working tool — you'll want
+proves it works. Capture a screenshot of each working tool - you'll want
 them for the README and release page.
 
 For every tool below: open it, point it at the evidence, confirm rows
@@ -142,7 +142,7 @@ confirm the "?" help button works.
 
 | Tool | Test evidence | Pass criterion |
 |---|---|---|
-| **Hex** | Any binary file — try a 1 GB+ image | Opens instantly; scrolling smooth; inspector decodes integers/floats/GUID/FILETIME at the caret; Ctrl+F finds a string; Ctrl+D bookmarks |
+| **Hex** | Any binary file - try a 1 GB+ image | Opens instantly; scrolling smooth; inspector decodes integers/floats/GUID/FILETIME at the caret; Ctrl+F finds a string; Ctrl+D bookmarks |
 | **Strings** | Same file | "Hide gibberish" toggle works; HEADS-UP banner appears on ZIP/PDF input; double-click row jumps to byte in Hex |
 | **Signatures** | A `.docx` renamed to `.txt` | Extension-mismatch flagged; auto-route to Documents works |
 | **Hash** | Any file | All four hashes match `certutil -hashfile` (Win) or `sha256sum`/`md5sum` (Linux); progress reports while running |
@@ -156,7 +156,7 @@ confirm the "?" help button works.
 | **Custody** | New case | Genesis row appears; every action (file open, hash, report export) appends a hash-chained row |
 | **WriteBlock** | Linux only | `blockdev --setro` engages on a loopback device; readback rejects writes |
 
-### 3.3 Analyze — Windows
+### 3.3 Analyze: Windows
 
 For these you'll want a sample Windows hive set. Eric Zimmerman publishes
 clean reference hives ([linked below](#41-windows-forensic-test-data)).
@@ -178,7 +178,7 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 | **Browser history** | `History` SQLite from Chromium/Edge/Firefox | URLs + visits populate; locked DB (browser running) still parses via staged copy |
 | **Email** | Any `.msg` / `.eml` / `.mbox` | From/To/Subject/Body populate; attachments listed |
 
-### 3.4 Analyze — Linux
+### 3.4 Analyze: Linux
 
 | Tool | Test evidence | Pass criterion |
 |---|---|---|
@@ -192,7 +192,7 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 | **Mobile (iOS)** | Any iTunes backup folder | Manifest.db enumerates every file with domain + relativePath + fileID |
 | **Mobile (Android)** | Any `.ab` from `adb backup` | Per-package entries populate; encrypted backups surface "need adb password to decrypt" row |
 
-### 3.6 Analyze — search, scan, plot
+### 3.6 Analyze: search, scan, plot
 
 | Tool | Test evidence | Pass criterion |
 |---|---|---|
@@ -213,7 +213,7 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 | Tool | Test evidence | Pass criterion |
 |---|---|---|
 | **Cases** | New + open + branch + close | All four flows work; multi-case tabs switch correctly; close-tab confirms unsaved work |
-| **Reports** | A case with mixed evidence | Generate PDF, DOCX, Markdown, HTML, JSON — each is structurally valid, opens in its native viewer, exhibit cards + index render |
+| **Reports** | A case with mixed evidence | Generate PDF, DOCX, Markdown, HTML, JSON - each is structurally valid, opens in its native viewer, exhibit cards + index render |
 | **Workflows** | Any of the built-in JSON playbooks | Before the run, the table lists the paths each step reads and writes; steps run in dependency order; output goes only to the chosen folder and nothing is overwritten; the run is in the custody log |
 | **Plugins** | A signed test plugin + an unsigned one | Nothing loads until plugins are switched on; each file is listed with its SHA-256 and signer and loads only after that hash is approved; a file changed after approval, or a dependency that is not approved, is refused; `.cinder-trusted` and `.cinder-plugins.sha256` files in the folder have no effect |
 
@@ -221,30 +221,30 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 
 ## 4. Where to get sample evidence
 
-All public, license-clean. Never test against a real case file — sanitise
+All public, license-clean. Never test against a real case file - sanitise
 or use synthetic data.
 
 ### 4.1 Windows forensic test data
 
-- **Eric Zimmerman's reference data** — https://ericzimmerman.github.io/
-  → "Misc test files" — clean Registry hives, EVTX samples, Prefetch,
+- **Eric Zimmerman's reference data**: https://ericzimmerman.github.io/
+  → "Misc test files" - clean Registry hives, EVTX samples, Prefetch,
   Jumplists, ShimCache.
-- **Digital Corpora** — https://digitalcorpora.org/corpora/scenarios/ —
+- **Digital Corpora**: https://digitalcorpora.org/corpora/scenarios/ -
   full case scenarios (M57-Patents, Nitroba, etc.) with documented chain
   of custody and known answers.
-- **NIST CFReDS** — https://cfreds.nist.gov/ — the National Software
+- **NIST CFReDS**: https://cfreds.nist.gov/ - the National Software
   Reference Library and curated test images. Authoritative.
 
 ### 4.2 Memory captures
 
-- **Volatility public samples** —
+- **Volatility public samples** -
   https://github.com/volatilityfoundation/volatility/wiki/Memory-Samples
 
 ### 4.3 Network captures
 
-- **Wireshark sample captures** —
+- **Wireshark sample captures** -
   https://wiki.wireshark.org/SampleCaptures
-- **Malware-traffic-analysis.net** — https://www.malware-traffic-analysis.net/
+- **Malware-traffic-analysis.net**: https://www.malware-traffic-analysis.net/
   (treat as malware; isolate the host)
 
 ### 4.4 Generate your own quickly
@@ -374,13 +374,13 @@ Required for the README + release announcement:
 | `assets/screenshots/home.png` | Home dashboard, fresh state, "First time?" 5-step visible |
 | `assets/screenshots/hex.png` | Hex viewer with a 1 GB+ image loaded, inspector populated |
 | `assets/screenshots/evtx.png` | Event Log viewer with a real `.evtx` loaded, filter applied |
-| `assets/screenshots/report.png` | A generated PDF report — page with exhibit cards and the exhibit index |
+| `assets/screenshots/report.png` | A generated PDF report - page with exhibit cards and the exhibit index |
 | `assets/screenshots/registry.png` | Registry viewer with a SYSTEM hive expanded |
 | `assets/screenshots/dark.png` (optional) | Same shot in dark vs light to show theme support |
 
 Capture protocol:
 - 1920×1080 native, then crop the relevant region.
-- Use synthetic / public test data only — never real case material.
+- Use synthetic / public test data only - never real case material.
 - Light AND dark theme captures for at least one shot (shows theme
   support).
 - Save as PNG, < 500 KB each (run them through `pngcrush` / `oxipng` if

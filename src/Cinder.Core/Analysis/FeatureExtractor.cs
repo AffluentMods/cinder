@@ -45,8 +45,8 @@ public sealed record FeaturePreset(string Id, string Name, string Description, R
 
 /// <summary>
 /// bulk_extractor-style feature recognition over extracted strings: emails, URLs, IPs, card
-/// numbers, wallet addresses, credentials-shaped tokens. Meant for triage — "what identifiers
-/// are in this blob" — not for proof, so every preset errs toward recall and the validators
+/// numbers, wallet addresses, credentials-shaped tokens. Meant for triage - "what identifiers
+/// are in this blob" - not for proof, so every preset errs toward recall and the validators
 /// exist to cut the obvious false positives (a 16-digit number that fails Luhn is not a card).
 ///
 /// <para>Every regex carries a match timeout. The inputs are attacker-authored, and a regex
@@ -67,7 +67,7 @@ public static class FeatureExtractor
         new("url", "URLs", "http(s)://, ftp://, file://",
             Rx(@"\b(?:https?|ftp|file)://[^\s""'<>\)\]]{3,2048}")),
 
-        new("ipv4", "IPv4 addresses", "dotted quad, each octet 0–255",
+        new("ipv4", "IPv4 addresses", "dotted quad, each octet 0-255",
             Rx(@"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b")),
 
         // Loose shape (hex groups with at least two colons, so compressed `::` forms match),
@@ -78,7 +78,7 @@ public static class FeatureExtractor
             v => v.Contains(':') && IPAddress.TryParse(v, out var ip)
               && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6),
 
-        new("domain", "Domain names", "host.tld — at least one dot, alphabetic TLD",
+        new("domain", "Domain names", "host.tld - at least one dot, alphabetic TLD",
             Rx(@"\b(?:[A-Z0-9](?:[A-Z0-9\-]{0,61}[A-Z0-9])?\.)+(?:[A-Z]{2,24})\b"),
             v => !v.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
               && !v.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
@@ -86,7 +86,7 @@ public static class FeatureExtractor
               && !v.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
               && !v.EndsWith(".log", StringComparison.OrdinalIgnoreCase)),
 
-        new("creditcard", "Payment card numbers", "13–19 digits, Luhn-valid",
+        new("creditcard", "Payment card numbers", "13-19 digits, Luhn-valid",
             Rx(@"\b(?:\d[ \-]?){12,18}\d\b"),
             v => Luhn(v)),
 

@@ -227,7 +227,12 @@ public sealed class CustodyCheckTests : IDisposable
         var logged = await store.AddAsync(id, "alice", "evtx", @"C:\e.evtx", "Logon", "odd hour", "{\"User\":\"bob\"}");
         await _log.AppendAsync(id, "alice", CustodyAction.Annotation, System.Text.Json.JsonSerializer.Serialize(new
         {
-            Kind = "bookmark", BookmarkId = logged.Id, Tool = "evtx", Evidence = logged.EvidencePath, logged.Title, logged.Note,
+            Kind = "bookmark",
+            BookmarkId = logged.Id,
+            Tool = "evtx",
+            Evidence = logged.EvidencePath,
+            logged.Title,
+            logged.Note,
             RowSha256 = BookmarkStore.RowSha256(logged.RowJson),
         }));
         var old = await store.AddAsync(id, "alice", "evtx", null, "Old", null, "{}");

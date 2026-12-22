@@ -140,7 +140,7 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
         SettingsEntry = Sections.SelectMany(s => s.Tools).First(t => t.Kind == "settings");
         ApplyRailFilter();
 
-        // Home / Dashboard is selected by default — beginners never land on a blank parser.
+        // Home / Dashboard is selected by default - beginners never land on a blank parser.
         SelectedTool = Dashboard;
         ApplySelection(SelectedTool);
     }
@@ -286,7 +286,7 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
     [ObservableProperty]
     private string? _railFilter;
 
-    /// <summary>False when the filter hides every tool — the rail shows "No tools match".</summary>
+    /// <summary>False when the filter hides every tool - the rail shows "No tools match".</summary>
     [ObservableProperty]
     private bool _hasRailMatches = true;
 

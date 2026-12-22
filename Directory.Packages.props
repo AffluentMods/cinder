@@ -76,12 +76,12 @@
     <PackageVersion Include="Markdig" Version="1.6.0" />
 
     <!-- Document text extraction (PDF). Office / OpenDocument / EPUB are handled
-         in-house via System.IO.Compression.ZipArchive + XML scrape — no extra dep. -->
+         in-house via System.IO.Compression.ZipArchive + XML scrape - no extra dep. -->
     <PackageVersion Include="PdfPig" Version="0.1.14" />
 
     <!--
       DFIR parsers. Eric Zimmerman's libraries are the de-facto standard for Windows
-      forensic artifacts in .NET — Cinder consumes them in-process so Phase 4 doesn't
+      forensic artifacts in .NET - Cinder consumes them in-process so Phase 4 doesn't
       need a Python sidecar for the common cases. The Python parsers stay around for
       formats with no good C# equivalent (libpff PST, vol3 memory).
     -->
@@ -91,10 +91,10 @@
     <PackageVersion Include="Prefetch" Version="2026.5.2" />
     <PackageVersion Include="JumpList" Version="2026.5.2" />
 
-    <!-- Email / message formats — .msg + .eml + MIME. PST/OST still needs a sidecar. -->
+    <!-- Email / message formats - .msg + .eml + MIME. PST/OST still needs a sidecar. -->
     <PackageVersion Include="MsgReader" Version="6.0.11" />
 
-    <!-- DiscUtils — pure-managed file-system access (NTFS / FAT / ISO9660 / ext /
+    <!-- DiscUtils - pure-managed file-system access (NTFS / FAT / ISO9660 / ext /
          VHD / VHDX). Lets Filesystem and Carver tools read images without pytsk3. -->
     <PackageVersion Include="DiscUtils.Streams" Version="0.16.13" />
     <PackageVersion Include="DiscUtils.Core" Version="0.16.13" />
@@ -109,7 +109,7 @@
     <PackageVersion Include="SharpPcap" Version="6.3.1" />
     <PackageVersion Include="PacketDotNet" Version="1.4.8" />
 
-    <!-- ESE / Extensible Storage Engine — for SRUM (SRUDB.dat), Windows Search,
+    <!-- ESE / Extensible Storage Engine - for SRUM (SRUDB.dat), Windows Search,
          Mail, etc. The official Microsoft library. -->
     <PackageVersion Include="Microsoft.Database.Isam" Version="3.2.0" />
 
@@ -123,18 +123,18 @@
     <PackageVersion Include="Polly" Version="8.5.0" />
     <PackageVersion Include="Polly.Extensions.Http" Version="3.0.0" />
 
-    <!-- Search (Lucene.NET — picked over Tantivy per docs/plan.md §13.3) -->
+    <!-- Search (Lucene.NET - picked over Tantivy per docs/plan.md §13.3) -->
     <PackageVersion Include="Lucene.Net" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.QueryParser" Version="4.8.0-beta00018" />
 
-    <!-- Multi-pattern string matching (Aho-Corasick) — backs the in-house YARA-lite scanner. -->
+    <!-- Multi-pattern string matching (Aho-Corasick) - backs the in-house YARA-lite scanner. -->
     <PackageVersion Include="AhoCorasick" Version="2.1.20" />
 
     <!-- DOCX writer (real court-ready Word export). -->
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
 
-    <!-- EXIF / image metadata extraction — backs Map auto-ingest from images. -->
+    <!-- EXIF / image metadata extraction - backs Map auto-ingest from images. -->
     <PackageVersion Include="MetadataExtractor" Version="2.9.3" />
 
     <!-- DPAPI / CryptProtectData for at-rest API-key encryption on Windows.

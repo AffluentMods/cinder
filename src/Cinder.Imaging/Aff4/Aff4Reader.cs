@@ -13,8 +13,8 @@ namespace Cinder.Imaging.Aff4;
 /// Cinder, pyaff4, libaff4 and Evimetry write for disk images; logical (file-per-object)
 /// containers are not in scope.
 ///
-/// <para>The turtle parser is deliberately small — subjects, predicate lists, IRIs, prefixed
-/// names, literals with datatypes — because that is all these files contain, and a full RDF
+/// <para>The turtle parser is deliberately small - subjects, predicate lists, IRIs, prefixed
+/// names, literals with datatypes - because that is all these files contain, and a full RDF
 /// stack would be a large dependency for it. Everything read from the container is treated
 /// as untrusted: sizes are bounded, offsets are range-checked, and a chunk that fails to
 /// decode is zero-filled and recorded in <see cref="DamagedChunks"/> rather than aborting.</para>
@@ -461,7 +461,7 @@ public sealed partial class Aff4Reader : IDisposable
         // A chunk stored at exactly the chunk size is raw: writers keep a chunk uncompressed
         // when compressing it does not help, and this length is how every reader tells. It is
         // tested before any decoder runs, because raw media can itself be a valid zlib, LZ4 or
-        // snappy stream — a compressed file that starts on a chunk boundary is enough — and
+        // snappy stream - a compressed file that starts on a chunk boundary is enough - and
         // decoding it would silently replace evidence with its decompressed form.
         if (length == s.ChunkSize && !s.AlwaysCompressed && !IsStoredCompression(s.Compression))
         {
@@ -549,7 +549,7 @@ public sealed partial class Aff4Reader : IDisposable
 
         // Standard layout is { uint64 offset; uint32 length; } per chunk; pre-standard
         // (Evimetry / early pyaff4) is a uint32 offset list. Twelve is a multiple of four, so
-        // the length alone cannot tell them apart — decode as standard and keep it only if
+        // the length alone cannot tell them apart - decode as standard and keep it only if
         // every entry lies inside the bevy in order, which a uint32 list never does.
         if (index.Length % 12 == 0 && index.Length > 0 && TryStandardIndex(index, data.Length, out var offsets, out var lengths))
         {

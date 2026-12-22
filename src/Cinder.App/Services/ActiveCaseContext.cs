@@ -10,7 +10,7 @@ namespace Cinder.App.Services;
 /// examiner actions land in that case's chain-of-custody log.
 ///
 /// <para>Before this existed the custody log recorded case creation and manual hashing and
-/// nothing else — every parser run, mount, verification, export and report went unrecorded,
+/// nothing else - every parser run, mount, verification, export and report went unrecorded,
 /// which made the log an activity record in name only. Tools call <see cref="LogAsync(CaseSession?, string, object, CancellationToken)"/> at
 /// the points where something evidential happened; the call is a no-op when no case is open
 /// and never throws, because custody bookkeeping must not be able to fail a parse.</para>
@@ -41,12 +41,12 @@ public static class ActiveCaseContext
 
     /// <summary>
     /// Appends an entry to the active case's custody log. <paramref name="details"/> is
-    /// serialised to JSON; keep it to paths, counts and digests — the log is what a court sees.
+    /// serialised to JSON; keep it to paths, counts and digests - the log is what a court sees.
     /// </summary>
     /// <remarks>
     /// This logs to whichever case is active <em>when the call is made</em>. That is right for
-    /// something that happens in an instant. For anything that runs for a while — a parse, an
-    /// export, a scan — capture <see cref="Current"/> before the first await and use the
+    /// something that happens in an instant. For anything that runs for a while - a parse, an
+    /// export, a scan - capture <see cref="Current"/> before the first await and use the
     /// overload that takes the session, or an examiner who switches case tabs mid-run gets the
     /// entry written into the wrong case's chain of custody.
     /// </remarks>
@@ -54,13 +54,13 @@ public static class ActiveCaseContext
         LogAsync(Current, action, details, ct);
 
     /// <summary>
-    /// Appends an entry to the custody log of <paramref name="session"/> — the case that was
-    /// active when the work began, captured by the caller — regardless of which case is active
+    /// Appends an entry to the custody log of <paramref name="session"/> - the case that was
+    /// active when the work began, captured by the caller - regardless of which case is active
     /// now. A null session (no case was open when the work began) logs nothing, even if a case
     /// has been opened since: the work was not done under it.
     ///
     /// <para>Returns true when the entry was written. It never throws, because custody
-    /// bookkeeping must not be able to fail the work it describes — but a failure is not
+    /// bookkeeping must not be able to fail the work it describes - but a failure is not
     /// silent either: an entry that could not be written is a hole in the record a court
     /// reads, so the examiner is told through <see cref="ShellNotice"/>. They are told once
     /// when writing starts to fail and once more when it works again (with the number of
@@ -129,17 +129,17 @@ public static class ActiveCaseContext
     public static object DescribeRun(
         string tool, string? evidence, string outcome, int rows, bool truncated, string? reason, object? detail,
         Cinder.Core.Evidence.ScanCompleteness? coverage, string? input) => new
-    {
-        Tool = tool,
-        Evidence = evidence,
-        Input = input,
-        Outcome = outcome,
-        Reason = reason,
-        Rows = rows,
-        Truncated = truncated,
-        Detail = detail,
-        Coverage = coverage is { HasNotes: true } c ? c.ToDetail() : null,
-    };
+        {
+            Tool = tool,
+            Evidence = evidence,
+            Input = input,
+            Outcome = outcome,
+            Reason = reason,
+            Rows = rows,
+            Truncated = truncated,
+            Detail = detail,
+            Coverage = coverage is { HasNotes: true } c ? c.ToDetail() : null,
+        };
 
     // ---- failure bursts -------------------------------------------------------------------
 

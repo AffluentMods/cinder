@@ -91,7 +91,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>
     /// All cases currently "open" in the shell (i.e. shown as tabs). The user can have several
-    /// at once — useful for comparing two laptops in the same investigation, or for keeping a
+    /// at once - useful for comparing two laptops in the same investigation, or for keeping a
     /// reference case open beside an active one.
     /// </summary>
     public ObservableCollection<CaseSession> OpenCases { get; } = new();
@@ -362,7 +362,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         if (OpenBuffers.Count <= 1)
         {
-            // Last tab — empty it instead of removing.
+            // Last tab - empty it instead of removing.
             buffer.Dispose();
             return;
         }
@@ -571,7 +571,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private void CloseHelp() => IsHelpOpen = false;
 
     /// <summary>
-    /// Reopen a case the user already worked on. Skips the file picker — uses the path
+    /// Reopen a case the user already worked on. Skips the file picker - uses the path
     /// recorded with the recent-case entry. If the file is gone, OpenCaseFromPathAsync
     /// announces a friendly error.
     /// </summary>
@@ -674,7 +674,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
 /// <summary>
 /// One open case in the top-of-window tab strip. Holds just enough to display and switch back
-/// to — the actual case database is reopened on demand by services that need it.
+/// to - the actual case database is reopened on demand by services that need it.
 /// </summary>
 public sealed record CaseSession(
     Guid Id,

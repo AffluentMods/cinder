@@ -1,6 +1,6 @@
 """Cinder Linux-artifact sidecar.
 
-Pure Python — no external native libraries. Operates on a *root path* that's typically the
+Pure Python - no external native libraries. Operates on a *root path* that's typically the
 mount point of an examined Linux filesystem (or the live `/` for triage). All paths inside
 the sidecar are relative to that root.
 
@@ -386,7 +386,7 @@ def _infer_years(stamps: list[tuple[int, int, int, int, int] | None],
     """Years for classic syslog timestamps, which do not record one.
 
     ``reference`` is when the log was last written (the file's modification time, naive
-    UTC). The last line was written then, so it carries the reference's year — or the year
+    UTC). The last line was written then, so it carries the reference's year - or the year
     before, if in the reference's year it would lie in the future. Walking backwards from
     there, each time the month number goes *up* (January back to December) the log has
     crossed a New Year and the year drops by one.
@@ -927,7 +927,7 @@ def systemd_units(params: Any) -> dict[str, Any]:
 # -------------------- package manager logs --------------------
 
 _APT_ACTIONS = ("Install", "Upgrade", "Remove", "Purge", "Reinstall", "Downgrade")
-# "name:arch (version[, more])" — the list separator ", " also occurs inside the
+# "name:arch (version[, more])" - the list separator ", " also occurs inside the
 # parentheses ("(1.0, 1.1)", "(1.0, automatic)"), so entries are matched, not split.
 # A name is only tried from its first character and a bracket only up to the next one, so a long
 # line without brackets is read once instead of once per character.

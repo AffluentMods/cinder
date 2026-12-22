@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Cinder logo — the ember mark.
+  Cinder logo - the ember mark.
 
   Concept: a flame curling over a glowing ember. Forensics is what remains after
   the fire. The asymmetric flame (lean right, with a wisp falling left) gives the
   glyph a direction so it doesn't read as a generic teardrop. The inner ember is a
-  soft circle in white-hot orange that survives whatever-sized rendering — it's
+  soft circle in white-hot orange that survives whatever-sized rendering - it's
   what tells you "Cinder" even at 16×16.
 
   Palette is the Cinder accent ramp from Themes/Cinder.Tokens.axaml:
@@ -51,11 +51,11 @@
            C 31 18, 33 12, 32 3 Z"
         fill="url(#cinder-flame)" />
 
-  <!-- Inner glowing core. Slightly offset toward the bottom — that's where the
+  <!-- Inner glowing core. Slightly offset toward the bottom - that's where the
        hot coal would be. -->
   <ellipse cx="32" cy="44" rx="8" ry="9" fill="url(#cinder-core)" />
 
-  <!-- A small high-contrast highlight on the upper-left of the core — sells the
+  <!-- A small high-contrast highlight on the upper-left of the core - sells the
        sense of a real ember catching light. Removed at the smallest sizes where it
        would just blur into the core. -->
   <circle cx="29" cy="40" r="2.4" fill="#FFFFFF" opacity="0.7" />

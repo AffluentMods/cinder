@@ -2,7 +2,7 @@ using SkiaSharp;
 using Svg.Skia;
 
 // ============================================================================
-// IconGen — rasterise the Cinder ember SVG into every asset shape the app needs.
+// IconGen - rasterise the Cinder ember SVG into every asset shape the app needs.
 // ============================================================================
 
 // Walk up from bin/Debug/net10.0 until we find the repo root (the dir that has
@@ -147,7 +147,7 @@ static void WriteIco(SKPicture picture, int[] sizes, string path)
 /// <summary>
 /// Encode a 32-bpp top-down BGRA SKBitmap as a DIB (BITMAPINFOHEADER + pixel data
 /// rows, bottom-up, with the height field doubled per ICO convention to indicate
-/// that the AND mask is appended — we write an all-zero AND mask since alpha
+/// that the AND mask is appended - we write an all-zero AND mask since alpha
 /// already carries transparency).
 /// </summary>
 static byte[] EncodeBmpForIco(SKBitmap bmp)
@@ -184,7 +184,7 @@ static byte[] EncodeBmpForIco(SKBitmap bmp)
             bw.Write(c.Alpha);
         }
     }
-    // AND mask — 1 bpp, all zero (means "use alpha channel").
+    // AND mask - 1 bpp, all zero (means "use alpha channel").
     bw.Write(new byte[maskSize]);
     return ms.ToArray();
 }
@@ -200,7 +200,7 @@ static void WriteHero(SKPicture picture, string path)
     using var bmp = new SKBitmap(W, H, SKColorType.Rgba8888, SKAlphaType.Premul);
     using (var canvas = new SKCanvas(bmp))
     {
-        // Background — Cinder Surface0.
+        // Background - Cinder Surface0.
         canvas.Clear(new SKColor(0x0B, 0x0C, 0x0F));
 
         // Subtle ember glow behind the mark.

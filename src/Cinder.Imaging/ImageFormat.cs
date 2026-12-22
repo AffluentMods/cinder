@@ -2,8 +2,8 @@ namespace Cinder.Imaging;
 
 public enum ImageFormat
 {
-    Raw,    // .dd / .img — flat
-    Ewf,    // .E01 — libewf, segmented + compressed + hashed
+    Raw,    // .dd / .img - flat
+    Ewf,    // .E01 - libewf, segmented + compressed + hashed
     Aff4,   // .aff4: compressed, with recorded hashes
     Vhd,    // Microsoft VHD (footer-based)
     Vhdx,   // Microsoft VHDX (block-based)

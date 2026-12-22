@@ -32,7 +32,12 @@ public sealed class ReaderTests : IDisposable
         var bm = await bookmarks.AddAsync(c.Id, "m.okafor", "lnk", "E:\\invoice.lnk", "Shortcut to E:", "opened once", row);
         await log.AppendAsync(c.Id, "m.okafor", CustodyAction.Annotation, JsonSerializer.Serialize(new
         {
-            Kind = "bookmark", BookmarkId = bm.Id, bm.Title, bm.Note, Evidence = bm.EvidencePath, RowSha256 = BookmarkStore.RowSha256(row),
+            Kind = "bookmark",
+            BookmarkId = bm.Id,
+            bm.Title,
+            bm.Note,
+            Evidence = bm.EvidencePath,
+            RowSha256 = BookmarkStore.RowSha256(row),
         }));
         await bookmarks.AddAsync(c.Id, "m.okafor", "lnk", null, "Never logged", null, "{}");
         SqliteConnection.ClearAllPools();

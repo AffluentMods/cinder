@@ -6,8 +6,8 @@
         Theme variants: Dark (default), Light. Tokens are exposed under semantic keys
         so views never reference raw hex values.
 
-        Surface scale: Surface0 (deepest — chrome: title bar / rail / inspector / status bar)
-                     → Surface4 (highest — popovers / dropdowns).
+        Surface scale: Surface0 (deepest - chrome: title bar / rail / inspector / status bar)
+                     → Surface4 (highest - popovers / dropdowns).
         Background0 is the tool-content ground the center pane sits on.
 
         Dark palette follows the redesign mockup:
@@ -54,7 +54,7 @@
             <Color x:Key="CinderDangerColor">#F0626A</Color>
             <Color x:Key="CinderInfoColor">#5EAEFF</Color>
 
-            <!-- Hex byte classes — mirrored in Cinder.Hex.HexViewer render. -->
+            <!-- Hex byte classes - mirrored in Cinder.Hex.HexViewer render. -->
             <Color x:Key="CinderBytePrintableColor">#E7E9EE</Color>
             <Color x:Key="CinderByteWhitespaceColor">#5E7C9E</Color>
             <Color x:Key="CinderByteControlColor">#C27C8F</Color>

@@ -70,7 +70,8 @@ public sealed class EvidenceFolderTests : IDisposable
         {
             // A junction needs no privilege, unlike a symbolic link.
             using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                "cmd.exe", $"/c mklink /J \"{link}\" \"{Path.Combine(_dir, "outside")}\"") { CreateNoWindow = true })!;
+                "cmd.exe", $"/c mklink /J \"{link}\" \"{Path.Combine(_dir, "outside")}\"")
+            { CreateNoWindow = true })!;
             p.WaitForExit();
             p.ExitCode.Should().Be(0);
         }

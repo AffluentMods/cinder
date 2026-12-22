@@ -1,4 +1,4 @@
--- Cinder case database — initial schema.
+-- Cinder case database - initial schema.
 -- Append-only by convention. Mutations to existing rows are forbidden by app code.
 
 CREATE TABLE cases (

@@ -53,7 +53,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     public bool HasSelection => SelectionStart >= 0 && SelectionEnd >= SelectionStart;
     public long SelectionLength => HasSelection ? SelectionEnd - SelectionStart + 1 : 0;
     public string SelectionSummary => HasSelection
-        ? $"selected 0x{SelectionStart:X}–0x{SelectionEnd:X} · {SelectionLength:N0} byte{(SelectionLength == 1 ? "" : "s")}"
+        ? $"selected 0x{SelectionStart:X}-0x{SelectionEnd:X} · {SelectionLength:N0} byte{(SelectionLength == 1 ? "" : "s")}"
         : "";
 
     private readonly Stack<long> _navBack = new();
@@ -66,7 +66,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
 
     // ============== Caret display fields (split for muted/primary styling) ==============
 
-    public string CaretOffsetHex => Buffer is null ? "—" : $"0x{CaretOffset:X}";
+    public string CaretOffsetHex => Buffer is null ? "-" : $"0x{CaretOffset:X}";
     public string CaretOffsetDec => Buffer is null ? "" : $"{CaretOffset:N0}";
 
     public string CaretByteHex
@@ -74,7 +74,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         get
         {
             var b = ReadCaretByte();
-            return b is null ? "—" : $"0x{b.Value:X2}";
+            return b is null ? "-" : $"0x{b.Value:X2}";
         }
     }
 
@@ -222,17 +222,17 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void SetEndian(string? which) => IsLittleEndian = !string.Equals(which, "be", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Offset digits: 8 up to 4 GiB, 16 beyond — matches the grid gutter.</summary>
+    /// <summary>Offset digits: 8 up to 4 GiB, 16 beyond - matches the grid gutter.</summary>
     private string OffsetFormat => Buffer is { Length: > 0xFFFFFFFFL } ? "X16" : "X8";
 
-    public string CaretOffsetPadded => Buffer is null ? "—" : "0x" + CaretOffset.ToString(OffsetFormat, CultureInfo.InvariantCulture);
+    public string CaretOffsetPadded => Buffer is null ? "-" : "0x" + CaretOffset.ToString(OffsetFormat, CultureInfo.InvariantCulture);
 
     public string CaretByteHexShort
     {
         get
         {
             var b = ReadCaretByte();
-            return b is null ? "—" : b.Value.ToString("X2", CultureInfo.InvariantCulture);
+            return b is null ? "-" : b.Value.ToString("X2", CultureInfo.InvariantCulture);
         }
     }
 
@@ -243,7 +243,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
             var b = ReadCaretByte();
             return b switch
             {
-                null => "—",
+                null => "-",
                 0 => "NUL",
                 9 => "\\t",
                 10 => "\\n",
@@ -262,7 +262,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
             var b = ReadCaretByte();
             if (b is null)
             {
-                return "—";
+                return "-";
             }
             var s = Convert.ToString(b.Value, 2).PadLeft(8, '0');
             return s[..4] + " " + s[4..];
@@ -274,7 +274,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     public long EffectiveSelectionEnd => HasSelection ? SelectionEnd : CaretOffset;
 
     public string SelectionRangeDisplay => Buffer is null
-        ? "—"
+        ? "-"
         : $"0x{EffectiveSelectionStart.ToString(OffsetFormat, CultureInfo.InvariantCulture)}  →  0x{EffectiveSelectionEnd.ToString(OffsetFormat, CultureInfo.InvariantCulture)}";
 
     public string SelectionLengthDisplay
@@ -410,7 +410,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     private string? _formatChipNote;
 
-    /// <summary>True when the file's content contradicts its extension — the chip turns amber.</summary>
+    /// <summary>True when the file's content contradicts its extension - the chip turns amber.</summary>
     [ObservableProperty]
     private bool _formatMismatch;
 
@@ -816,7 +816,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Opens <paramref name="path"/> in this tab. The new buffer is created before anything
     /// else is touched, so when the file cannot be opened (in use by another process, access
-    /// denied, a directory) the exception leaves this view-model exactly as it was — still
+    /// denied, a directory) the exception leaves this view-model exactly as it was - still
     /// showing the previous file, or still empty and reusable.
     /// </summary>
     public void OpenFile(string path)
@@ -850,7 +850,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         var hits = _scanner.Scan(header.AsSpan(0, read));
         if (hits.Count == 0)
         {
-            // No fixed-pattern match — try the entropy heuristic. TrueCrypt / VeraCrypt
+            // No fixed-pattern match - try the entropy heuristic. TrueCrypt / VeraCrypt
             // containers ship no magic by design; flag them by shape (size + entropy).
             var heur = EncryptedContainerHeuristic.Inspect(
                 header.AsSpan(0, read),
@@ -862,7 +862,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
                 FormatChipNote = $"entropy {heur.Entropy:F2} · likely encrypted";
                 FormatMismatch = true;
                 DetectedFormat = $"Probable encrypted container (entropy {heur.Entropy:F2})";
-                DetectedFormatBadge = "⚠ High-entropy data — likely TrueCrypt / VeraCrypt container or already-encrypted blob";
+                DetectedFormatBadge = "⚠ High-entropy data - likely TrueCrypt / VeraCrypt container or already-encrypted blob";
                 return;
             }
             DetectedFormat = "Unknown";
@@ -876,7 +876,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         var matchedBytes = FormatMatchedBytes(header, best.Signature, read);
         DetectedFormat = $"{best.Signature.Label} ({matchedBytes} at 0x{best.Offset:X})";
         DetectedFormatBadge = _scanner.IsExtensionMismatch(path, header.AsSpan(0, read), out _)
-            ? $"⚠ Extension mismatch — content looks like .{best.Signature.Extension}"
+            ? $"⚠ Extension mismatch - content looks like .{best.Signature.Extension}"
             : null;
         FormatChip = best.Signature.Label;
         FormatMismatch = DetectedFormatBadge is not null;
@@ -923,7 +923,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// SHA-256 over the whole file, streamed in the background with progress and cancelled if the
-    /// tab changes. The toolbar chip only ever shows a digest that covers every byte — a prefix
+    /// tab changes. The toolbar chip only ever shows a digest that covers every byte - a prefix
     /// hash labelled "SHA-256" would be a false statement about the evidence.
     /// </summary>
     private async Task HashWholeFileAsync()

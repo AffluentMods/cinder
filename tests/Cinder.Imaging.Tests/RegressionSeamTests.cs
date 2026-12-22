@@ -99,7 +99,7 @@ public sealed class RegressionSeamTests : IDisposable
         await File.WriteAllBytesAsync(e01, EwfBuilder.Build(media, new EwfBuilder.Options { Compress = true, CorruptChunkIndex = 2 }));
         var outPath = Path.Combine(_dir, "from-damaged.dd");
 
-        // Straight through the imager's own opener — the path the acquisition tool takes.
+        // Straight through the imager's own opener - the path the acquisition tool takes.
         var result = await new InProcessImager().ImageAsync(new ImageJob(e01, outPath, ImageFormat.Raw));
 
         result.SourceDamagedChunks.Should().Be(1);

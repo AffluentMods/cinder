@@ -7,9 +7,9 @@ using Xunit;
 namespace Cinder.Core.Tests;
 
 /// <summary>
-/// Builds a synthetic <c>$LogFile</c> — restart page, fixup-protected RCRD pages, records that
+/// Builds a synthetic <c>$LogFile</c> - restart page, fixup-protected RCRD pages, records that
 /// carry FILE-record and index-entry payloads, one record spanning two pages, and stale slack
-/// from an earlier cycle — and checks the parser recovers every field and every name.
+/// from an earlier cycle - and checks the parser recovers every field and every name.
 /// </summary>
 public sealed class NtfsLogFileTests
 {
@@ -127,7 +127,7 @@ public sealed class NtfsLogFileTests
         var newest = log.Add(1, 0x0E, 0x0F, IndexEntry(9, "newest.txt", 5), 900, 0);
         var bytes = log.Build();
 
-        // The home page has not been written yet — only the tail copy at page 2 holds these
+        // The home page has not been written yet - only the tail copy at page 2 holds these
         // records, at an LSN that names the home position.
         bytes.AsSpan(HomePage0 * PageSize, PageSize).Clear();
 
@@ -475,7 +475,7 @@ public sealed class NtfsLogFileTests
             if (staleName is not null)
             {
                 // A record from an earlier cycle sitting right after the live data, past
-                // next_record_offset — exactly where circular-log slack lives.
+                // next_record_offset - exactly where circular-log slack lives.
                 var entry = IndexEntry(childRecord: 99, name: staleName, parent: 5);
                 var body = new byte[0x20 + entry.Length];
                 if (_pos + 0x30 + body.Length > PageSize)

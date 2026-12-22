@@ -74,7 +74,7 @@ public sealed class EncryptedBundleTests : IDisposable
     [Fact]
     public async Task Aborts_an_entry_that_inflates_past_the_extraction_cap()
     {
-        // The cap used to be summed from entry.Length — the uncompressed size the archive
+        // The cap used to be summed from entry.Length - the uncompressed size the archive
         // *declares*, which the attacker writes. This entry declares nothing useful and
         // inflates from a highly compressible run, so only counting real bytes catches it.
         //
@@ -95,7 +95,7 @@ public sealed class EncryptedBundleTests : IDisposable
         var outDir = Path.Combine(_root, "out4");
         await EncryptedBundle.UnpackAsync(bundle, outDir, Passphrase);
 
-        // 64 MiB is well under the production cap, so this must succeed and be byte-exact —
+        // 64 MiB is well under the production cap, so this must succeed and be byte-exact -
         // proving the counting extraction did not corrupt or truncate a legitimate archive.
         new FileInfo(Path.Combine(outDir, "bomb.bin")).Length.Should().Be(64L * 1024 * 1024);
     }

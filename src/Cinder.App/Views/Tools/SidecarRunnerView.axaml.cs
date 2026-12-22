@@ -52,7 +52,7 @@ public partial class SidecarRunnerView : UserControl
             Title = $"Pick a file for {vm.Title}",
             AllowMultiple = false,
         });
-        // Picking is the intent to read — run straight away rather than asking for a second click.
+        // Picking is the intent to read - run straight away rather than asking for a second click.
         await LoadAsync(vm, picked.FirstOrDefault()?.TryGetLocalPath());
     }
 

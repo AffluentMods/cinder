@@ -30,7 +30,7 @@ public static class Inspector
 
         rows.Add(Row("float32", 4, b, s => FormatFloat(littleEndian ? BinaryPrimitives.ReadSingleLittleEndian(s) : BinaryPrimitives.ReadSingleBigEndian(s))));
         rows.Add(Row("float64", 8, b, s => FormatFloat(littleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(s) : BinaryPrimitives.ReadDoubleBigEndian(s))));
-        // .NET's Guid(ReadOnlySpan) is the Windows mixed-endian layout regardless of the toggle —
+        // .NET's Guid(ReadOnlySpan) is the Windows mixed-endian layout regardless of the toggle -
         // label it so nobody reads it as a big-endian RFC 4122 UUID.
         rows.Add(b.Length >= 16
             ? new InspectorRow("GUID", new Guid(b[..16]).ToString("D"), "mixed")

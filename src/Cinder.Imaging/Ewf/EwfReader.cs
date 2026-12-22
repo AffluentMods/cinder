@@ -23,7 +23,7 @@ namespace Cinder.Imaging.Ewf;
 /// the writer recorded no checksum there.</para>
 ///
 /// <para><b>Hostile input.</b> Every length, count and offset in an EWF container is
-/// attacker-controlled — the whole point of the tool is to open images of unknown
+/// attacker-controlled - the whole point of the tool is to open images of unknown
 /// provenance. This parser therefore treats each of them as untrusted: section sizes are
 /// bounded and checked against the file, the section chain is required to make forward
 /// progress (so a cycle can't hang the parser), table entry counts must fit the section
@@ -42,7 +42,7 @@ namespace Cinder.Imaging.Ewf;
 /// </summary>
 public sealed class EwfReader : IDisposable
 {
-    // E V F  \t  \r  \n  0xFF 0x00 — the eight-byte EVF magic prefix.
+    // E V F  \t  \r  \n  0xFF 0x00 - the eight-byte EVF magic prefix.
     public static ReadOnlySpan<byte> Magic => new byte[] { 0x45, 0x56, 0x46, 0x09, 0x0D, 0x0A, 0xFF, 0x00 };
 
     /// <summary>Bytes in a segment's file header: magic(8) + fields-start(1) + segment-number(2) + fields-end(2).</summary>
@@ -145,7 +145,7 @@ public sealed class EwfReader : IDisposable
     /// Segment files that sit where the chain's next segments would be but are not part of this
     /// image, each with the reason: the image had already ended (its last segment closed with
     /// <c>done</c>), the file's header carries the wrong segment number, or its set identifier
-    /// is another acquisition's. They are left unread — typically the tail of an older, longer
+    /// is another acquisition's. They are left unread - typically the tail of an older, longer
     /// image that was written to the same base name. Empty for a clean chain.
     /// </summary>
     public IReadOnlyList<string> IgnoredSegments => _ignoredSegments;
@@ -400,7 +400,7 @@ public sealed class EwfReader : IDisposable
             if (++hops > MaxSectionsPerSegment)
             {
                 throw new InvalidDataException(
-                    $"EWF: segment #{segIx} exceeds {MaxSectionsPerSegment} sections — refusing to continue.");
+                    $"EWF: segment #{segIx} exceeds {MaxSectionsPerSegment} sections - refusing to continue.");
             }
             if (pos < 0 || pos + SectionHeaderLength > fileLength)
             {
@@ -446,7 +446,7 @@ public sealed class EwfReader : IDisposable
                         headerAttempts++;
                         var raw = ReadAt(file, dataStart, (int)dataLen);
                         try { segCaseDescription = DecompressString(raw, type == "header2"); }
-                        catch { /* tolerate a broken header — it is metadata, not evidence */ }
+                        catch { /* tolerate a broken header - it is metadata, not evidence */ }
                     }
                     break;
 
@@ -454,7 +454,7 @@ public sealed class EwfReader : IDisposable
                 case "volume":
                 case "data":
                     // `data` opens every later segment with a copy of the volume section, set
-                    // identifier included — the GUID one acquisition stamps on all its segments.
+                    // identifier included - the GUID one acquisition stamps on all its segments.
                     if (dataLen >= GeometrySectionLength)
                     {
                         var id = ReadAt(file, dataStart + SetIdentifierOffset, 16);
@@ -721,7 +721,7 @@ public sealed class EwfReader : IDisposable
         var dataLen = size - SectionHeaderLength;
 
         // The ceiling protects sections whose payload is read into memory. A `sectors` section
-        // holds the chunk data itself — hundreds of megabytes in any real acquisition — and is
+        // holds the chunk data itself - hundreds of megabytes in any real acquisition - and is
         // never read as a whole (chunks are addressed through the table), so it is only
         // required to lie inside the file.
         if (IsMetadataSection(type) && dataLen > MaxSectionDataBytes)
@@ -1039,7 +1039,7 @@ public sealed class EwfReader : IDisposable
     ///
     /// <para>This is the only thing that makes <see cref="RecordedMd5"/> and
     /// <see cref="RecordedSha1"/> mean anything. Those properties are the hashes the container
-    /// <em>claims</em> about itself — an examiner reading them off a metadata panel is reading
+    /// <em>claims</em> about itself - an examiner reading them off a metadata panel is reading
     /// the suspect file's own assertion, not a verification. Call this to turn the claim into
     /// a finding.</para>
     /// </summary>
@@ -1244,7 +1244,7 @@ public sealed record EwfVerificationResult(
 {
     /// <summary>
     /// True only when the container recorded at least one hash and every hash it recorded
-    /// matched. A container that records no hashes cannot be verified and returns false —
+    /// matched. A container that records no hashes cannot be verified and returns false -
     /// "nothing to check" must never read as "checked and fine".
     /// </summary>
     public bool Verified =>
@@ -1258,18 +1258,18 @@ public sealed record EwfVerificationResult(
     {
         if (Md5Match is null && Sha1Match is null)
         {
-            return $"Unverifiable — container records no acquisition hash. Computed SHA-1 {ComputedSha1}.";
+            return $"Unverifiable - container records no acquisition hash. Computed SHA-1 {ComputedSha1}.";
         }
         if (Verified)
         {
             var which = Sha1Match is not null ? "SHA-1" : "MD5";
-            return $"Verified — {which} matches the acquisition hash over {BytesVerified:N0} bytes.";
+            return $"Verified - {which} matches the acquisition hash over {BytesVerified:N0} bytes.";
         }
 
         var failed = new List<string>();
         if (Md5Match is false) failed.Add($"MD5 expected {ExpectedMd5}, got {ComputedMd5}");
         if (Sha1Match is false) failed.Add($"SHA-1 expected {ExpectedSha1}, got {ComputedSha1}");
         if (DamagedChunkCount > 0) failed.Add($"{DamagedChunkCount:N0} damaged chunk(s)");
-        return "VERIFICATION FAILED — " + string.Join("; ", failed);
+        return "VERIFICATION FAILED - " + string.Join("; ", failed);
     }
 }

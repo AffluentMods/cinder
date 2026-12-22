@@ -10,7 +10,7 @@ namespace Cinder.App.ViewModels.Tools;
 // =================================================================================
 
 // =================================================================================
-// EXAMINE — one piece of evidence at a time
+// EXAMINE - one piece of evidence at a time
 // =================================================================================
 
 public sealed partial class HexTool : ToolViewModel
@@ -219,7 +219,7 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         {
             throw new InvalidOperationException(
                 "Volatility 3 was not found. Memory needs Python 3 with the volatility3 package. " +
-                "Install it with:  python -m pip install volatility3  — then run this again.");
+                "Install it with:  python -m pip install volatility3 - then run this again.");
         }
 
         var pstree = await Cinder.App.Services.Vol3Runner.RunAsync(evidencePath, "windows.pstree.PsTree", ct);
@@ -314,7 +314,7 @@ public sealed partial class DocumentsTool : ToolViewModel
 }
 
 // =================================================================================
-// ANALYZE — across evidence
+// ANALYZE - across evidence
 // =================================================================================
 
 public sealed partial class TimelineTool : ToolViewModel

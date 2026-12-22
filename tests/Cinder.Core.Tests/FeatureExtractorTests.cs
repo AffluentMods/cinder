@@ -46,7 +46,7 @@ public sealed class FeatureExtractorTests
     [Theory]
     [InlineData("4111111111111111", true)]
     [InlineData("79927398713", false)]        // valid Luhn but only 11 digits
-    [InlineData("0000000000000000", false)]   // repeated digit passes Luhn trivially — rejected
+    [InlineData("0000000000000000", false)]   // repeated digit passes Luhn trivially - rejected
     [InlineData("4111111111111112", false)]
     public void Luhn(string digits, bool expected) => FeatureExtractor.Luhn(digits).Should().Be(expected);
 

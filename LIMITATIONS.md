@@ -66,7 +66,7 @@ can link to it.
   sign-in or download anything. When finished it is an **opt-in advanced feature**.
 - **Why "user supplies their own":** Cinder is 100% public + buildable + redistributable, so the
   project ships **no** baked-in OAuth client_ids. PKCE makes client_ids public-by-design (they're
-  not secrets — that's the whole point of PKCE), but registering one ties a personal Google /
+  not secrets - that's the whole point of PKCE), but registering one ties a personal Google /
   Microsoft / Dropbox account to the OSS project, including its ToS, quotas, and ban risk. Cinder
   declines that obligation.
 - **What the user does:** the ten-minute per-provider walkthrough lives in
@@ -98,14 +98,14 @@ of those tests exist yet because the fixture corpora (NIST CFReDS, Brian Carrier
 AboutDFIR images) are gigabytes of binary data not in the repo.
 
 This means **Cinder's parsers compile and run, but their correctness against real evidence is
-unverified**. Treat results from a parser-driven Phase 4–7 view as preliminary until the
+unverified**. Treat results from a parser-driven Phase 4-7 view as preliminary until the
 fixture-vs-reference diff is in CI.
 
 ## <a id="docx-pdfa"></a> PDF/A export
 
 - **Where:** [`Cinder.Reports.ReportExporter`](src/Cinder.Reports/ReportExporter.cs)
 - **State:** PDF renders in-process via QuestPDF. DOCX ships for real through
-  [`DocxReportWriter`](src/Cinder.Reports/DocxReportWriter.cs) on DocumentFormat.OpenXml —
+  [`DocxReportWriter`](src/Cinder.Reports/DocxReportWriter.cs) on DocumentFormat.OpenXml -
   covered by `DocxReportWriterTests`.
 - **Now:** the PDF export writes PDF/A-2b through QuestPDF (XMP `pdfaid` and output
   intent present) and fails rather than falling back to a converter that cannot. It has
@@ -140,7 +140,7 @@ fixture-vs-reference diff is in CI.
 ## <a id="custody-anchor"></a> Chain-of-custody log has no external anchor
 
 - **Where:** [`Cinder.Core.Custody.CustodyLog`](src/Cinder.Core/Custody/CustodyLog.cs)
-- **State:** Works as designed — every entry is SHA-256-chained to its predecessor and
+- **State:** Works as designed - every entry is SHA-256-chained to its predecessor and
   `VerifyAsync` recomputes the chain, catching edited, reordered and spliced entries, and entries deleted
   from the middle. Entries deleted from the end leave a chain that verifies; only an attestation
   that covers them shows it.
@@ -197,7 +197,7 @@ real thing:
 
 ## <a id="trademark-domains"></a> Trademark and domains
 
-Per plan §13.8 — file USPTO trademark on "Cinder" + Cinder logo before v0.1.0. Per §13.9 —
+Per plan §13.8 - file USPTO trademark on "Cinder" + Cinder logo before v0.1.0. Per §13.9 -
 secure `cinder.dev` and `cinderforensics.com`. Both are out-of-scope for code automation.
 
 ## <a id="signpath-account"></a> SignPath.io account

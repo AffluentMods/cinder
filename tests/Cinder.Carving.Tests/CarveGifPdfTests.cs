@@ -87,7 +87,7 @@ public sealed class CarveGifPdfTests : IDisposable
         return Concat(Ascii(version), lsd, globalColourTable ? new byte[6] : []);
     }
 
-    /// <summary>Compressed-looking data in which "00 3B" — the old end marker — occurs several times.</summary>
+    /// <summary>Compressed-looking data in which "00 3B" - the old end marker - occurs several times.</summary>
     private static byte[] DataWithEarlyFooters(int length)
     {
         var data = new byte[length];
@@ -276,7 +276,7 @@ public sealed class CarveGifPdfTests : IDisposable
 
         var hits = await Carve("pdf", ImageWith(Concat(first, second), after: []));
 
-        // The second file's marker is valid PDF and directly follows — but it follows a new
+        // The second file's marker is valid PDF and directly follows - but it follows a new
         // header, and its startxref counts from that header, not from the first file's.
         hits.Select(h => (h.Offset, h.Length)).Should().Equal(
             ((long)At, first.Length - 1L),              // the carve ends at %%EOF, before the newline

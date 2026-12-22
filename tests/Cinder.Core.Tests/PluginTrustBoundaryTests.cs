@@ -64,7 +64,7 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     /// <summary>
     /// Writes a plugin assembly with one public <see cref="IPlugin"/>. When
     /// <paramref name="helperPath"/> is given, the plugin's <c>Id</c> is whatever
-    /// <c>Helper.Ping()</c> returns — so the plugin has a genuine reference to the helper
+    /// <c>Helper.Ping()</c> returns - so the plugin has a genuine reference to the helper
     /// assembly and its behaviour shows which helper it ran against.
     /// </summary>
     private string EmitPlugin(string assemblyName, string id, string? helperPath = null, string? nativeLibrary = null)
@@ -149,7 +149,7 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     [Fact]
     public void A_sentinel_and_manifest_dropped_next_to_the_dll_approve_nothing()
     {
-        // Exactly what an attacker — or a helpful colleague's zip file — would ship: the plugin,
+        // Exactly what an attacker - or a helpful colleague's zip file - would ship: the plugin,
         // the opt-in sentinel, and a manifest that lists the plugin's own hash.
         var plugin = EmitPlugin("SelfApproved", "self-approved");
         File.WriteAllText(Path.Combine(_plugins, PluginLoader.TrustSentinelFile), "");
@@ -256,8 +256,8 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     [Fact]
     public void A_dependency_swapped_after_approval_is_refused()
     {
-        // Approve plugin + helper, then replace the helper. The plugin's own bytes — and so its
-        // approved hash — are unchanged; with Assembly.LoadFrom the new helper simply ran.
+        // Approve plugin + helper, then replace the helper. The plugin's own bytes - and so its
+        // approved hash - are unchanged; with Assembly.LoadFrom the new helper simply ran.
         var helper = EmitHelper("helper-v1");
         var plugin = EmitPlugin("NeedsHelper", "unused", helper);
         _store.SetPluginsEnabled(true);
@@ -353,7 +353,7 @@ public sealed class PluginTrustBoundaryTests : IDisposable
     {
         // Build output of a real plugin project includes Cinder.Plugins.dll. If the loader took
         // that copy, the plugin's IPlugin would be a different type from the host's and nothing
-        // would be recognised — and a doctored copy would run. The host's always wins.
+        // would be recognised - and a doctored copy would run. The host's always wins.
         var plugin = EmitPlugin("Approved", "approved-plugin");
         var hostContract = typeof(IPlugin).Assembly.Location;
         File.Copy(hostContract, Path.Combine(_plugins, Path.GetFileName(hostContract)));

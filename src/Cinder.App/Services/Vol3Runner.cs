@@ -1,5 +1,5 @@
 // =====================================================================================
-// Vol3Runner — minimal wrapper around the Volatility 3 command line.
+// Vol3Runner - minimal wrapper around the Volatility 3 command line.
 //
 // Volatility is started through its console entry point (volatility3.cli.main) with the JSON
 // renderer, and the output is parsed here. Tree plugins such as pstree nest each record's

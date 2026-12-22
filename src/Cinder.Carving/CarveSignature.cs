@@ -2,7 +2,7 @@ namespace Cinder.Carving;
 
 /// <summary>
 /// A carving rule. At its simplest: a header pattern, an optional footer and a maximum length.
-/// The optional members let a rule do what a bare header/footer pair cannot — reject a
+/// The optional members let a rule do what a bare header/footer pair cannot - reject a
 /// coincidental header before anything is read, and take the object's real length from the
 /// format's own header instead of carving a fixed maximum.
 /// </summary>

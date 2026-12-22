@@ -117,13 +117,13 @@ public sealed partial class MobileTool
     ///   &lt;version&gt;\n     (1, 2, 3, 4, or 5)
     ///   &lt;compression&gt;\n (0 = none, 1 = deflate)
     ///   &lt;encryption&gt;\n  ("none" or "AES-256")
-    /// Followed by the payload — a TAR archive that, if compression=1, is a zlib stream.
+    /// Followed by the payload - a TAR archive that, if compression=1, is a zlib stream.
     /// </summary>
     private static ParseResult ParseAdbBackup(string path, CancellationToken ct)
     {
         var rows = new List<object>();
         using var fs = File.OpenRead(path);
-        // Read header (up to 256 bytes — generous; 4 short lines).
+        // Read header (up to 256 bytes - generous; 4 short lines).
         var headerBytes = new byte[256];
         var n = fs.ReadAtLeast(headerBytes, headerBytes.Length, throwOnEndOfStream: false);
         var lines = Encoding.ASCII.GetString(headerBytes, 0, n).Split('\n');

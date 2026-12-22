@@ -9,8 +9,8 @@ using DiscUtils.Ntfs;
 namespace Cinder.Filesystems;
 
 // CA1416: DiscUtils annotates NtfsFileSystem and its Internals MFT API as Windows-only. The
-// annotation is earned by the *write* path — formatting and creating files go through
-// System.Security.Principal.SecurityIdentifier, which throws on Linux — but this walker only
+// annotation is earned by the *write* path - formatting and creating files go through
+// System.Security.Principal.SecurityIdentifier, which throws on Linux - but this walker only
 // reads, and the read path is pure managed parsing of on-disk structures with no OS
 // dependency. DiscUtilsWalkerTests runs against a checked-in NTFS image on Linux in CI, which
 // is what makes suppressing the analyzer here a verified decision rather than a hopeful one.
@@ -521,7 +521,7 @@ public static partial class DiscUtilsWalker
     /// Only a value that is explicitly <see cref="DateTimeKind.Local"/> is converted. An
     /// <see cref="DateTimeKind.Unspecified"/> value is already the reading the caller wants
     /// (ext returns UTC that way; FAT, through the identity converter, the on-disk wall
-    /// clock) — calling <c>ToUniversalTime()</c> on it would subtract this workstation's zone
+    /// clock) - calling <c>ToUniversalTime()</c> on it would subtract this workstation's zone
     /// offset and make the result depend on where the examiner sits.
     /// </summary>
     internal static DateTimeOffset? AsUtc(DateTime d)

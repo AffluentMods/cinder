@@ -2,7 +2,7 @@ namespace Cinder.Imaging.Ewf;
 
 /// <summary>
 /// Seekable read-only <see cref="Stream"/> over the raw disk exposed by an
-/// <see cref="EwfReader"/>. Caches one chunk at a time — reads spanning chunks
+/// <see cref="EwfReader"/>. Caches one chunk at a time - reads spanning chunks
 /// concatenate transparently. Thread-unsafe by design; create a per-reader stream
 /// or wrap accesses externally.
 ///
@@ -98,7 +98,7 @@ public sealed class EwfStream : Stream, IEvidenceDamageSource, IUnreadableRangeS
             {
                 // The chunk decoded shorter than its geometry says it should. EwfReader
                 // zero-fills to the logical length, so reaching here means the index and the
-                // volume geometry disagree — a structural defect, not an end-of-media. Report
+                // volume geometry disagree - a structural defect, not an end-of-media. Report
                 // it rather than returning a short read that reads as a clean EOF.
                 throw new InvalidDataException(
                     $"EWF: chunk {chunkIndex} decoded to {chunk.Length} bytes but the media geometry " +

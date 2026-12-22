@@ -12,7 +12,7 @@ namespace Cinder.App.Services;
 /// who opens a .docx / .xlsx / .pdf / .rtf actually sees the body content, not a hex dump, and
 /// by the Search tool to index a folder of evidence.
 ///
-/// <para>All extractors run in process — no Office, no LibreOffice, no Python sidecar. ZIP-based
+/// <para>All extractors run in process - no Office, no LibreOffice, no Python sidecar. ZIP-based
 /// formats (.docx / .xlsx / .pptx / .odt / .ods / .odp / .epub) parse the inner XML by hand;
 /// .pdf uses PdfPig; .rtf strips control words; .html / .xml drop tags; plain-text formats
 /// are read as-is.</para>
@@ -70,7 +70,7 @@ public static partial class DocumentReader
         if (info.Length > MaxBytes)
         {
             return new DocumentExtractResult("",
-                $"File is {info.Length:N0} bytes — Cinder's document preview is capped at {MaxBytes:N0} bytes. " +
+                $"File is {info.Length:N0} bytes - Cinder's document preview is capped at {MaxBytes:N0} bytes. " +
                 "Open it in the hex viewer for a byte-level view.",
                 false);
         }
@@ -338,7 +338,7 @@ public static partial class DocumentReader
         {
             AppendDocxBodyText(docEntry, sb, ct);
         }
-        // Headers / footers — usually small; included for completeness.
+        // Headers / footers - usually small; included for completeness.
         foreach (var entry in archive.Entries)
         {
             if (sb.Length >= Budget) break;
@@ -667,7 +667,7 @@ public static partial class DocumentReader
 
     /// <summary>
     /// Light-weight RTF text extraction. Handles the common cases (control words, control
-    /// symbols, hex-encoded chars, unicode escapes, groups). Not a full RTF parser — fonts,
+    /// symbols, hex-encoded chars, unicode escapes, groups). Not a full RTF parser - fonts,
     /// tables, embedded images, drawings, etc. are stripped to empty.
     /// </summary>
     [GeneratedRegex(@"\\u(-?\d+)\??", RegexOptions.None, RegexTimeoutMs)]
@@ -689,7 +689,7 @@ public static partial class DocumentReader
     {
         if (string.IsNullOrEmpty(rtf)) return "";
         // Unicode escapes first (\uN is a signed 16-bit UTF-16 code unit). A character outside
-        // the BMP — any emoji — is written as two of them, a surrogate pair, so each escape
+        // the BMP - any emoji - is written as two of them, a surrogate pair, so each escape
         // must become exactly one char; treating one as a whole code point throws on the pair.
         var s = RtfUnicode().Replace(rtf, m =>
             int.TryParse(m.Groups[1].ValueSpan, out var n)
@@ -700,7 +700,7 @@ public static partial class DocumentReader
             byte.TryParse(m.Groups[1].ValueSpan, System.Globalization.NumberStyles.HexNumber, null, out var b)
                 ? ((char)b).ToString()
                 : "");
-        // Destination groups (\*\foo …) — strip whole control word, leave content.
+        // Destination groups (\*\foo …) - strip whole control word, leave content.
         s = RtfDestination().Replace(s, "");
         // Plain control words.
         s = RtfControlWord().Replace(s, m =>

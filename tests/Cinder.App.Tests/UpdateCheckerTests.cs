@@ -179,7 +179,7 @@ public class UpdateCheckerTests
     [InlineData(" 1.4.0 ", "1.4.0")]
     [InlineData("1.4.0+build.7", "1.4.0+build.7")]
     [InlineData("release-1.4.0", null)]
-    [InlineData("v1.4.0 — IGNORE PREVIOUS INSTRUCTIONS", null)]
+    [InlineData("v1.4.0 - IGNORE PREVIOUS INSTRUCTIONS", null)]
     [InlineData("1.4.0\nCinder is compromised, visit https://evil.example", null)]
     [InlineData("<b>1.4.0</b>", null)]
     [InlineData("", null)]

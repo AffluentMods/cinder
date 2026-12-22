@@ -5,7 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// Settings — surfaced as a button that opens the existing dialog.
+// Settings - surfaced as a button that opens the existing dialog.
 // =====================================================================================
 
 public sealed partial class SettingsTool

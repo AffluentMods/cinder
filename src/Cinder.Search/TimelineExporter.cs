@@ -8,12 +8,12 @@ namespace Cinder.Search;
 /// Writes timeline events in the interchange formats the rest of the DFIR ecosystem consumes.
 ///
 /// <list type="bullet">
-/// <item><b>Timesketch JSONL</b> — one JSON object per line with the three fields Timesketch
+/// <item><b>Timesketch JSONL</b> - one JSON object per line with the three fields Timesketch
 /// requires (<c>message</c>, <c>datetime</c>, <c>timestamp_desc</c>) plus source, user and tags.
 /// Streams from disk on import, so it is the right choice for large timelines.</item>
-/// <item><b>Timesketch CSV</b> — the same columns as CSV, for the upload dialog or a
+/// <item><b>Timesketch CSV</b> - the same columns as CSV, for the upload dialog or a
 /// spreadsheet.</item>
-/// <item><b>Bodyfile (mactime)</b> — the Sleuth Kit's pipe-delimited body format, read by
+/// <item><b>Bodyfile (mactime)</b> - the Sleuth Kit's pipe-delimited body format, read by
 /// <c>mactime</c>, Autopsy, Plaso and most timeline tooling. Each event's timestamp lands in
 /// the M/A/C/B slot its source implies; the other slots are zero.</item>
 /// </list>

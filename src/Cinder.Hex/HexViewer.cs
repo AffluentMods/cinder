@@ -196,7 +196,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
     static HexViewer()
     {
         // Tell the wrapping ScrollViewer to re-read scroll info when EXTENT changes (buffer
-        // swap, BPR change). NOT when ScrollOffset changes — that creates a feedback loop where
+        // swap, BPR change). NOT when ScrollOffset changes - that creates a feedback loop where
         // the ScrollViewer's own thumb-drag setter triggers an invalidation that makes the
         // ScrollViewer re-query offset, which is the cause of the perceptible drag jank.
         BufferProperty.Changed.AddClassHandler<HexViewer>((c, _) => c.RaiseScrollInvalidated(EventArgs.Empty));
@@ -239,7 +239,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         MeasureGlyph();
         var contentWidth = ContentWidth;
         // Avalonia rejects ∞ from MeasureOverride. Logical scrolling means the wrapping
-        // ScrollViewer hands us its viewport size — we never claim the buffer's full extent.
+        // ScrollViewer hands us its viewport size - we never claim the buffer's full extent.
         var width = double.IsFinite(availableSize.Width)
             ? Math.Max(contentWidth, availableSize.Width)
             : contentWidth;
@@ -299,7 +299,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         {
             // Read-only here: a bound property must not be written during Render. A scroll
             // offset pushed in from a binding is used as given, except that it is never
-            // allowed below zero — the buffer is not asked for bytes before its start.
+            // allowed below zero - the buffer is not asked for bytes before its start.
             var scrollOffset = Math.Max(0, ScrollOffset);
             var caretOffset = CaretOffset;
             var bytesRead = buffer.Read(scrollOffset, read.AsSpan(0, capacity));
@@ -419,8 +419,8 @@ public sealed class HexViewer : Control, ILogicalScrollable
     private double TextCellX(int column) => TextColumnX + column * _glyphAdvance;
 
     /// <summary>
-    /// Where the renderer draws the cell for the byte at <paramref name="offset"/> — its hex
-    /// digits, or its glyph in the text pane — in control coordinates. Null when that byte is
+    /// Where the renderer draws the cell for the byte at <paramref name="offset"/> - its hex
+    /// digits, or its glyph in the text pane - in control coordinates. Null when that byte is
     /// not on a row currently in view. Built from the same column functions as
     /// <see cref="DrawRow"/>, so a test can aim the pointer at what is actually on screen.
     /// </summary>
@@ -781,7 +781,7 @@ public sealed class HexViewer : Control, ILogicalScrollable
         var hit = HitTestByteOffset(e.GetPosition(this));
 
         // Track the hovered byte so the render can wash it across both panes. Invalidate only
-        // when it actually changes — pointer-move fires far faster than we need to repaint.
+        // when it actually changes - pointer-move fires far faster than we need to repaint.
         if (!_dragging && hit != _hoverOffset)
         {
             _hoverOffset = hit;
@@ -943,8 +943,8 @@ public sealed class HexViewer : Control, ILogicalScrollable
             {
                 return;
             }
-            // Floor (not round) so thumb-drag advances row-by-row in the direction of motion
-            // — rounding causes a "snap back" near half-row thresholds that reads as jitter.
+            // Floor (not round) so thumb-drag advances row-by-row in the direction of motion -
+            // rounding causes a "snap back" near half-row thresholds that reads as jitter.
             var row = (long)Math.Floor(value.Y / _rowHeight);
             row = Math.Max(0, row);
             var maxRow = Math.Max(0, RowCount - 1);

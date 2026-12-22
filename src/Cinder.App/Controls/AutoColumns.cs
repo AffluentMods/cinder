@@ -14,7 +14,7 @@ namespace Cinder.App.Controls;
 ///
 /// <para>Why this exists: the parser tools emit anonymous objects into an
 /// <c>ObservableCollection&lt;object&gt;</c>. DataGrid's own <c>AutoGenerateColumns</c> reflects
-/// over the collection's element type — <see cref="object"/>, which has no properties — so it
+/// over the collection's element type - <see cref="object"/>, which has no properties - so it
 /// generated zero columns, and every parser showed an empty grid above a non-zero row count.</para>
 /// </summary>
 public static class AutoColumns

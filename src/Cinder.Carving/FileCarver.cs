@@ -267,8 +267,8 @@ public sealed class FileCarver
     }
 
     /// <summary>
-    /// Decides what one header hit is, how long it is, and — when it is worth keeping and an
-    /// output directory was given — writes it. Returns null for a hit that is not an object.
+    /// Decides what one header hit is, how long it is, and - when it is worth keeping and an
+    /// output directory was given - writes it. Returns null for a hit that is not an object.
     /// </summary>
     private async Task<(CarveHit Hit, long Settled)?> ExtractAsync(
         Stream input,

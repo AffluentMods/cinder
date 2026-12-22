@@ -20,8 +20,8 @@ namespace Cinder.Core.Tests;
 
 /// <summary>
 /// The TSA under test is a BouncyCastle-generated one running on a loopback listener, so the
-/// whole RFC 3161 exchange — request encoding, nonce, imprint, response parsing, token
-/// verification — is exercised against an implementation that is not .NET's own.
+/// whole RFC 3161 exchange - request encoding, nonce, imprint, response parsing, token
+/// verification - is exercised against an implementation that is not .NET's own.
 /// </summary>
 public sealed class Rfc3161TimestamperTests : IDisposable
 {
@@ -47,7 +47,7 @@ public sealed class Rfc3161TimestamperTests : IDisposable
         var v = Rfc3161Timestamper.Verify(stamp.Token, data);
         v.SignatureValid.Should().BeTrue(v.Reason);
         v.Time.Should().Be(stamp.Time);
-        v.ChainTrusted.Should().BeFalse("a self-signed test TSA is not in any trust store — and the verdict must say so rather than pretend");
+        v.ChainTrusted.Should().BeFalse("a self-signed test TSA is not in any trust store - and the verdict must say so rather than pretend");
 
         // A token is bound to the data it was issued for.
         var other = (byte[])data.Clone();

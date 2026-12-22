@@ -11,12 +11,12 @@ public partial class ReaderWindow : Window
     public ReaderWindow()
     {
         AvaloniaXamlLoader.Load(this);
-        AddHandler(DragDrop.DropEvent, OnDrop);
+        AddHandler(DragDrop.DropEvent, OnDropAsync);
     }
 
     private ReaderViewModel? Vm => DataContext as ReaderViewModel;
 
-    private async void OnOpenClick(object? sender, RoutedEventArgs e)
+    private async void OnOpenClickAsync(object? sender, RoutedEventArgs e)
     {
         var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -33,7 +33,7 @@ public partial class ReaderWindow : Window
         }
     }
 
-    private async void OnDrop(object? sender, DragEventArgs e)
+    private async void OnDropAsync(object? sender, DragEventArgs e)
     {
         if (e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is { } path && Vm is { IsBusy: false } vm)
         {

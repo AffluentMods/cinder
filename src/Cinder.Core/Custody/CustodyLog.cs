@@ -78,7 +78,7 @@ public sealed class CustodyLog : ICustodyLog
         // SECURITY: the chain hash uses U+001F as a field separator. If any field were allowed
         // to contain U+001F, an attacker could craft two semantically different entries that
         // hash to the same value (separator injection), defeating the chain's one real
-        // guarantee — that an existing entry cannot be altered undetected. We reject the
+        // guarantee - that an existing entry cannot be altered undetected. We reject the
         // separator, and the other C0 controls that have no business in these fields, up front.
         if (ContainsSeparatorOrControl(examiner))
         {

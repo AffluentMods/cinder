@@ -9,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// CASES — workspace recents + create + open.
+// CASES - workspace recents + create + open.
 // =====================================================================================
 
 public sealed partial class CasesTool

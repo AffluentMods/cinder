@@ -123,7 +123,7 @@ public sealed partial class ShellbagsTool
             };
             if (!string.IsNullOrEmpty(value)) return value;
         }
-        catch { /* parser threw on a malformed blob — fall through */ }
+        catch { /* parser threw on a malformed blob - fall through */ }
 
         // Fallback: pull out the longest run of printable Latin / UTF-16 from the blob so the
         // user sees *something* useful instead of an empty cell.

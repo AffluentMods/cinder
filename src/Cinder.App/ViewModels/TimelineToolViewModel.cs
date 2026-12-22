@@ -202,7 +202,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
         }
         if (session?.Path is null)
         {
-            StatusLine = "Open a case first — bookmarks live in the case file.";
+            StatusLine = "Open a case first - bookmarks live in the case file.";
             return;
         }
         if (!session.IsSameCase(_current.Case))
@@ -220,7 +220,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
                 ["ATT&CK"] = e.TagsDisplay,
                 ["Summary"] = e.Summary,
             };
-            var title = $"Timeline: {e.Timestamp:u} {e.Source} — {(e.Summary.Length > 60 ? e.Summary[..60] + "…" : e.Summary)}";
+            var title = $"Timeline: {e.Timestamp:u} {e.Source} - {(e.Summary.Length > 60 ? e.Summary[..60] + "…" : e.Summary)}";
             var store = new Cinder.Core.Cases.BookmarkStore(new Cinder.Core.Cases.CaseStore(session.Path));
             var bm = await store.AddAsync(session.Id, Environment.UserName, "timeline", _current.Evidence, title, BookmarkNote,
                 System.Text.Json.JsonSerializer.Serialize(values), ct);
@@ -386,7 +386,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Writes every event matching the applied filter — not only the rows the grid shows — as
+    /// Writes every event matching the applied filter - not only the rows the grid shows - as
     /// Timesketch JSONL, Timesketch CSV, or the Sleuth Kit body format.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanUseTimeline))]

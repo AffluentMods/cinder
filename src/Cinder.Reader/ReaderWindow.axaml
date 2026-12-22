@@ -20,7 +20,7 @@
                         <Run Text="Examiner" /><Run Text=" " /><Run Text="{Binding Case.Examiner, Mode=OneWay}" /><Run Text=", created " /><Run Text="{Binding Case.Created, Mode=OneWay}" /><Run Text=" UTC, opened read-only" />
                     </TextBlock>
                 </StackPanel>
-                <Button Grid.Column="1" Content="Open a case…" Click="OnOpenClick" IsEnabled="{Binding !IsBusy}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="Open a case…" Click="OnOpenClickAsync" IsEnabled="{Binding !IsBusy}" VerticalAlignment="Center" />
             </Grid>
         </Border>
 
@@ -53,7 +53,7 @@
                 <TextBlock Text="Read a case someone sent you" FontSize="18" FontWeight="600" HorizontalAlignment="Center" />
                 <TextBlock TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource CinderForegroundMutedBrush}"
                            Text="Open a .cinder case or an encrypted .cinderbundle, or drop one here. Cinder Reader checks the custody log and shows the findings. It never changes the file." />
-                <Button Classes="accent" Content="Open a case…" Click="OnOpenClick" HorizontalAlignment="Center" IsEnabled="{Binding !IsBusy}" />
+                <Button Classes="accent" Content="Open a case…" Click="OnOpenClickAsync" HorizontalAlignment="Center" IsEnabled="{Binding !IsBusy}" />
             </StackPanel>
             <StackPanel Spacing="10" Width="360" IsVisible="{Binding NeedsPassphrase}">
                 <TextBlock Text="{Binding FileName, StringFormat='{}{0} is encrypted'}" FontSize="16" FontWeight="600" TextWrapping="Wrap" />

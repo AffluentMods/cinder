@@ -29,7 +29,7 @@ public static class OAuthPkceHelper
 
     /// <summary>
     /// A fresh CSRF nonce for one authorization attempt. Sent as <c>state</c> and required back
-    /// on the redirect — a callback that a different page, tab or process fires at the loopback
+    /// on the redirect - a callback that a different page, tab or process fires at the loopback
     /// listener will not carry it and is rejected.
     /// </summary>
     public static string GenerateState()

@@ -43,7 +43,7 @@ Out of scope:
 
 ## Bug bounty
 
-Cinder is a free OSS project with no funding for bounties. Reporters are credited in the CHANGELOG, the GitHub Security Advisory, and a Hall of Fame on the website. We're sorry we can't pay you — and very grateful you reported.
+Cinder is a free OSS project with no funding for bounties. Reporters are credited in the CHANGELOG, the GitHub Security Advisory, and a Hall of Fame on the website. We're sorry we can't pay you - and very grateful you reported.
 
 ## Threat model
 
@@ -118,26 +118,26 @@ A second audit ahead of the public release. The findings that produced code chan
   `Process.Start`. Windows resolves a bare name against *the directory the running executable
   was loaded from* before the system directory and before PATH. Cinder ships as a portable
   single-file executable that examiners keep alongside their case files, and it processes
-  adversary-authored data — so a `python.exe` dropped next to `Cinder.exe` was executed in
+  adversary-authored data - so a `python.exe` dropped next to `Cinder.exe` was executed in
   preference to the real interpreter, at whatever privilege Cinder held. The documentation asks
   for Administrator.
 
   Verified by experiment, not by reading: a probe executable with `cmd.exe` renamed to
   `python.exe` beside it ran the planted binary. (The *current* directory turned out not to be
-  searched — safe process search mode is active — so only the application-directory half of the
+  searched - safe process search mode is active - so only the application-directory half of the
   documented search order was actually exploitable.) All call sites now go through
   `Cinder.Core.Diagnostics.ExecutableResolver`, which searches the Windows system directory and
   PATH and never the application or working directory. Re-verified with the same probe.
 
 - **The case-bundle extraction cap counted attacker-declared bytes.** `EncryptedBundle` summed
-  `ZipArchiveEntry.Length` — the uncompressed size the archive *claims* — against its 32 GB
+  `ZipArchiveEntry.Length` - the uncompressed size the archive *claims* - against its 32 GB
   ceiling, then extracted without bound. A crafted bundle could declare a few hundred bytes per
   entry and inflate arbitrarily. Extraction is now a counting copy that aborts on the real byte
   total and deletes the partial file. (Bundles are AES-GCM authenticated, so this needed a
-  bundle from someone you accepted one from — which is the normal way bundles move.)
+  bundle from someone you accepted one from - which is the normal way bundles move.)
 
 - **settings.json was world-readable on Linux/macOS.** It holds the AI provider API key, and
-  the non-Windows encryption fallback derives its key from the machine and user name — so any
+  the non-Windows encryption fallback derives its key from the machine and user name - so any
   local account that could read the file could also reproduce the key. Two documented-but-weak
   controls cancelling each other out. The file is now created 0600 on Unix; Windows
   `%LOCALAPPDATA%` was already ACL-scoped.
@@ -154,15 +154,15 @@ that discarded its PKCE verifier, have been fixed since; see "OAuth loopback flo
 ## Review of the format and journal work (September 2026, post-audit)
 
 The EWF writer, AFF4 reader / writer, `$LogFile` parser, RFC 3161 client and in-process
-imager landed after the pre-release audit. They were reviewed against the same threat model —
-evidence files are attacker-controlled bytes; network peers are hostile — with these results:
+imager landed after the pre-release audit. They were reviewed against the same threat model -
+evidence files are attacker-controlled bytes; network peers are hostile - with these results:
 
-- **Fixed — `Rfc3161Timestamper` unbounded response buffering** (Medium). Headers-first read,
+- **Fixed - `Rfc3161Timestamper` unbounded response buffering** (Medium). Headers-first read,
   1 MiB declared-length ceiling, streamed body under a running cap.
-- **Fixed — `Aff4Reader` bevy ceiling** (Low). 2 GiB → 512 MiB; a container can no longer ask
+- **Fixed - `Aff4Reader` bevy ceiling** (Low). 2 GiB → 512 MiB; a container can no longer ask
   for a 2 GiB allocation per stream. Chunk indices are 64-bit so a multi-TiB image with small
   chunks cannot wrap into the wrong chunk.
-- **Fixed — Verify tool false negatives on VHD / VHDX** (correctness, not security, but a
+- **Fixed - Verify tool false negatives on VHD / VHDX** (correctness, not security, but a
   false "verification failed" against evidence is a finding in its own right).
 - **Reviewed, no change:** `NtfsLogFile` (1 MiB client-data ceiling, continuation bounded by
   page count, attribute walk capped, every payload decoder length-checked, torn pages left
@@ -182,7 +182,7 @@ the open rather than leaving them implicit.
 
 - **API keys at rest**. Settings.json values containing `apiKey` / `ApiKey` / `api_key`
   are now encrypted before write and decrypted on load. On Windows we use DPAPI
-  (`CurrentUser` scope) — only the same user on the same machine can decrypt. On Linux /
+  (`CurrentUser` scope) - only the same user on the same machine can decrypt. On Linux /
   macOS we fall back to an AES-GCM scheme with the key derived from
   `MachineName + UserName + "cinder.v1"`; that's obfuscation rather than real protection
   (anyone with read access to your home directory and machine ID can decrypt). True
@@ -237,19 +237,19 @@ no entries at all.
 It does **not** notice entries cut from the **end**: what is left is a shorter chain with nothing
 wrong in it.
 
-It does **not** resist a deliberate rewrite. The hash is unkeyed and every entry — including
-every stored hash — lives in the same SQLite file as the data it protects. Anyone who can write
+It does **not** resist a deliberate rewrite. The hash is unkeyed and every entry - including
+every stored hash - lives in the same SQLite file as the data it protects. Anyone who can write
 that file can recompute the entire chain from the genesis entry forward and produce a log that
 verifies cleanly. There is no secret an attacker lacks and no external anchor to check against.
 
 So the correct claim is **tamper-evident against modification of an existing log**, not
 tamper-proof, and not "court-defensible" on its own. Its evidentiary value comes from the same
-place it does for any examiner's notes: the surrounding process — who held the file, on what
+place it does for any examiner's notes: the surrounding process - who held the file, on what
 media, under what access controls.
 
-### Attestations — the anchor (shipped)
+### Attestations: the anchor (shipped)
 
-`CustodySigner` signs the chain's tip — `(case_id, sequence, entry_hash, signed_utc)` — with an
+`CustodySigner` signs the chain's tip - `(case_id, sequence, entry_hash, signed_utc)` - with an
 ECDSA P-256 key generated in the examiner's own profile
 (`<LocalAppData>/Cinder/examiner-signing-key.p8`, mode 0600 on Unix). The attestation, public
 key included, is stored in the case file (`custody_attestations`) and can be exported as a
@@ -257,7 +257,7 @@ self-contained JSON document. Signing is itself an entry in the log, and is note
 computer (`signed-tips.jsonl`, beside the key).
 
 What that changes: a rewrite of the log after signing re-hashes the chain consistently, and
-`VerifyAsync` on the chain says "intact" — but the entry at the attested sequence no longer
+`VerifyAsync` on the chain says "intact" - but the entry at the attested sequence no longer
 carries the attested hash, and re-signing needs the private key. So the guarantee becomes:
 **nobody who lacks the examiner's key can alter the log up to the attested point and still show
 a valid attestation for it.** `CustodySignerTests` demonstrates exactly this: full rewrite, chain
@@ -275,15 +275,15 @@ is. Two things close that, one in code and one in process:
 - **RFC 3161 trusted timestamps** (`Rfc3161Timestamper`). With a Time-Stamp Authority
   configured, signing also sends the SHA-256 of the attestation signature to the TSA and
   stores its countersigned token (DER, self-contained) beside the attestation. The examiner
-  can still sign a rewritten log, but cannot make the new attestation look older than it is —
+  can still sign a rewritten log, but cannot make the new attestation look older than it is -
   the time comes from the TSA's clock and signature. Verification checks the token's imprint
   against the signature and the token's CMS signature under the certificate it carries; whether
   that certificate chains to a root the machine trusts is reported separately, because many
   TSAs run roots that are not in system stores. `Rfc3161TimestamperTests` runs the exchange
   against a BouncyCastle TSA rather than a mock, and includes grafting a token onto a different
   signature (rejected).
-- **Publishing the export** somewhere the examiner cannot edit — a supervisor's inbox, a
-  ticket, a WORM share — which remains a process step, not code.
+- **Publishing the export** somewhere the examiner cannot edit - a supervisor's inbox, a
+  ticket, a WORM share - which remains a process step, not code.
 
 Present a Cinder custody log with attestations as: a self-checking activity record whose
 state at each attested point is signed by the examiner's key. Without attestations, present

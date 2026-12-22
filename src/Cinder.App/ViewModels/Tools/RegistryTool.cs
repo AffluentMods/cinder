@@ -36,7 +36,7 @@ public sealed partial class RegistryTool
         }
         if (depthBudget < 0)
         {
-            // Keys below the depth limit exist but were not walked — still a partial view.
+            // Keys below the depth limit exist but were not walked - still a partial view.
             truncated = true;
             return;
         }

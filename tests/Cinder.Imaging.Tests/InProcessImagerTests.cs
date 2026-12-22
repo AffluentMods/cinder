@@ -60,7 +60,7 @@ public sealed class InProcessImagerTests : IDisposable
         var written = await File.ReadAllBytesAsync(outPath);
         written.Length.Should().Be(data.Length);
         written.AsSpan((int)badStart, (int)badLength).ToArray().Should().OnlyContain(b => b == 0);
-        // Everything outside the damage is intact — including the rest of the damaged block.
+        // Everything outside the damage is intact - including the rest of the damaged block.
         written.AsSpan(0, (int)badStart).ToArray().Should().Equal(data.AsSpan(0, (int)badStart).ToArray());
         written.AsSpan((int)(badStart + badLength)).ToArray().Should().Equal(data.AsSpan((int)(badStart + badLength)).ToArray());
 

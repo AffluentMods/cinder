@@ -9,7 +9,7 @@ namespace Cinder.App.Views;
 
 /// <summary>
 /// The "Hash a file…" dialog. Hashing starts on open when the dialog was given a path, a
-/// dropped or browsed file starts it again, and closing the window stops a run in progress —
+/// dropped or browsed file starts it again, and closing the window stops a run in progress -
 /// a multi-gigabyte read must not carry on behind a dialog that is no longer there.
 /// </summary>
 public partial class HashDialog : Window

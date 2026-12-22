@@ -3,7 +3,7 @@ using System.Runtime.Versioning;
 namespace Cinder.Native.Windows;
 
 /// <summary>
-/// Windows <see cref="IPlatform"/>. Phase 0 stub — concrete imaging / VSS / write-blocker
+/// Windows <see cref="IPlatform"/>. Phase 0 stub - concrete imaging / VSS / write-blocker
 /// implementations land in Phase 2. The interface surface is in place so DI wiring in the shell
 /// is platform-aware from day one.
 /// </summary>

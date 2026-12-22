@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// PLUGINS — load .dll from a folder.
+// PLUGINS - load .dll from a folder.
 // =====================================================================================
 
 public sealed partial class PluginsTool

@@ -23,7 +23,7 @@ public sealed class DropboxConnector : ICloudConnector
 
     public Task<Uri> BeginAuthAsync(string redirectLoopbackUri, CancellationToken ct)
     {
-        // The verifier must survive until CompleteAuthAsync — it was previously discarded here,
+        // The verifier must survive until CompleteAuthAsync - it was previously discarded here,
         // which made the exchange impossible to complete.
         var (verifier, challenge) = OAuthPkceHelper.GeneratePkcePair();
         _pendingVerifier = verifier;

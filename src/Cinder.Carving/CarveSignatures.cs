@@ -5,8 +5,8 @@ namespace Cinder.Carving;
 /// <summary>
 /// Built-in carving rules for the forensically common formats.
 ///
-/// <para>A header pattern alone is weak evidence — "MZ" and "BM" each occur about once in
-/// every 64 KiB of compressed data — and a fixed maximum length is no length at all. So every
+/// <para>A header pattern alone is weak evidence - "MZ" and "BM" each occur about once in
+/// every 64 KiB of compressed data - and a fixed maximum length is no length at all. So every
 /// rule here that can do better does: it checks the structure behind the pattern before
 /// anything is read (<see cref="CarveSignature.Probe"/> returning
 /// <see cref="CarveProbeResult.NotThisFormat"/> drops the hit), and it takes the object's size
@@ -382,8 +382,8 @@ public static class CarveSignatures
     }
 
     /// <summary>
-    /// Walks the GIF block structure to the trailer byte. The bytes <c>00 3B</c> — a block
-    /// terminator followed by the trailer — are what a GIF ends with, but the same two bytes
+    /// Walks the GIF block structure to the trailer byte. The bytes <c>00 3B</c> - a block
+    /// terminator followed by the trailer - are what a GIF ends with, but the same two bytes
     /// turn up inside compressed image data about once in every 64 KiB, so cutting at their
     /// first occurrence truncates most images of any size. Image data is a chain of length-
     /// prefixed sub-blocks; following the lengths steps over it without looking inside.
@@ -602,7 +602,7 @@ public static class CarveSignatures
             }
             else if (size == 0)
             {
-                // "Extends to the end of the file" — which carving cannot know.
+                // "Extends to the end of the file" - which carving cannot know.
                 return boxes >= 1 ? Unknown : No;
             }
             else if (size < 8)
@@ -647,15 +647,15 @@ public static class CarveSignatures
     /// <summary>
     /// Finds the end-of-file marker that ends the document, which is often not the first one.
     ///
-    /// <para>A PDF saved incrementally keeps its old content and appends a new section — more
-    /// objects, a cross-reference table, <c>startxref</c>, <c>%%EOF</c> — for every save; a
+    /// <para>A PDF saved incrementally keeps its old content and appends a new section - more
+    /// objects, a cross-reference table, <c>startxref</c>, <c>%%EOF</c> - for every save; a
     /// linearised ("fast web view") PDF has an <c>%%EOF</c> after its first-page section, a few
     /// hundred bytes in; and a PDF attached inside another brings its own. Stopping at the
     /// first marker carves, respectively, an outdated revision, a stub, or half a file.</para>
     ///
     /// <para>Each <c>%%EOF</c> is preceded by <c>startxref N</c>, where N is the offset, from
     /// the start of the file, of that section's cross-reference data. A marker belongs to this
-    /// document when the bytes at N — counted from this object's first byte — are in fact a
+    /// document when the bytes at N - counted from this object's first byte - are in fact a
     /// cross-reference table or an object. The walk goes from marker to marker for as long as
     /// what follows still reads as PDF syntax, and the document ends at the last marker that
     /// belongs. The next file's <c>%PDF-</c> header, or anything that is not PDF, stops it.</para>
@@ -1129,7 +1129,7 @@ public static class CarveSignatures
         {
             return No;
         }
-        // "Rar!\x1A\x07\x00" (v1.5–4) or "Rar!\x1A\x07\x01\x00" (v5).
+        // "Rar!\x1A\x07\x00" (v1.5-4) or "Rar!\x1A\x07\x01\x00" (v5).
         return h[6] == 0x00 || (h[6] == 0x01 && h[7] == 0x00) ? Unknown : No;
     }
 
@@ -1158,7 +1158,7 @@ public static class CarveSignatures
         {
             return No;
         }
-        // Version 2.2–2.4, no undefined flag bits, and a "syncsafe" size: four 7-bit bytes.
+        // Version 2.2-2.4, no undefined flag bits, and a "syncsafe" size: four 7-bit bytes.
         if (h[3] is < 2 or > 4 || h[4] == 0xFF || (h[5] & 0x0F) != 0)
         {
             return No;

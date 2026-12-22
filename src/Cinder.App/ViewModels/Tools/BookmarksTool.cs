@@ -27,7 +27,7 @@ public sealed partial class BookmarksTool : ToolViewModel
 
     public override string HelpMarkdown => """
 ## What this is
-The list of everything you flagged with "Bookmark" — in a parser grid, on the timeline,
+The list of everything you flagged with "Bookmark" - in a parser grid, on the timeline,
 in the indicator tool. Each bookmark keeps the row exactly as it was, your note, which
 tool and evidence file it came from, and who flagged it when.
 
@@ -35,7 +35,7 @@ tool and evidence file it came from, and who flagged it when.
 1. Open a case. The list loads from the case file by itself, and reloads when you
    switch to another case or come back to this tool. "Refresh" re-reads it on demand.
 2. Select a row and "Delete selected" to withdraw a finding. The deletion is recorded
-   in the chain of custody — nothing silently disappears from a case.
+   in the chain of custody - nothing silently disappears from a case.
 3. "Export CSV" / "Export JSON" write the list.
 4. In Reports, the same bookmarks become a numbered Exhibits section.
 

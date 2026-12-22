@@ -44,7 +44,7 @@ public sealed class IocScanStats
         if (DamagedChunks > 0)
         {
             text += $" · WARNING: {DamagedChunks:N0} damaged chunk{(DamagedChunks == 1 ? "" : "s")} in {DamagedFiles:N0} container{(DamagedFiles == 1 ? "" : "s")} " +
-                    "read as zeros — no match there is not proof of absence";
+                    "read as zeros - no match there is not proof of absence";
         }
         return text;
     }
@@ -53,13 +53,13 @@ public sealed class IocScanStats
 /// <summary>
 /// Runs an IOC list against a folder of evidence four ways at once:
 /// <list type="number">
-/// <item><b>Hashes</b> — MD5 / SHA-1 / SHA-256 of every file up to the size cap, compared to
+/// <item><b>Hashes</b> - MD5 / SHA-1 / SHA-256 of every file up to the size cap, compared to
 /// hash indicators.</item>
 /// <item><b>Paths</b>: every text/domain/email/URL indicator matched against the path of each
 /// file inside the folder. The folder's own path is not evidence and is never matched.</item>
-/// <item><b>Content</b> — the same indicators compiled into a YARA-lite ruleset (ASCII and
+/// <item><b>Content</b> - the same indicators compiled into a YARA-lite ruleset (ASCII and
 /// UTF-16LE forms) and run over file bytes through the Aho-Corasick scanner.</item>
-/// <item><b>Timeline</b> — the folder ingested through <see cref="TimelineIngester"/> and each
+/// <item><b>Timeline</b> - the folder ingested through <see cref="TimelineIngester"/> and each
 /// event's summary and user searched, which is where an IP in an event log or a domain in
 /// browser history turns up.</item>
 /// </list>
@@ -76,7 +76,7 @@ public static class IocScanner
     /// <summary>
     /// Runs the scan on the thread pool. Enumerating a large tree, building the automaton and
     /// matching file bytes are all CPU- or disk-bound, and the callers are view-model commands
-    /// on the UI thread — none of that work may run there.
+    /// on the UI thread - none of that work may run there.
     /// </summary>
     public static Task<(List<IocMatchRow> Rows, IocScanStats Stats)> ScanAsync(
         IReadOnlyList<Indicator> indicators,
@@ -191,7 +191,7 @@ public static class IocScanner
                 try
                 {
                     // Opened through the evidence opener, so an E01 / AFF4 / VHD is scanned as
-                    // the media inside it — and reports the chunks it could not decode.
+                    // the media inside it - and reports the chunks it could not decode.
                     await using var content = open(file);
                     await foreach (var m in ruleset.ScanAsync(content, file, YaraLiteRuleset.DefaultBufferSize, info, ct))
                     {

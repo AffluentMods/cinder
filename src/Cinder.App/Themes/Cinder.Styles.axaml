@@ -7,7 +7,7 @@
         its palette onto our tokens; this file adds the handful of shapes the design uses.
 
         Class vocabulary (use these, don't hand-style):
-          Button.tb      toolbar button — 26 px, raised surface, 1 px stroke
+          Button.tb      toolbar button - 26 px, raised surface, 1 px stroke
           Button.ghost   borderless, muted until hovered
           Button.icon    square 26 px icon button (combine with .ghost or .tb)
           Button.accent  primary action (one per surface)

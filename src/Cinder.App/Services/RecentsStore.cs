@@ -5,7 +5,7 @@ namespace Cinder.App.Services;
 /// <summary>
 /// Persisted "recent cases" / "recent evidence" lists shown on the Home dashboard. Backed by a
 /// single JSON file at <c>%LOCALAPPDATA%\Cinder\recents.json</c>. Load on startup, save after
-/// every change — the lists are tiny so we don't bother with a debounce.
+/// every change - the lists are tiny so we don't bother with a debounce.
 /// </summary>
 public sealed class RecentsStore
 {
@@ -46,7 +46,7 @@ public sealed class RecentsStore
 
     public void Save(RecentsSnapshot snapshot)
     {
-        // Truncate before writing — the in-memory representation is what gets persisted.
+        // Truncate before writing - the in-memory representation is what gets persisted.
         var trimmed = snapshot with
         {
             Cases = snapshot.Cases.Take(MaxItems).ToList(),

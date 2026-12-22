@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/branding/cinder-hero.png" alt="Cinder — open-source digital-forensics toolkit" width="100%" />
+<img src="assets/branding/cinder-hero.png" alt="Cinder - open-source digital-forensics toolkit" width="100%" />
 
 # Cinder
 
@@ -27,9 +27,9 @@
 ## What is Cinder?
 
 Cinder is a unified, cross-platform digital forensics workstation that
-consolidates what currently requires eight separate tools — Autopsy,
+consolidates what currently requires eight separate tools - Autopsy,
 FTK Imager, the Eric Zimmerman suite, Volatility, Hindsight, ExifTool,
-Plaso, and WinHex — into one modern application with one UI, one case
+Plaso, and WinHex - into one modern application with one UI, one case
 format, and one workflow.
 
 Built for digital forensics examiners, incident responders, security
@@ -37,7 +37,7 @@ students, and homelab tinkerers who deserve better than 1995-era UIs and
 five-figure price tags. Built natively in C# .NET 10 on Avalonia 11 so it
 looks and feels right on both Windows 11 and Linux.
 
-## Status — v0.2.0, May 2026
+## Status: v0.2.0, May 2026
 
 Cinder is **pre-alpha but actively useful**. Most parsers and the core
 case workflow work end-to-end against real evidence today; a handful of
@@ -46,18 +46,18 @@ managers) are still on the roadmap.
 
 | Phase | Status | What's in it |
 |---|---|---|
-| **0 — Foundation** | ✅ shipped | Avalonia shell, design system, command palette, SQLite case store, hash-chained custody log, Serilog, branding, CI |
-| **1 — Hex viewer & hashing** | ✅ shipped | Memory-mapped hex viewer (opens 100 GB images instantly), inspector, MD5/SHA-1/SHA-256/BLAKE3, 60+ signature scanner |
-| **1.5 — Shell & UX** | ✅ shipped | Home dashboard, per-tool help (F1), multi-case tabs, persistent recents, friendly empty states |
-| **2 — Imaging & verification** | ✅ shipped | In-process acquisition to raw / E01 / AFF4 / VHD / VHDX with hash-on-read and bad-sector fallback (E01 verified with libewf, AFF4 with pyaff4); read + verify for all of them; any→any conversion with re-read; mount works (VHD/VHDX/ISO). Signed write-blocker driver pending |
-| **3 — Filesystem & carving** | ✅ shipped | NTFS / FAT / ext2-4 / ISO9660 / VHD(X) via DiscUtils; `$UsnJrnl` and `$LogFile` parsers; header+footer carver with 30+ signatures |
-| **4 — Windows artifacts** | 🟡 shipped, unverified | Registry, EVTX, Prefetch, LNK, Jumplists, Shellbags, USB/Wi-Fi history, Amcache, ShimCache, SRUM, browser history, email — all parse, none yet diffed against a reference tool ([why](LIMITATIONS.md#parser-validation)) |
-| **5 — Linux artifacts** | ✅ shipped | shell history, auth.log, syslog, cron, passwd/shadow, SSH known_hosts |
-| **6 — Search, timeline, YARA** | 🟡 partial | Lucene case-wide search ✅, YARA-lite ✅, Map ✅, Communication graph ✅; super-timeline merge pending |
-| **7 — Memory forensics** | ⬜ planned | Volatility 3 wrapper UI shell exists; RAM capture needs signed driver |
-| **8 — Reporting & case mgmt** | ✅ shipped | Real PDF (QuestPDF) + DOCX (OpenXml) reports, custody chain view, JSON workflows |
-| **9 — AI copilot** | 🟡 partial | BYOM provider selection (Ollama / LM Studio / OpenAI-compat) wired with health-check + DPAPI-encrypted keys |
-| **10 — Network, mobile, cloud** | 🟡 partial | PCAP ✅, iOS backup ✅, Android adb ✅, cloud OAuth/PKCE scaffolds (token exchange pending) |
+| **0 - Foundation** | ✅ shipped | Avalonia shell, design system, command palette, SQLite case store, hash-chained custody log, Serilog, branding, CI |
+| **1 - Hex viewer & hashing** | ✅ shipped | Memory-mapped hex viewer (opens 100 GB images instantly), inspector, MD5/SHA-1/SHA-256/BLAKE3, 60+ signature scanner |
+| **1.5 - Shell & UX** | ✅ shipped | Home dashboard, per-tool help (F1), multi-case tabs, persistent recents, friendly empty states |
+| **2 - Imaging & verification** | ✅ shipped | In-process acquisition to raw / E01 / AFF4 / VHD / VHDX with hash-on-read and bad-sector fallback (E01 verified with libewf, AFF4 with pyaff4); read + verify for all of them; any→any conversion with re-read; mount works (VHD/VHDX/ISO). Signed write-blocker driver pending |
+| **3 - Filesystem & carving** | ✅ shipped | NTFS / FAT / ext2-4 / ISO9660 / VHD(X) via DiscUtils; `$UsnJrnl` and `$LogFile` parsers; header+footer carver with 30+ signatures |
+| **4 - Windows artifacts** | 🟡 shipped, unverified | Registry, EVTX, Prefetch, LNK, Jumplists, Shellbags, USB/Wi-Fi history, Amcache, ShimCache, SRUM, browser history, email - all parse, none yet diffed against a reference tool ([why](LIMITATIONS.md#parser-validation)) |
+| **5 - Linux artifacts** | ✅ shipped | shell history, auth.log, syslog, cron, passwd/shadow, SSH known_hosts |
+| **6 - Search, timeline, YARA** | 🟡 partial | Lucene case-wide search ✅, YARA-lite ✅, Map ✅, Communication graph ✅; super-timeline merge pending |
+| **7 - Memory forensics** | ⬜ planned | Volatility 3 wrapper UI shell exists; RAM capture needs signed driver |
+| **8 - Reporting & case mgmt** | ✅ shipped | Real PDF (QuestPDF) + DOCX (OpenXml) reports, custody chain view, JSON workflows |
+| **9 - AI copilot** | 🟡 partial | BYOM provider selection (Ollama / LM Studio / OpenAI-compat) wired with health-check + DPAPI-encrypted keys |
+| **10 - Network, mobile, cloud** | 🟡 partial | PCAP ✅, iOS backup ✅, Android adb ✅, cloud OAuth/PKCE scaffolds (token exchange pending) |
 
 Full status with line-by-line detail: **[ROADMAP.md](ROADMAP.md)**.
 Known limits with workarounds: **[LIMITATIONS.md](LIMITATIONS.md)**.
@@ -130,14 +130,14 @@ acquisition tool on Windows.
 ### Today
 
 Download the self-contained build for your platform from the
-[**latest GitHub Release**](https://github.com/AffluentMods/cinder/releases/latest) —
+[**latest GitHub Release**](https://github.com/AffluentMods/cinder/releases/latest) -
 no dependencies to install, no Python venv to manage, the runtime is
 bundled.
 
-**Windows** — `Cinder.exe`, single-file self-contained .NET 10. Double-click
+**Windows** - `Cinder.exe`, single-file self-contained .NET 10. Double-click
 to launch. Right-click → Run as administrator if you need raw-device access.
 
-**Linux** — `cinder-linux-x64.tar.gz`. Extract and run:
+**Linux** - `cinder-linux-x64.tar.gz`. Extract and run:
 ```bash
 tar xzf cinder-linux-x64.tar.gz
 ./Cinder
@@ -155,19 +155,19 @@ application with the [SignPath Foundation](https://signpath.org)'s free
 code-signing program for open-source projects; the release workflow at
 [`.github/workflows/release.yml`](.github/workflows/release.yml) is already
 wired to submit signing requests via `signpath/github-action-submit-signing-request`
-the moment approval lands — see [`.signpath/`](.signpath/) for the artifact
+the moment approval lands - see [`.signpath/`](.signpath/) for the artifact
 configuration and signing policies.
 
 **Until the certificate is issued you will see one of two things on Windows:**
 
-1. **SmartScreen** — a blue "Windows protected your PC" panel on first
+1. **SmartScreen**: a blue "Windows protected your PC" panel on first
    launch of `Cinder.exe`. Click **More info** → **Run anyway**.
-2. **A yellow badge in your browser's download bar** — the browser (Edge /
+2. **A yellow badge in your browser's download bar**: the browser (Edge /
    Chrome / Firefox) doesn't yet recognise the SHA-256 of the exe.
    Choose **Keep** (Chrome / Edge) or the equivalent in Firefox.
 
 Neither of these means the file is malicious. They mean the file is
-new to Microsoft's reputation service and unsigned — the same state as
+new to Microsoft's reputation service and unsigned - the same state as
 every open-source Windows binary before it accumulates enough downloads
 or gets code-signed.
 
@@ -177,7 +177,7 @@ or gets code-signed.
 # 1. Download Cinder.exe + SHA256SUMS.txt from the release page
 $expected = (Get-Content .\SHA256SUMS.txt | Select-String Cinder.exe).ToString().Split()[0].ToLower()
 $actual   = (Get-FileHash .\Cinder.exe -Algorithm SHA256).Hash.ToLower()
-if ($expected -eq $actual) { "OK" } else { "MISMATCH — do not run" }
+if ($expected -eq $actual) { "OK" } else { "MISMATCH - do not run" }
 ```
 
 Or on Linux / WSL:
@@ -186,7 +186,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
 The `SHA256SUMS.txt` in every release is generated inside GitHub Actions
-from the exact bytes that will be published as the release asset — so a
+from the exact bytes that will be published as the release asset - so a
 match against your download proves the binary hasn't been tampered with
 in transit. Reproducible-build provenance follows once SignPath is live.
 
@@ -195,7 +195,7 @@ in transit. Reproducible-build provenance follows once SignPath is live.
 Package-manager installs are tracked but not yet shipping:
 `winget install AffluentLabs.Cinder` · `yay -S cinder` (AUR) ·
 `.deb` for Debian/Ubuntu · `.rpm` for Fedora/RHEL · AppImage for any
-distro. The manifests live in [`packaging/`](packaging/) — they'll go
+distro. The manifests live in [`packaging/`](packaging/) - they'll go
 live on the next release cycle once SignPath signs the Windows exe.
 
 ## Quickstart: your first case in five minutes
@@ -203,7 +203,7 @@ live on the next release cycle once SignPath signs the Windows exe.
 1. **Launch Cinder** and click **New case** from the home dashboard.
    Pick a name and a directory; Cinder creates a SQLite-backed case store
    with a hash-chained chain-of-custody log inside it.
-2. **Open evidence** — drop a disk image (`.E01`, `.aff4`, `.dd`, `.raw`, `.vhd`,
+2. **Open evidence**: drop a disk image (`.E01`, `.aff4`, `.dd`, `.raw`, `.vhd`,
    `.vhdx`), a registry hive (`NTUSER.DAT`, `SYSTEM`), an event log
    (`.evtx`), a PCAP, a `.msg` / `.eml` / `.mbox`, or basically anything.
    Cinder's signature scanner auto-routes the file to the right tool.
@@ -214,7 +214,7 @@ live on the next release cycle once SignPath signs the Windows exe.
    artifact.
 5. **Export a report** (Reports tool) as PDF or DOCX with cover metadata,
    per-section narrative, embedded exhibit cards, and a full exhibit
-   index — no external converters.
+   index - no external converters.
 
 Press **F1** on any tool for a "what it is, when to use it, how" written
 explainer. Press **Ctrl+K** anywhere to open the command palette.
@@ -241,9 +241,9 @@ dotnet test
 
 Forensic tools need raw disk access.
 
-- **Windows** — launch with Administrator privileges, or use a hardware
+- **Windows**: launch with Administrator privileges, or use a hardware
   write-blocker.
-- **Linux** — either `sudo cinder`, or grant the capabilities once with:
+- **Linux**: either `sudo cinder`, or grant the capabilities once with:
   ```bash
   sudo setcap cap_sys_rawio,cap_sys_admin+ep $(which Cinder)
   ```
@@ -287,7 +287,7 @@ the v0.1.0 hardening pass (command injection, decompression bombs,
 plugin trust gates, key zeroization), and the responsible-disclosure
 process all live in **[SECURITY.md](SECURITY.md)**. Report
 vulnerabilities privately via [GitHub Security
-Advisories](https://github.com/AffluentMods/cinder/security/advisories/new) —
+Advisories](https://github.com/AffluentMods/cinder/security/advisories/new) -
 **never as a public issue.**
 
 ## Telemetry
@@ -300,7 +300,7 @@ machine.
 
 ## Contributing
 
-Contributions are welcomed and encouraged — every parser, every artifact,
+Contributions are welcomed and encouraged - every parser, every artifact,
 every UI polish helps. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** for the
 dev setup, coding conventions, and PR workflow. Issues tagged
 [`good first issue`](https://github.com/AffluentMods/cinder/labels/good%20first%20issue)
@@ -314,11 +314,11 @@ Code of Conduct](CODE_OF_CONDUCT.md). Be excellent to each other.
 Cinder is free and will stay free. If it saves you time,
 [sponsor on GitHub](https://github.com/sponsors/AffluentMods) or
 contribute a parser. Funds go toward code-signing certificates, test
-hardware, and domain renewals — not salaries.
+hardware, and domain renewals - not salaries.
 
 ## License
 
-[Apache License 2.0](LICENSE) — use it commercially, fork it, embed it,
+[Apache License 2.0](LICENSE) - use it commercially, fork it, embed it,
 modify it. Just keep the copyright notice and don't sue us over patents.
 
 ## Acknowledgments
@@ -330,7 +330,7 @@ community, both open-source projects and individuals:
 - [Autopsy](https://www.autopsy.com/) and Basis Technology
 - [Volatility Framework](https://volatilityfoundation.org/) and the
   Volatility Foundation
-- [Eric Zimmerman's tools](https://ericzimmerman.github.io/) — `Registry`,
+- [Eric Zimmerman's tools](https://ericzimmerman.github.io/) - `Registry`,
   `evtx`, `Lnk`, `Prefetch`, `JumpList`
 - [Plaso / log2timeline](https://plaso.readthedocs.io/)
 - [DiscUtils](https://github.com/LTRData/DiscUtils),

@@ -6,7 +6,7 @@ using Xunit;
 namespace Cinder.Hex.Tests;
 
 /// <summary>
-/// Searching on from a given offset, and backwards from one — what "find next" and "find
+/// Searching on from a given offset, and backwards from one - what "find next" and "find
 /// previous" need once a result list has been capped. The contract under test: resuming or
 /// reversing returns exactly the hits the full search returns, nothing extra and nothing lost,
 /// and a page says whether it ended at the cap or at the end of the range.

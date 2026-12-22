@@ -51,7 +51,7 @@ def _import_tsk():
 
 
 def _open_image(pytsk3: Any, path: str):
-    """Open raw or E01 — heuristic on extension."""
+    """Open raw or E01 - heuristic on extension."""
     if path.lower().endswith((".e01", ".ex01", ".s01")):
         try:
             import pyewf  # type: ignore[import-not-found]

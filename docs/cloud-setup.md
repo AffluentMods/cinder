@@ -1,7 +1,7 @@
-# Cinder cloud connectors — first-time setup
+# Cinder cloud connectors: first-time setup
 
 Cinder's cloud connectors (Google Drive, OneDrive, Dropbox) are an **opt-in advanced
-feature**. Out of the box they do nothing — to use them you register your own OAuth
+feature**. Out of the box they do nothing - to use them you register your own OAuth
 "application" with the provider once, then put its public client ID in Cinder's settings file.
 
 > **Status:** the sign-in cannot be completed in the app yet, so nothing can be downloaded. The
@@ -10,7 +10,7 @@ feature**. Out of the box they do nothing — to use them you register your own 
 
 ## Why you do this and not Cinder
 
-PKCE makes the client ID **public-by-design** — it's not a secret and shipping it in source
+PKCE makes the client ID **public-by-design** - it's not a secret and shipping it in source
 would be safe. But registering an OAuth app ties a Google / Microsoft / Dropbox account to the
 project (terms of service, quotas, ban risk). Cinder is free OSS and declines that operational
 obligation. You stand up your own ten-minute OAuth registration; Cinder just speaks the protocol.
@@ -36,7 +36,7 @@ lists it as optional when the code is exchanged; keep it with the client ID in c
      `https://www.googleapis.com/auth/drive.metadata.readonly`
      and `https://www.googleapis.com/auth/drive.activity.readonly`
    - Test users: add the Gmail address(es) you want Cinder to image. **Stay in "Testing" mode**;
-     don't submit for verification — that's only needed for distributing to other users.
+     don't submit for verification - that's only needed for distributing to other users.
 5. Left sidebar → **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID**
    - Application type: **Desktop app**
    - Name: "Cinder Desktop"
@@ -46,7 +46,7 @@ lists it as optional when the code is exchanged; keep it with the client ID in c
 7. Add the Client ID for Google Drive to the settings file (see "Editing the file directly")
 
 When you click **Connect Google Drive** the first time, Google will show a "this app isn't
-verified" warning — that's expected for a personal-use OAuth app in Testing mode. Click
+verified" warning - that's expected for a personal-use OAuth app in Testing mode. Click
 **Advanced** → **Go to Cinder (unsafe)**.
 
 ---
@@ -83,7 +83,7 @@ verified" warning — that's expected for a personal-use OAuth app in Testing mo
 1. Go to https://www.dropbox.com/developers/apps → **Create app**
    - Choose **Scoped access**
    - Choose **Full Dropbox** (image everything) or **App folder** (image only a Cinder-named folder)
-   - Name: "Cinder Personal" (must be unique across all Dropbox apps — append a number if taken)
+   - Name: "Cinder Personal" (must be unique across all Dropbox apps - append a number if taken)
    - Click Create
 2. On the app's settings page, **Permissions** tab → check
    - `files.metadata.read`

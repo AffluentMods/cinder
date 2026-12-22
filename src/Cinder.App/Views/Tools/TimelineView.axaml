@@ -60,9 +60,9 @@
                         </StackPanel>
                         <Button.Flyout>
                             <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                <MenuItem Header="Timesketch JSONL — best for large timelines" Command="{Binding ExportCommand}" CommandParameter="jsonl" />
+                                <MenuItem Header="Timesketch JSONL - best for large timelines" Command="{Binding ExportCommand}" CommandParameter="jsonl" />
                                 <MenuItem Header="Timesketch CSV" Command="{Binding ExportCommand}" CommandParameter="csv" />
-                                <MenuItem Header="Sleuth Kit bodyfile — mactime / Autopsy / Plaso" Command="{Binding ExportCommand}" CommandParameter="body" />
+                                <MenuItem Header="Sleuth Kit bodyfile - mactime / Autopsy / Plaso" Command="{Binding ExportCommand}" CommandParameter="body" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>

@@ -43,7 +43,7 @@ Console.WriteLine($"done ({total:N0} bytes)");
 Console.WriteLine($"  computed SHA1        = {computed}");
 Console.WriteLine($"  matches recorded?    = {computed.Equals(ewf.RecordedSha1, StringComparison.OrdinalIgnoreCase)}");
 
-// Also exercise EvidenceOpener.Open() — should behave identically.
+// Also exercise EvidenceOpener.Open() - should behave identically.
 Console.WriteLine($"\n=== Reading via EvidenceOpener.Open() ===");
 using var ev = EvidenceOpener.Open(args[0]);
 Console.WriteLine($"  Length               = {ev.Length:N0} bytes");

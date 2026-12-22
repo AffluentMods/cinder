@@ -12,7 +12,7 @@ that volatility3 can ingest.
 The driver would depend on:
 - WDK 10+
 - Microsoft attestation signing (free) for unattended deployments
-- HVCI compatibility — no PsCreateSystemThread on imported sections, no large allocations on
+- HVCI compatibility: no PsCreateSystemThread on imported sections, no large allocations on
   paged pool below high IRQL
 - `dbghelp.dll` redistributable for converting dumped pages into a `.dmp`
 
@@ -23,8 +23,8 @@ yourself and open the dump in the Memory tool.
 
 - Loads as a non-PnP kernel-mode service
 - Exposes `\\.\CinderRamCapture` device, accepts IOCTLs:
-  - `IOCTL_CINDER_RAM_QUERY_LAYOUT` — return `MEMORY_BASIC_INFORMATION[]` for physical memory
-  - `IOCTL_CINDER_RAM_READ_PAGE` — read one 4 KiB page by PFN; returns 0xFFFF for inaccessible pages
+  - `IOCTL_CINDER_RAM_QUERY_LAYOUT`: return `MEMORY_BASIC_INFORMATION[]` for physical memory
+  - `IOCTL_CINDER_RAM_READ_PAGE`: read one 4 KiB page by PFN; returns 0xFFFF for inaccessible pages
 - Emits a `MachineMemoryInformation` block at start so user-mode can drop pages outside the layout
 - Suspends crash-dump collection while running (so a kernel BSOD during capture still writes an
   intact memory dump)

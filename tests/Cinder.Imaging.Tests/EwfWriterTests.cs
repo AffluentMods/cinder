@@ -9,7 +9,7 @@ namespace Cinder.Imaging.Tests;
 
 /// <summary>
 /// The writer is checked two ways: Cinder's own reader must decode the media back byte for
-/// byte, and the on-disk structure must carry the Adler-32 checksums the format requires —
+/// byte, and the on-disk structure must carry the Adler-32 checksums the format requires -
 /// which the reader does not validate, but libewf, FTK Imager and EnCase do.
 /// </summary>
 public sealed class EwfWriterTests : IDisposable

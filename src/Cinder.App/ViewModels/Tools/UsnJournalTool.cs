@@ -24,7 +24,7 @@ public sealed partial class UsnJournalTool : NtfsJournalTool
 NTFS keeps a change journal: one record for every create, delete, rename, write and
 attribute change on the volume, each stamped with the time, the file name and the
 MFT record it belongs to. It survives the file being deleted, which is what makes it
-the single most-used NTFS artifact in incident response — it is how you learn that
+the single most-used NTFS artifact in incident response - it is how you learn that
 `invoice.pdf.exe` existed for eleven seconds last Tuesday.
 
 ## When you'd use it
@@ -33,7 +33,7 @@ a file was created and then removed, catching a rename that hid a tool as a DLL,
 finding what was written in the minutes around an alert.
 
 ## How to use it in Cinder
-1. Pick evidence: a disk image (.dd, .E01, .vhd, .vhdx — every NTFS volume in it is
+1. Pick evidence: a disk image (.dd, .E01, .vhd, .vhdx - every NTFS volume in it is
    read) or an extracted `$J` file (KAPE and most triage tools write it as
    `$Extend\$UsnJrnl$J`).
 2. Each row is one record: USN, timestamp (UTC), file name, reason flags (MFTECmd /

@@ -32,7 +32,7 @@ public sealed partial class IocMatchTool : SidecarToolViewModel
     /// <summary>Most matches one scan shows.</summary>
     internal const int RowBudget = 50_000;
 
-    /// <summary>Folder of evidence to scan — a triage collection, a mounted image, an export.</summary>
+    /// <summary>Folder of evidence to scan - a triage collection, a mounted image, an export.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRunScan))]
     private string? _targetFolder;

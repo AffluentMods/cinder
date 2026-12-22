@@ -19,7 +19,7 @@ namespace Cinder.Imaging.Ewf;
 /// images correctly.</para>
 ///
 /// <para>Every descriptor and every fixed-layout section carries the Adler-32 the format
-/// requires, so libewf, FTK Imager and EnCase accept the output — not only Cinder's own
+/// requires, so libewf, FTK Imager and EnCase accept the output - not only Cinder's own
 /// reader, which is more forgiving.</para>
 /// </summary>
 public sealed class EwfWriter : IDisposable
@@ -73,8 +73,8 @@ public sealed class EwfWriter : IDisposable
         /// left with the tail of an older one behind it.
         ///
         /// <para>True: existing segments are replaced, and when the image is finished any
-        /// higher-numbered segments still following it — the rest of the image that was
-        /// overwritten — are deleted and listed in <see cref="RemovedStaleSegments"/>, so that
+        /// higher-numbered segments still following it - the rest of the image that was
+        /// overwritten - are deleted and listed in <see cref="RemovedStaleSegments"/>, so that
         /// no reader can stitch them onto the new image.</para>
         /// </summary>
         public bool Overwrite { get; init; }
@@ -297,7 +297,7 @@ public sealed class EwfWriter : IDisposable
     /// <summary>
     /// Flushes the last chunk, closes the open table, writes the digest / hash / error / done
     /// sections and patches the geometry recorded at the start of every segment. The digests are
-    /// the caller's — the writer does not hash, so the values the container records are the ones
+    /// the caller's - the writer does not hash, so the values the container records are the ones
     /// the imager computed over what it read.
     ///
     /// <para>The format stores whole sectors. If the bytes written do not end on a sector

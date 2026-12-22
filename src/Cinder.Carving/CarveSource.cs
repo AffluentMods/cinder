@@ -8,8 +8,8 @@ namespace Cinder.Carving;
 ///
 /// <para>The first bytes come straight from the scan window (<see cref="Head"/>, at least
 /// <see cref="FileCarver.HeadBytes"/> unless the input ends sooner). Anything further is read
-/// from the source through a small read-ahead cache, so a probe that walks a structure —
-/// MP4 boxes, pcap records — costs sequential I/O rather than a seek per field. A
+/// from the source through a small read-ahead cache, so a probe that walks a structure -
+/// MP4 boxes, pcap records - costs sequential I/O rather than a seek per field. A
 /// non-seekable source can only serve what the window holds.</para>
 /// </summary>
 public sealed class CarveSource

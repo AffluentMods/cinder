@@ -51,7 +51,7 @@
                     <Button Classes="ghost" Height="24" Padding="8,0" Background="{DynamicResource CinderSurface2Brush}"
                             CornerRadius="5"
                             IsVisible="{Binding QuickHashSha256Full, Converter={x:Static ObjectConverters.IsNotNull}}"
-                            ToolTip.Tip="{Binding QuickHashSha256Full, StringFormat='SHA-256 of the whole file — click to copy&#10;{0}'}"
+                            ToolTip.Tip="{Binding QuickHashSha256Full, StringFormat='SHA-256 of the whole file - click to copy&#10;{0}'}"
                             Command="{Binding CopyQuickHashCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="SHA-256" FontSize="12" Classes="dim" VerticalAlignment="Center" />
@@ -68,7 +68,7 @@
                         </StackPanel>
                     </Border>
                     <Button Classes="tb" Height="24" IsVisible="{Binding CanStartHash}" Command="{Binding StartHashCommand}"
-                            ToolTip.Tip="Files over 2 GiB are hashed on request — it reads every byte.">
+                            ToolTip.Tip="Files over 2 GiB are hashed on request - it reads every byte.">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <c:CinderIcon Data="{x:Static c:Icons.Hash}" Width="13" Height="13" />
                             <TextBlock Text="Hash SHA-256" VerticalAlignment="Center" />
@@ -113,7 +113,7 @@
                                             ToolTip.Tip="Text, case-insensitive" />
                                     <Button Classes="seg" Classes.on="{Binding FindIsUtf16}" Content="UTF-16"
                                             Command="{Binding SetFindKindCommand}" CommandParameter="utf16"
-                                            ToolTip.Tip="UTF-16LE text — Windows registry, LNK, EVTX strings" />
+                                            ToolTip.Tip="UTF-16LE text - Windows registry, LNK, EVTX strings" />
                                     <Button Classes="seg" Classes.on="{Binding FindIsHex}" Content="Hex"
                                             Command="{Binding SetFindKindCommand}" CommandParameter="hex"
                                             ToolTip.Tip="Byte pattern, e.g. 4D 5A 90 00" />

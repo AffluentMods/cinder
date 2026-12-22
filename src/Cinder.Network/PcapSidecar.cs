@@ -30,8 +30,8 @@ public sealed class PcapSidecar
 
     /// <summary>
     /// True when the worker this wrapper drives is actually present under
-    /// <paramref name="parsersDir"/>. It is not shipped in current builds — PCAP analysis in
-    /// the app runs in-process — so callers should check before offering the sidecar path.
+    /// <paramref name="parsersDir"/>. It is not shipped in current builds - PCAP analysis in
+    /// the app runs in-process - so callers should check before offering the sidecar path.
     /// </summary>
     public static bool IsAvailable(string parsersDir) =>
         !string.IsNullOrEmpty(parsersDir) && File.Exists(Path.Combine(parsersDir, "network", "pcap_worker.py"));

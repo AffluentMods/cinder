@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Cinder mark — the flat flame glyph the app uses in its title bar wordmark.
+  Cinder mark - the flat flame glyph the app uses in its title bar wordmark.
   Single colour, no gradient, so it inherits whatever Foreground the host control
   paints with. Use this when the logo needs to match a theme accent rather than
   carry its own colour (e.g. the small ember in the "cinder" wordmark in the

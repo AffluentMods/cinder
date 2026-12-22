@@ -21,7 +21,7 @@ public sealed class ShellNoticeCollection
 
 /// <summary>
 /// A custody entry that could not be written is a hole in the record. The tool doing the work
-/// must not fail because of it, and the examiner must be told — once per run of failures.
+/// must not fail because of it, and the examiner must be told - once per run of failures.
 /// </summary>
 [Collection(ShellNoticeCollection.Name)]
 public class CustodyFailureNoticeTests : IDisposable

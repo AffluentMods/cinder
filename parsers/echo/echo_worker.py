@@ -1,6 +1,6 @@
 """Cinder echo sidecar.
 
-Round-trip ping for the JSON-RPC protocol — used by Phase 0 acceptance tests
+Round-trip ping for the JSON-RPC protocol - used by Phase 0 acceptance tests
 and as the reference implementation for new sidecars.
 """
 

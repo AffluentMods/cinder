@@ -232,8 +232,8 @@ public sealed class UsnJournalTests
     public Task A_v3_record_shorter_than_the_v3_header_is_skipped_and_parsing_continues(int claimedLength) => Task.Run(() =>
     {
         // A V3 header is 76 bytes. A record that says "V3, 64 bytes" passed the V2-sized length
-        // check and was then read past its end, which threw and — because every caller treats
-        // an exception as "unreadable volume" — silently dropped the rest of the journal.
+        // check and was then read past its end, which threw and - because every caller treats
+        // an exception as "unreadable volume" - silently dropped the rest of the journal.
         var before = Record(2, Ref(1, 1), Ref(5, 1), 1, T0, 0x100, 0x20, "before.txt");
         var shortV3 = new byte[claimedLength];
         BinaryPrimitives.WriteInt32LittleEndian(shortV3, claimedLength);

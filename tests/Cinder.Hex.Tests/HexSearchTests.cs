@@ -11,7 +11,7 @@ public sealed class HexSearchTests
     //
     // HexSearch previously never terminated: the loop relied on getting a short read to exit,
     // and no IHexBuffer implementation ever produces one, so a search that found fewer hits
-    // than the caller's cap spun forever. That hung the test host instead of failing it —
+    // than the caller's cap spun forever. That hung the test host instead of failing it -
     // `dotnet test` aborted with "Test host process crashed" and CI had no usable signal.
     // Running each body on a timed task turns a regression of that shape back into a red test.
     private const int TimeoutMs = 30_000;
@@ -260,7 +260,7 @@ public sealed class HexSearchTests
     public Task Hex_queries_match_exact_bytes_even_when_the_caller_asks_for_case_insensitivity() => Guarded(() =>
     {
         // The find bar passes CaseSensitive: false for every kind. Folding was applied to the
-        // raw pattern, so "4D 5A" also matched 6D 7A ("mz") — a hit for bytes that are not there.
+        // raw pattern, so "4D 5A" also matched 6D 7A ("mz") - a hit for bytes that are not there.
         using var buf = new ByteArrayHexBuffer(Encoding.ASCII.GetBytes("xx mz yy MZ zz Mz"));
 
         var hits = HexSearch.Search(buf, new HexSearchOptions(HexSearchKind.Hex, "4D 5A", CaseSensitive: false)).ToList();

@@ -54,7 +54,7 @@ public abstract partial class ToolViewModel : ViewModelBase
     public virtual string Phase => "";
     public virtual string Subtitle => "";
 
-    /// <summary>"hex" | "filesystem" | "registry" | … — drives the content selector in the shell.</summary>
+    /// <summary>"hex" | "filesystem" | "registry" | … - drives the content selector in the shell.</summary>
     public abstract string Kind { get; }
 
     /// <summary>Stroke icon for the rail, header and empty state (replaces the emoji <see cref="Icon"/>).</summary>
@@ -107,7 +107,7 @@ public abstract partial class ToolViewModel : ViewModelBase
     /// Tools that don't override this get a placeholder.
     /// </summary>
     public virtual string HelpMarkdown =>
-        $"## What this is\n{Title} — {Subtitle}\n\n" +
+        $"## What this is\n{Title} - {Subtitle}\n\n" +
         "## Status\nDetailed help for this tool is not yet written. " +
         "Check ROADMAP.md for what's planned, or visit the project's GitHub for usage notes.";
 
@@ -431,7 +431,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [ObservableProperty]
     private string? _rowFilter;
 
-    /// <summary>The row the examiner has selected in the grid — what "Bookmark" acts on.</summary>
+    /// <summary>The row the examiner has selected in the grid - what "Bookmark" acts on.</summary>
     [ObservableProperty]
     private object? _selectedRow;
 
@@ -585,7 +585,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
         }
         if (session?.Path is null)
         {
-            StatusLine = "Open a case first — bookmarks live in the case file.";
+            StatusLine = "Open a case first - bookmarks live in the case file.";
             return;
         }
         if (ResultsAreFromAnotherCase)
@@ -669,7 +669,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     /// Set by a parser that stopped early against a row budget. Several parsers cap how much
     /// they materialize so a 500 MB SOFTWARE hive can't lock the UI; when that cap bites, the
     /// grid is showing a prefix of the evidence rather than all of it. Saying so is not
-    /// optional — an examiner who reads a truncated view as complete draws a wrong conclusion
+    /// optional - an examiner who reads a truncated view as complete draws a wrong conclusion
     /// from it, and nothing on screen would otherwise contradict them.
     /// </summary>
     [ObservableProperty]
@@ -813,7 +813,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
             _errorIsFromExport = false;
         }
 
-        // What the grid shows — the row filter is part of what the examiner chose to export.
+        // What the grid shows - the row filter is part of what the examiner chose to export.
         var snapshot = VisibleRows.ToList();
         var fromAnotherCase = ResultsAreFromAnotherCase;
         try
@@ -964,7 +964,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 StatusLine = result.Note ?? (rows.Count == 0 ? $"Nothing to show from {name}." : $"Read {name}.");
             }
 
-            // Every parser run against evidence is an evidential act — it goes in the custody
+            // Every parser run against evidence is an evidential act - it goes in the custody
             // log with what was parsed and how much of it the examiner actually saw.
             await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.ParserRan,
                 DescribeRunForCustody(rows.Count, IsTruncated, result.CustodyDetail), CancellationToken.None);

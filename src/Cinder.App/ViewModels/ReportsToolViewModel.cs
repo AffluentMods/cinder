@@ -252,7 +252,7 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
     }
 
     /// <summary>Saves shortly after the last change, so typing does not write the file at every key.</summary>
-    private async void SaveDraftSoon()
+    private async void SaveDraftSoonAsync()
     {
         if (_loadingDraft)
         {
@@ -270,9 +270,9 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
     {
         foreach (DraftSection s in e.NewItems ?? Array.Empty<DraftSection>())
         {
-            s.PropertyChanged += (_, _) => SaveDraftSoon();
+            s.PropertyChanged += (_, _) => SaveDraftSoonAsync();
         }
-        SaveDraftSoon();
+        SaveDraftSoonAsync();
     }
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -280,7 +280,7 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(Title) or nameof(Examiner) or nameof(SelectedTemplate) or nameof(IncludeBookmarks) or nameof(IncludeCustody))
         {
-            SaveDraftSoon();
+            SaveDraftSoonAsync();
         }
     }
 

@@ -1,17 +1,17 @@
 // =====================================================================================
-// TimelineIngester — walks a triage folder and feeds every parseable artifact into a
+// TimelineIngester - walks a triage folder and feeds every parseable artifact into a
 // SuperTimeline. The result is the canonical Plaso-style cross-source chronology that
 // examiners actually use day-to-day.
 //
 // Recognised sources (auto-detected by extension or filename):
-//   evtx          — Windows event log: TimeCreated per record
-//   prefetch      — .pf files: 8 LastRunTimes per program
-//   lnk           — .lnk shortcuts: AccessedOn / WrittenOn / CreatedOn
-//   ntuser        — NTUSER.DAT: UserAssist last-execution per program
-//   browser       — Chromium/Edge/Firefox History sqlite: per-URL last_visit_time
-//   email         — .eml/.msg/.mbox: Date: header (Received/Sent for .msg), one event per message
-//   recyclebin    — $Recycle.Bin\<SID>\$I*: deletion timestamp + original path
-//   usn / logfile — $UsnJrnl$J change records; $LogFile name events at $FILE_NAME creation
+//   evtx - Windows event log: TimeCreated per record
+//   prefetch - .pf files: 8 LastRunTimes per program
+//   lnk - .lnk shortcuts: AccessedOn / WrittenOn / CreatedOn
+//   ntuser - NTUSER.DAT: UserAssist last-execution per program
+//   browser - Chromium/Edge/Firefox History sqlite: per-URL last_visit_time
+//   email - .eml/.msg/.mbox: Date: header (Received/Sent for .msg), one event per message
+//   recyclebin - $Recycle.Bin\<SID>\$I*: deletion timestamp + original path
+//   usn / logfile - $UsnJrnl$J change records; $LogFile name events at $FILE_NAME creation
 //
 // Files of any other kind are not put on the timeline: a triage copy's own file times are
 // usually those of the copying, not of the evidence. The Filesystem tool lists the times
@@ -215,7 +215,7 @@ public static class TimelineIngester
     /// $LogFile records carry no time of their own; the only clocks in them are the $FILE_NAME
     /// timestamps inside file-record and index-entry payloads. A record that initialises a
     /// file record or adds a directory entry therefore yields one event at that name's
-    /// creation time — "this name existed, with this MFT record, and was created then" — which
+    /// creation time - "this name existed, with this MFT record, and was created then" - which
     /// is the one $LogFile fact that outlives both the MFT record and the USN journal. Stale
     /// (circular-slack) records are included and labelled, since they are why the log is read.
     /// </summary>
@@ -346,7 +346,7 @@ public static class TimelineIngester
                     return;
                 }
                 timeline.Add(new Synth("browser.history", null, when,
-                    string.IsNullOrEmpty(visit.Title) ? visit.Url : $"{visit.Title} — {visit.Url}"));
+                    string.IsNullOrEmpty(visit.Title) ? visit.Url : $"{visit.Title} - {visit.Url}"));
                 stats.Browser++;
             });
             if (more)
@@ -496,8 +496,8 @@ public static class TimelineIngester
     /// <summary>
     /// Parses a mail <c>Date:</c> value. Handles what real headers contain and
     /// <see cref="DateTimeOffset.TryParse(string, IFormatProvider, DateTimeStyles, out DateTimeOffset)"/>
-    /// alone does not: a trailing comment — <c>Tue, 3 Jun 2025 10:00:00 +0000 (UTC)</c> is what
-    /// most mail servers write — and the obsolete named zones.
+    /// alone does not: a trailing comment - <c>Tue, 3 Jun 2025 10:00:00 +0000 (UTC)</c> is what
+    /// most mail servers write - and the obsolete named zones.
     /// </summary>
     internal static DateTimeOffset? ParseMailDate(string? value)
     {
@@ -592,8 +592,8 @@ public static class TimelineIngester
     /// the FILETIME at offset 60). Null when the entry has never been run or the data is short.
     ///
     /// <para>The only bounds are "not zero" and "representable". An earlier upper bound of
-    /// 9,999,999,999,999,999 sat a factor of ten below every FILETIME since 1632 — today's are
-    /// about 1.3 × 10^17 — so it rejected every real entry and this source produced nothing.</para>
+    /// 9,999,999,999,999,999 sat a factor of ten below every FILETIME since 1632 - today's are
+    /// about 1.3 × 10^17 - so it rejected every real entry and this source produced nothing.</para>
     /// </summary>
     internal static DateTimeOffset? UserAssistLastRun(byte[]? data) =>
         data is { Length: >= 68 } ? FromFileTime(BitConverter.ToInt64(data, 60)) : null;
@@ -636,7 +636,7 @@ public sealed class IngestStats
     internal IReadOnlySet<string>? KnownUnread { get; init; }
 
     /// <summary>
-    /// Records that were read but could not be put on the timeline — a message with no usable
+    /// Records that were read but could not be put on the timeline - a message with no usable
     /// date, a visit with an impossible timestamp. They are not
     /// errors (the file parsed), but the examiner must be told the timeline is short by this many.
     /// </summary>

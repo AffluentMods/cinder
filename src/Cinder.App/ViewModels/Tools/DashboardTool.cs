@@ -182,13 +182,13 @@ custody log: without one, nothing you do is recorded.
 
 /// <summary>
 /// One row in the Dashboard's "recent cases" pane. <see cref="Path"/> is the .cinder file
-/// path — required to reopen the case from the dashboard.
+/// path - required to reopen the case from the dashboard.
 /// </summary>
 public sealed record RecentCaseRow(Guid Id, string Name, string Examiner, string? Path, DateTimeOffset OpenedUtc)
 {
     public string OpenedDisplay => OpenedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
-    /// <summary>True only when we have a path to reopen from — drives IsEnabled on the click button.</summary>
+    /// <summary>True only when we have a path to reopen from - drives IsEnabled on the click button.</summary>
     public bool CanReopen => !string.IsNullOrEmpty(Path);
 }
 

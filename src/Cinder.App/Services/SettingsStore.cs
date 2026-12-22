@@ -11,8 +11,8 @@ public sealed record CinderSettings
     public bool VimModeInHex { get; init; } = false;
     public bool RespectReduceMotion { get; init; } = true;
     /// <summary>
-    /// Not read by anything. Cinder never checks for updates on its own — the only check is the
-    /// "Check for updates" command, run by hand — so there is nothing for this to switch. It is
+    /// Not read by anything. Cinder never checks for updates on its own - the only check is the
+    /// "Check for updates" command, run by hand - so there is nothing for this to switch. It is
     /// kept so that settings files written by earlier builds round-trip unchanged.
     /// </summary>
     public bool CheckForUpdates { get; init; } = true;
@@ -40,7 +40,7 @@ public sealed record CinderSettings
 
     /// <summary>
     /// Hash every file during filesystem enumeration and look it up in <see cref="HashSetDatabase"/>,
-    /// adding SHA-1 and a Known / Notable / Unknown verdict per row. Off by default — it reads
+    /// adding SHA-1 and a Known / Notable / Unknown verdict per row. Off by default - it reads
     /// every file on the volume.
     /// </summary>
     public bool HashFilesOnEnumerate { get; init; }
@@ -105,7 +105,7 @@ public sealed class SettingsStore
     private static bool IsUnreadableKey(string? value) => value?.StartsWith(EncryptedPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// The settings on disk, or defaults when there are none — or when the file cannot be read.
+    /// The settings on disk, or defaults when there are none - or when the file cannot be read.
     /// Callers that are about to write should use <see cref="TryLoad"/> (or just call
     /// <see cref="Save"/>, which refuses to replace a file it cannot read).
     /// </summary>
@@ -113,7 +113,7 @@ public sealed class SettingsStore
 
     /// <summary>
     /// Reads the settings file. Returns true with defaults when there is no file (or an empty
-    /// one) — nothing has been saved yet. Returns false, with the reason, when a file exists
+    /// one) - nothing has been saved yet. Returns false, with the reason, when a file exists
     /// but could not be read or parsed: in that case <paramref name="settings"/> is defaults
     /// that say nothing about what the examiner had configured, and must not be written back.
     /// </summary>
@@ -161,8 +161,8 @@ public sealed class SettingsStore
     public static event Action<CinderSettings>? SettingsSaved;
 
     /// <summary>
-    /// Writes the settings, atomically. Throws <see cref="SettingsUnreadableException"/> —
-    /// without touching the file — when a settings file exists but cannot be read: saving then
+    /// Writes the settings, atomically. Throws <see cref="SettingsUnreadableException"/> -
+    /// without touching the file - when a settings file exists but cannot be read: saving then
     /// would replace whatever the examiner had configured (API key, hash-set database,
     /// timestamp authority) with defaults plus one change, and they would never be told.
     /// </summary>
@@ -241,9 +241,9 @@ public sealed class SettingsStore
     private static bool IsSecret(string key) => key.StartsWith(ApiKeyPrefix, StringComparison.Ordinal);
 
     /// <summary>
-    /// Encrypt a string for at-rest storage. Uses Windows DPAPI when available — keys can only
+    /// Encrypt a string for at-rest storage. Uses Windows DPAPI when available - keys can only
     /// be decrypted by the same user on the same machine. On Linux / macOS we fall back to an
-    /// AES-GCM scheme with the key derived from the user's home path + machine ID — that's
+    /// AES-GCM scheme with the key derived from the user's home path + machine ID - that's
     /// obfuscation, not real protection, and we say so in SECURITY.md.
     /// </summary>
     private static string EncryptString(string plain)
@@ -271,7 +271,7 @@ public sealed class SettingsStore
     private static byte[] DeriveLinuxKey()
     {
         // Cross-platform fallback: derive a 256-bit key from a stable per-user-per-machine
-        // identifier. NOT real protection — anyone with read access to the user's home dir can
+        // identifier. NOT real protection - anyone with read access to the user's home dir can
         // decrypt. Documented in SECURITY.md.
         var seed = (Environment.MachineName + "::" + Environment.UserName + "::cinder.v1");
         return SHA256.HashData(Encoding.UTF8.GetBytes(seed));

@@ -52,7 +52,7 @@
     <!-- Document text extraction. -->
     <PackageReference Include="PdfPig" />
 
-    <!-- DFIR parsers (Eric Zimmerman libs) — replace the Python sidecars for the
+    <!-- DFIR parsers (Eric Zimmerman libs) - replace the Python sidecars for the
          common Windows artifact types so Phase 4 works without venv bootstrap. -->
     <PackageReference Include="Registry" />
     <PackageReference Include="evtx" />
@@ -60,10 +60,10 @@
     <PackageReference Include="Prefetch" />
     <PackageReference Include="JumpList" />
 
-    <!-- Email — .msg + .eml + MIME. -->
+    <!-- Email - .msg + .eml + MIME. -->
     <PackageReference Include="MsgReader" />
 
-    <!-- DiscUtils — filesystem parsing in pure managed code. -->
+    <!-- DiscUtils - filesystem parsing in pure managed code. -->
     <PackageReference Include="DiscUtils.Core" />
     <PackageReference Include="DiscUtils.Streams" />
     <PackageReference Include="DiscUtils.Ntfs" />

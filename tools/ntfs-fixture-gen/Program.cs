@@ -51,7 +51,7 @@ using (var fs = NtfsFileSystem.Format(image, "CINDER", geo, 0, geo.TotalSectorsL
 var bytes = image.GetBuffer();
 if (Encoding.ASCII.GetString(bytes, (int)deletedRecordOffset, 4) != "FILE")
 {
-    throw new InvalidOperationException("MFT record offset did not land on a FILE record — record size assumption is wrong.");
+    throw new InvalidOperationException("MFT record offset did not land on a FILE record - record size assumption is wrong.");
 }
 bytes[deletedRecordOffset + 0x16] &= 0xFE;   // MFT_RECORD_IN_USE = 0x0001
 

@@ -8,11 +8,11 @@ namespace Cinder.Core.Diagnostics;
 ///
 /// <para><b>Why this exists.</b> Passing a bare name such as <c>"python.exe"</c> as
 /// <c>ProcessStartInfo.FileName</c> lets Windows pick the executable, and the search order it
-/// uses begins with <em>the directory the running application was loaded from</em> — ahead of
+/// uses begins with <em>the directory the running application was loaded from</em> - ahead of
 /// the system directory and ahead of PATH. Cinder ships as a portable single-file executable
 /// that examiners keep wherever the case lives, and it processes files an adversary authored.
 /// A <c>python.exe</c> sitting next to <c>Cinder.exe</c> is therefore executed in preference to
-/// the real interpreter, with whatever privileges Cinder holds — which the documentation asks
+/// the real interpreter, with whatever privileges Cinder holds - which the documentation asks
 /// to be Administrator.</para>
 ///
 /// <para>This resolver searches only locations the user controls deliberately: the Windows
@@ -29,7 +29,7 @@ public static class ExecutableResolver
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(program);
 
-        // An explicit path from configuration is the user's decision — honour it.
+        // An explicit path from configuration is the user's decision - honour it.
         if (Path.IsPathRooted(program))
         {
             return File.Exists(program) ? program : null;

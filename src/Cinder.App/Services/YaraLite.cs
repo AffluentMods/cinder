@@ -5,7 +5,7 @@
 // also the content matcher behind the IOC scanner, so the rule that governs every choice
 // in this file is: a missed pattern is a false negative in someone's evidence, and a rule
 // shown as matched when its condition is not satisfied is a false positive. Anything the
-// subset cannot do exactly is reported as *skipped, with the reason* — never approximated.
+// subset cannot do exactly is reported as *skipped, with the reason* - never approximated.
 //
 // Supported:
 //   rule NAME [: tag …] { meta: … strings: … condition: … }
@@ -60,7 +60,13 @@ public sealed class YaraLiteRule
 
     internal YaraLiteRule Skipped(string reason) => new()
     {
-        Name = Name, Meta = Meta, Strings = Strings, Condition = Condition, IsGlobal = IsGlobal, IsPrivate = IsPrivate, SkipReason = reason,
+        Name = Name,
+        Meta = Meta,
+        Strings = Strings,
+        Condition = Condition,
+        IsGlobal = IsGlobal,
+        IsPrivate = IsPrivate,
+        SkipReason = reason,
     };
 }
 
@@ -99,8 +105,8 @@ public sealed class YaraLiteScanInfo
     public int DamagedChunks { get; internal set; }
 
     /// <summary>
-    /// True when the scan read the source to its end. False when it stopped early — every
-    /// pattern had already been found, or the caller stopped enumerating — in which case
+    /// True when the scan read the source to its end. False when it stopped early - every
+    /// pattern had already been found, or the caller stopped enumerating - in which case
     /// <see cref="DamagedChunks"/> covers only the part that was read.
     /// </summary>
     public bool ReachedEnd { get; internal set; }
@@ -188,7 +194,7 @@ public sealed class YaraLiteRuleset
             foreach (var s in rule.Strings)
             {
                 // Every (rule, string) pair is its own automaton entry. Two rules that share a
-                // literal therefore both report it — nothing is keyed on the pattern text.
+                // literal therefore both report it - nothing is keyed on the pattern text.
                 var reference = new PatternRef(i, s);
                 if (s.NoCase && !s.IsHex)
                 {
@@ -223,7 +229,7 @@ public sealed class YaraLiteRuleset
     /// <summary>
     /// Scan a file against the compiled rules. Streams it in chunks so a 100 GB image does not
     /// load whole into RAM. Reports the first occurrence of each string of each rule, and only
-    /// once that rule's condition is satisfied — a rule whose condition never becomes true
+    /// once that rule's condition is satisfied - a rule whose condition never becomes true
     /// reports nothing at all.
     /// </summary>
     public IAsyncEnumerable<YaraLiteMatch> ScanAsync(string filePath, CancellationToken ct = default) =>
@@ -231,7 +237,7 @@ public sealed class YaraLiteRuleset
 
     /// <summary>
     /// As <see cref="ScanAsync(string, CancellationToken)"/>, and also fills
-    /// <paramref name="info"/> — most importantly with the number of damaged container chunks,
+    /// <paramref name="info"/> - most importantly with the number of damaged container chunks,
     /// without which an empty result over an E01 or AFF4 image cannot be read as a clean negative.
     /// </summary>
     public async IAsyncEnumerable<YaraLiteMatch> ScanAsync(
@@ -1487,7 +1493,7 @@ public static partial class YaraLiteParser
         return text.Length;
     }
 
-    /// <summary>True when the nearest non-blank character before <paramref name="index"/> is '=' — i.e. a '/' here opens a regex string.</summary>
+    /// <summary>True when the nearest non-blank character before <paramref name="index"/> is '=' - i.e. a '/' here opens a regex string.</summary>
     private static bool FollowsEquals(string text, int index)
     {
         var i = index - 1;
@@ -1503,7 +1509,7 @@ public static partial class YaraLiteParser
 
     /// <summary>
     /// Removes <c>// …</c> and <c>/* … */</c> comments, leaving string and regex literals
-    /// untouched — <c>"http://evil.example/"</c> is a string, not a string followed by a comment.
+    /// untouched - <c>"http://evil.example/"</c> is a string, not a string followed by a comment.
     /// </summary>
     internal static string StripComments(string source)
     {

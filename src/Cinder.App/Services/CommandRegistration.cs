@@ -206,7 +206,7 @@ public static class CommandRegistration
                     catch (Exception ex)
                     {
                         Serilog.Log.Warning(ex, "The theme choice was not saved");
-                        mainVm.AnnounceError($"Theme changed for this session only — it could not be saved: {ex.Message}");
+                        mainVm.AnnounceError($"Theme changed for this session only - it could not be saved: {ex.Message}");
                     }
                 });
                 return Task.CompletedTask;
@@ -403,7 +403,7 @@ public static class CommandRegistration
             }
             if (info.Exists && info.Length > 0)
             {
-                return $"Case not created: {info.Name} already exists. Cinder will not create a case over an existing file — " +
+                return $"Case not created: {info.Name} already exists. Cinder will not create a case over an existing file - " +
                        "pick a new name, or use Open case… if it is the case you want.";
             }
             return null;

@@ -31,7 +31,7 @@
                        Text="MD5, SHA-1, SHA-256 and BLAKE3 of one file, read once. The digests are of the file exactly as it is stored on disk. With a case open, the result is added to its custody log." />
 
             <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBox x:Name="PathBox" Text="{Binding Path}" Watermark="Path to a file — or drop one here"
+                <TextBox x:Name="PathBox" Text="{Binding Path}" Watermark="Path to a file - or drop one here"
                          ToolTip.Tip="{Binding Path}"
                          FontFamily="{DynamicResource CinderFontFamilyMono}" IsEnabled="{Binding !IsComputing}" />
                 <Button Grid.Column="1" Classes="tb" Height="30" Padding="14,0" Margin="8,0,0,0" Content="Browse…"

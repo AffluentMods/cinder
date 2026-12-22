@@ -26,7 +26,7 @@ public sealed class Workflow
     /// <summary>
     /// The nodes in an order where every node comes after everything it depends on.
     ///
-    /// <para>The graph is validated first, and eagerly — this is not a lazy iterator, so a bad
+    /// <para>The graph is validated first, and eagerly - this is not a lazy iterator, so a bad
     /// definition fails here rather than part-way through a run. A workflow is a repeatable
     /// acquisition plan: one that quietly leaves steps out is worse than one that refuses to
     /// start. Kahn's algorithm simply never reaches the nodes of a cycle, which used to mean a
@@ -114,7 +114,7 @@ public sealed class Workflow
             || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 }
 
-/// <summary>The workflow definition itself is invalid — nothing was run.</summary>
+/// <summary>The workflow definition itself is invalid - nothing was run.</summary>
 public sealed class WorkflowDefinitionException(string message) : InvalidOperationException(message);
 
 public sealed class WorkflowNode

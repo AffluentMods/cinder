@@ -9,7 +9,7 @@ namespace Cinder.Imaging.Aff4;
 /// pyaff4 read): a ZIP volume holding <c>container.description</c>, <c>version.txt</c>,
 /// <c>information.turtle</c>, an <c>ImageStream</c> stored as bevies of zlib-compressed 32 KiB
 /// chunks with a (uint64 offset, uint32 length) index per bevy, a single-range <c>Map</c> over the
-/// stream, and an <c>Image</c> whose <c>aff4:dataStream</c> is the map — the object structure
+/// stream, and an <c>Image</c> whose <c>aff4:dataStream</c> is the map - the object structure
 /// Evimetry and pyaff4's imager produce, so the result opens as a disk image rather than a
 /// bare stream.
 ///
@@ -226,7 +226,7 @@ public sealed class Aff4Writer : IDisposable
     /// AFF4 reader applies: a chunk whose stored length equals the chunk size is raw, anything
     /// else is compressed. A full chunk that does not shrink by at least
     /// <see cref="StoredMargin"/> bytes is therefore written raw, and a compressed payload is
-    /// never allowed to be exactly one chunk long — pyaff4, libaff4 and Evimetry would hand its
+    /// never allowed to be exactly one chunk long - pyaff4, libaff4 and Evimetry would hand its
     /// zlib bytes back as media.
     /// </summary>
     private byte[] Encode(ReadOnlySpan<byte> plain)

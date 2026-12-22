@@ -54,7 +54,7 @@ public sealed class CarveProbeTests
         BinaryPrimitives.WriteUInt32LittleEndian(fat, 0xFFFFFFFD);            // sector 0: the FAT itself
         for (int i = 1; i < 5; i++)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(fat[(i * 4)..], 0xFFFFFFFE);   // sectors 1–4 in use
+            BinaryPrimitives.WriteUInt32LittleEndian(fat[(i * 4)..], 0xFFFFFFFE);   // sectors 1-4 in use
         }
 
         ShouldBeExactly(await CarveWith("doc", cfb), 6 * 512);                // header + 5 sectors

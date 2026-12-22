@@ -3,7 +3,7 @@ using System.Runtime.Versioning;
 namespace Cinder.Native.Linux;
 
 /// <summary>
-/// Linux <see cref="IPlatform"/>. Phase 0 stub — concrete imaging, snapshot enumeration, and
+/// Linux <see cref="IPlatform"/>. Phase 0 stub - concrete imaging, snapshot enumeration, and
 /// dm-readonly wrapping land in Phase 2.
 /// </summary>
 [SupportedOSPlatform("linux")]

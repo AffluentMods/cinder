@@ -39,7 +39,7 @@ public class FilesystemToolRowsTests
     public void A_deleted_ntfs_entry_shows_the_record_it_was_recovered_from()
     {
         var deleted = Entry(@"[deleted]/secret-plans.docx", inode: 58, size: 4096, deleted: true,
-            extras: new() { ["mft_index"] = "58", ["mft_sequence"] = "2", ["note"] = "Deleted — MFT record not in use." });
+            extras: new() { ["mft_index"] = "58", ["mft_sequence"] = "2", ["note"] = "Deleted - MFT record not in use." });
 
         var cells = FilesystemTool.ToCells(deleted, hashed: false);
 

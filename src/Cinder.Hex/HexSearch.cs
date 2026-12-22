@@ -37,7 +37,7 @@ public sealed record HexSearchHit(long Offset, int Length);
 /// <param name="ReachedEnd">
 /// True when the search ran to the end of its range (the start of it, going backwards): there
 /// are no matches beyond the ones in <see cref="Hits"/>. False when it stopped because the cap
-/// was reached — more matches may exist, and <see cref="ContinueFrom"/> says where to look.
+/// was reached - more matches may exist, and <see cref="ContinueFrom"/> says where to look.
 /// </param>
 /// <param name="ContinueFrom">
 /// Null when <see cref="ReachedEnd"/> is true. Otherwise the offset to pass to the next call in
@@ -126,7 +126,7 @@ public static class HexSearch
 
     /// <summary>
     /// The hits of <see cref="Search"/> whose offset is before <paramref name="beforeOffset"/>,
-    /// in descending order (nearest first) — the same set a forward search finds, read from
+    /// in descending order (nearest first) - the same set a forward search finds, read from
     /// the other end. The buffer is scanned backwards in windows, so the cost is that of the
     /// distance actually covered, not of the whole range.
     /// </summary>
@@ -192,7 +192,7 @@ public static class HexSearch
             if (page.Count >= maxHits)
             {
                 // Stopped at the cap. Whether anything lies beyond is not known without
-                // scanning on — which is what the next call does.
+                // scanning on - which is what the next call does.
                 return new HexSearchPage(page, ReachedEnd: false, ContinueFrom: continueAfter(hit));
             }
         }
@@ -217,7 +217,7 @@ public static class HexSearch
     /// <para>Folding is a statement about text, so it is decided per byte from what that byte
     /// means in the query's encoding. A hex query is bytes, not text: nothing folds, and
     /// <c>4D 5A</c> never matches <c>6D 7A</c>. In UTF-16 a byte is a letter only when it is the
-    /// low half of a code unit whose high half is zero; folding every byte in 0x41–0x5A would
+    /// low half of a code unit whose high half is zero; folding every byte in 0x41-0x5A would
     /// also "fold" the high bytes of unrelated characters (U+4E2D and U+6E2D differ by exactly
     /// that bit) and report text that is not in the evidence.</para>
     /// </summary>
@@ -301,7 +301,7 @@ public static class HexSearch
                 local = idx + 1;
             }
 
-            // Everything up to `end` has now been scanned — nothing left to advance into.
+            // Everything up to `end` has now been scanned - nothing left to advance into.
             // This is the loop's real terminator: a short read is not required, and must not
             // be relied on, because IHexBuffer implementations normally fill every request.
             if (pos + read >= end)
@@ -412,8 +412,8 @@ public static class HexSearch
             {
                 // Which bytes "é" is depends on an encoding the evidence does not declare
                 // (Latin-1, Windows-1252, UTF-8, UTF-16 …). Guessing would report matches for
-                // text the examiner did not type; Encoding.ASCII's answer — search for '?'
-                // instead — is worse.
+                // text the examiner did not type; Encoding.ASCII's answer - search for '?'
+                // instead - is worse.
                 throw new ArgumentException(
                     $"ASCII search text contains a non-ASCII character ('{c}', U+{(int)c:X4}) at position {i + 1}. " +
                     "Search for it as UTF-16, or enter the exact bytes as Hex.",

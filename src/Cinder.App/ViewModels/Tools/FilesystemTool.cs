@@ -96,7 +96,7 @@ public sealed partial class FilesystemTool
                 using var ewf = EwfReader.Open(path);
                 using var ewfStream = ewf.OpenStream();
 
-                // The hashes below are what the container records about itself — an assertion
+                // The hashes below are what the container records about itself - an assertion
                 // by whatever wrote the image, not a verification of it. Labelled so nobody
                 // reads the row as a checked result; Image verify re-hashes and compares.
                 cells.Add(NoteCells("[image details]",

@@ -25,7 +25,7 @@ public sealed record UsnRecord(
 }
 
 /// <summary>
-/// Parser for the NTFS change journal (<c>$Extend\$UsnJrnl:$J</c>) — USN_RECORD_V2 and V3.
+/// Parser for the NTFS change journal (<c>$Extend\$UsnJrnl:$J</c>) - USN_RECORD_V2 and V3.
 /// Every create, delete, rename, write and attribute change on the volume for as long as the
 /// journal has been retained, with the file's MFT reference so the entry can be tied to an
 /// $MFT record even after the file is gone. This is the single most-used NTFS artifact in
@@ -33,7 +33,7 @@ public sealed record UsnRecord(
 ///
 /// <para>Input is attacker-controlled bytes, so record lengths are sanity-checked and the parser
 /// resynchronises on anything implausible rather than trusting a length field into an
-/// allocation. <c>$J</c> is sparse — its leading region is typically gigabytes of nothing — so
+/// allocation. <c>$J</c> is sparse - its leading region is typically gigabytes of nothing - so
 /// when the source is a <see cref="SparseStream"/> the allocated extents are read and the rest
 /// skipped.</para>
 /// </summary>
@@ -195,7 +195,7 @@ public static class UsnJournal
                 // With nothing more to read, the scan above ran until fewer than 8 bytes were
                 // left, so this is the end of the region. Otherwise the leftover is shorter
                 // than one record (<= 4096 bytes) and the next pass must refill, which either
-                // adds bytes or sets `exhausted` — the loop cannot repeat a state.
+                // adds bytes or sets `exhausted` - the loop cannot repeat a state.
                 if (exhausted)
                 {
                     break;

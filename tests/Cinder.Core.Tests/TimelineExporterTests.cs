@@ -36,11 +36,11 @@ public sealed class TimelineExporterTests
     public void Timesketch_csv_has_the_header_timesketch_expects()
     {
         using var w = new StringWriter();
-        TimelineExporter.WriteTimesketchCsv([Ev("browser.history", "Example — https://example.com", "bob")], w);
+        TimelineExporter.WriteTimesketchCsv([Ev("browser.history", "Example - https://example.com", "bob")], w);
         var lines = w.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
 
         lines[0].Should().Be("message,datetime,timestamp_desc,source,user,tag");
-        lines[1].Should().StartWith("Example — https://example.com,2026-03-04T05:06:07.123000Z,Last Visited Time,browser.history,bob");
+        lines[1].Should().StartWith("Example - https://example.com,2026-03-04T05:06:07.123000Z,Last Visited Time,browser.history,bob");
     }
 
     [Fact]

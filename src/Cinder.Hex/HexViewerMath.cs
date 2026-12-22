@@ -3,7 +3,7 @@ namespace Cinder.Hex;
 /// <summary>
 /// The offset arithmetic behind <see cref="HexViewer"/>: scroll clamping, caret movement,
 /// selection extension and text-pane hit testing. Kept free of Avalonia so it can be tested
-/// without a window — every function here once had a boundary bug that only showed at
+/// without a window - every function here once had a boundary bug that only showed at
 /// end-of-file, on an empty file, or when selecting backwards.
 /// </summary>
 internal static class HexViewerMath
@@ -35,7 +35,7 @@ internal static class HexViewerMath
 
     /// <summary>
     /// Moves the caret by <paramref name="delta"/> bytes, staying inside the buffer. For an
-    /// empty buffer the only caret position is 0 — never <c>length - 1</c>, which is -1.
+    /// empty buffer the only caret position is 0 - never <c>length - 1</c>, which is -1.
     /// </summary>
     public static long MoveCaret(long caret, long delta, long length)
     {
@@ -66,7 +66,7 @@ internal static class HexViewerMath
     /// The anchor to extend a selection from.
     ///
     /// <para>The control remembers where a selection began (<paramref name="storedAnchor"/>),
-    /// but the selection can also be set from outside it — a search hit, a bookmark jump. The
+    /// but the selection can also be set from outside it - a search hit, a bookmark jump. The
     /// stored value is used only while it is still one end of the current selection; otherwise
     /// the end the caret is not on becomes the anchor. With no selection at all, the caret is
     /// the anchor.</para>

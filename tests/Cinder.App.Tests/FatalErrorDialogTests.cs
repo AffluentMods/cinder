@@ -27,7 +27,7 @@ public class FatalErrorDialogTests
         commands.Should().NotBeEmpty();
         foreach (var command in commands)
         {
-            // Exactly one argument carries the text, intact — either on its own or as the
+            // Exactly one argument carries the text, intact - either on its own or as the
             // value of a single --text= option. It appears nowhere else.
             var carriers = command.Arguments.Where(a => a.Contains(Hostile, StringComparison.Ordinal)).ToList();
             carriers.Should().ContainSingle();

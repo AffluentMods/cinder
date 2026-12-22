@@ -11,7 +11,7 @@ namespace Cinder.Plugins;
 ///
 /// <para><c>Assembly.LoadFrom</c>, which this replaces, resolves a plugin's references from the
 /// plugin's own folder without asking anyone: put a different <c>Helper.dll</c> next to an
-/// approved <c>Plugin.dll</c> and it ran. Here every assembly — managed or native — that is
+/// approved <c>Plugin.dll</c> and it ran. Here every assembly - managed or native - that is
 /// taken from the plugin directory is read once, hashed, and used only if that hash is trusted.
 /// Managed assemblies load from those same bytes; native ones from a private copy of them
 /// (<see cref="ApprovedNativeLibraries"/>). There is no window between the check and the load in
@@ -41,7 +41,7 @@ internal sealed class PluginAssemblyLoadContext : AssemblyLoadContext
 
     /// <summary>
     /// Loads the plugin's own assembly from bytes the caller has already hashed and found
-    /// trusted, then walks its references and loads — and therefore checks — every one that
+    /// trusted, then walks its references and loads - and therefore checks - every one that
     /// would come from the plugin directory. A plugin with an unapproved dependency fails here,
     /// before any of its code runs, rather than at whatever later moment the JIT first needs
     /// the missing type.

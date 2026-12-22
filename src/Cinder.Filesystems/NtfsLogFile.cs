@@ -42,8 +42,8 @@ public sealed record LogFileRecord(
 
 /// <summary>
 /// Parser for <c>$LogFile</c>, the NTFS transaction journal: every metadata change the
-/// filesystem made — file records initialised and deallocated, index entries added and
-/// removed, attributes created, resized and deleted — as redo / undo pairs grouped by
+/// filesystem made - file records initialised and deallocated, index entries added and
+/// removed, attributes created, resized and deleted - as redo / undo pairs grouped by
 /// transaction. It is the third NTFS journal after <c>$MFT</c> and <c>$UsnJrnl</c>, and the
 /// one that still holds a deleted file's name and parent after both of those have moved on,
 /// because the index-entry and file-record payloads carry a full <c>$FILE_NAME</c>.
@@ -53,7 +53,7 @@ public sealed record LogFileRecord(
 /// later use), then a circular run of 4 KiB record pages (<c>RCRD</c>). Every
 /// page has update-sequence fixups. Records are 48-byte headers followed by client data;
 /// a record can continue across page boundaries. Bytes past a page's
-/// <c>next_record_offset</c> are slack from earlier cycles of the circular log — parsed
+/// <c>next_record_offset</c> are slack from earlier cycles of the circular log - parsed
 /// too, flagged <see cref="LogFileRecord.IsStale"/>, because that slack is often the only
 /// place a long-deleted name survives.</para>
 ///
@@ -220,7 +220,7 @@ public static class NtfsLogFile
                 }
 
                 // A record's LSN encodes its own file offset; a mismatch means we are reading
-                // slack that has been partially overwritten — still worth a row, but one whose
+                // slack that has been partially overwritten - still worth a row, but one whose
                 // header we no longer trust enough to follow across pages.
                 var recordFileOffset = p * pageSize + pos;
                 if (seqBits > 0 && !LsnMatchesPosition(lsn, seqBits, p, pos, pageSize, tailCopy, firstNormalPage))
@@ -434,7 +434,7 @@ public static class NtfsLogFile
             var sectorEnd = i * 512 - 2;
             if (!page.Slice(sectorEnd, 2).SequenceEqual(usn))
             {
-                return false;   // torn write or not a real page — leave it
+                return false;   // torn write or not a real page - leave it
             }
             page.Slice(usaOfs + i * 2, 2).CopyTo(page.Slice(sectorEnd, 2));
         }
@@ -493,7 +493,7 @@ public static class NtfsLogFile
         var undo = Slice(d, undoOff, undoLen);
         switch (redoOp)
         {
-            case 0x02: // InitializeFileRecordSegment — payload is a FILE record
+            case 0x02: // InitializeFileRecordSegment - payload is a FILE record
                 (name, parent, created, modified, var recNo) = FromFileRecord(redo);
                 if (recNo is not null) mftRecord = recNo;
                 break;
@@ -637,7 +637,7 @@ public static class NtfsLogFile
         {
             if (ch == '\0' || (ch < 0x20 && ch != '\t'))
             {
-                return (null, null, null, null);   // not text — a payload that only looked like $FILE_NAME
+                return (null, null, null, null);   // not text - a payload that only looked like $FILE_NAME
             }
         }
         return (name, (long)(parentRef & 0x0000FFFFFFFFFFFF), created, modified);

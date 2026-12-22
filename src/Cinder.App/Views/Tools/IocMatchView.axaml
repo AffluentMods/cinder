@@ -5,7 +5,7 @@
              x:Class="Cinder.App.Views.Tools.IocMatchView"
              x:DataType="tools:IocMatchTool">
     <!--
-        Two inputs in reading order — the indicator list, then the folder to look in — then Run.
+        Two inputs in reading order - the indicator list, then the folder to look in - then Run.
         While a scan runs the pickers stay usable (changing either stops the scan and clears the
         results, which is the honest thing to do) and Stop is offered. Results, the scan summary
         and both banners belong to the list and folder named in the toolbar.

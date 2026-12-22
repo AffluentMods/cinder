@@ -228,7 +228,7 @@ public sealed class FileCarverTests
     [Fact(Timeout = TimeoutMs)]
     public async Task Carves_from_a_non_seekable_stream_instead_of_returning_empty_blobs()
     {
-        // Non-seekable sources previously produced hits of length 0 that were never written —
+        // Non-seekable sources previously produced hits of length 0 that were never written -
         // which is what SlackUnallocCarver's slice looked like.
         var image = new byte[8192];
         var blob = MakePng(payload: 128);

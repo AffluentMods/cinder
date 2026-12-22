@@ -383,7 +383,7 @@ public sealed partial class StringsTool
     }
 
     /// <summary>
-    /// A string looks like "gibberish" — i.e. compressed-byte coincidence — when it contains no
+    /// A string looks like "gibberish" - i.e. compressed-byte coincidence - when it contains no
     /// ASCII letter, OR when more than two-thirds of its characters are punctuation/symbol. Plain
     /// English words like "Hello" pass; random four-byte ASCII runs like ":*eJ" or "y'Hn-" fail.
     /// </summary>
@@ -419,16 +419,16 @@ public sealed partial class StringsTool
             var n = fs.Read(head);
             if (n < 4) return null;
 
-            // ZIP — also covers .docx / .xlsx / .pptx / .jar / .apk / .epub / .odt.
+            // ZIP - also covers .docx / .xlsx / .pptx / .jar / .apk / .epub / .odt.
             if (head[0] == 0x50 && head[1] == 0x4B && (head[2] == 0x03 || head[2] == 0x05 || head[2] == 0x07))
             {
                 var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
                 return ext switch
                 {
-                    ".docx" or ".docm" => "This is a Word document (a ZIP container). The strings shown are the container's internal filenames — the actual body text lives inside compressed streams. Try the Documents tool to read the content.",
+                    ".docx" or ".docm" => "This is a Word document (a ZIP container). The strings shown are the container's internal filenames - the actual body text lives inside compressed streams. Try the Documents tool to read the content.",
                     ".xlsx" or ".xlsm" => "This is an Excel workbook (a ZIP container). Cell text lives inside compressed streams. Try a dedicated XLSX viewer for the cell data.",
                     ".pptx" => "This is a PowerPoint file (a ZIP container). Slide text lives inside compressed streams.",
-                    ".jar" or ".apk" => "This is a JAR/APK (ZIP). Strings shown are container metadata — extract first to read class/code strings.",
+                    ".jar" or ".apk" => "This is a JAR/APK (ZIP). Strings shown are container metadata - extract first to read class/code strings.",
                     ".epub" or ".odt" or ".ods" or ".odp" => "This is an OpenDocument / EPUB (ZIP container). Use a dedicated viewer for the document body.",
                     _ => "This file is a ZIP container. The strings shown are filenames + central-directory metadata, not the compressed contents.",
                 };
@@ -461,9 +461,9 @@ public sealed partial class StringsTool
             // PDF (not compressed end-to-end but content is largely DEFLATE-streamed)
             if (head[0] == 0x25 && head[1] == 0x50 && head[2] == 0x44 && head[3] == 0x46)
             {
-                return "This is a PDF. Most body text is wrapped in compressed streams — strings shown include object dictionaries and uncompressed metadata only.";
+                return "This is a PDF. Most body text is wrapped in compressed streams - strings shown include object dictionaries and uncompressed metadata only.";
             }
-            // ELF / Mach-O / PE — informational, not blocking.
+            // ELF / Mach-O / PE - informational, not blocking.
             if (head[0] == 0x7F && head[1] == 0x45 && head[2] == 0x4C && head[3] == 0x46)
             {
                 return "This is a Linux ELF binary. Look for hardcoded URLs, debug symbols, and API names in the strings below.";
@@ -475,7 +475,7 @@ public sealed partial class StringsTool
         }
         catch
         {
-            // Unreadable file — let the main scan surface the error.
+            // Unreadable file - let the main scan surface the error.
         }
         return null;
     }

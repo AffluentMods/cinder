@@ -71,7 +71,7 @@ public sealed class OneDriveConnector : ICloudConnector
     /// folder level, so everything inside a subfolder was missing from the collection with no
     /// indication. A first delta call (no token) enumerates the whole hierarchy; it is followed
     /// through <c>@odata.nextLink</c> until the page that carries <c>@odata.deltaLink</c>.
-    /// Folders, the root item and tombstones for deleted items are skipped — this lists files.</para>
+    /// Folders, the root item and tombstones for deleted items are skipped - this lists files.</para>
     /// </summary>
     public async IAsyncEnumerable<CloudFile> ListFilesAsync(CloudAuthorization auth, [EnumeratorCancellation] CancellationToken ct)
     {

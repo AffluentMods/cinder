@@ -48,7 +48,7 @@ public static class ReportMarkdown
         .Build();
 
     /// <summary>
-    /// Escapes a plain-text value so it renders verbatim inside a Markdown line — a heading, a
+    /// Escapes a plain-text value so it renders verbatim inside a Markdown line - a heading, a
     /// list item or a table cell. Line breaks become spaces (a value cannot start a new block),
     /// characters that hide or reorder text are written out (<c>[U+202E]</c>), and every character that could begin inline markup
     /// or split a table cell is backslash-escaped.
@@ -102,7 +102,7 @@ public static class ReportMarkdown
 
     /// <summary>
     /// Wraps a plain-text value in a Markdown code span whose fence is longer than any backtick
-    /// run inside it, so the value cannot close the span early. Not for table cells — a pipe
+    /// run inside it, so the value cannot close the span early. Not for table cells - a pipe
     /// inside a code span still splits the row; use <see cref="EscapeInline"/> there.
     /// </summary>
     public static string CodeSpan(string? text)

@@ -6,7 +6,7 @@ Drop-in resources for downstream Linux packagers (.deb / .rpm / AppImage / Flatp
 
 | File | Install location | Purpose |
 | --- | --- | --- |
-| `cinder.desktop` | `/usr/share/applications/cinder.desktop` | Desktop launcher entry — Activities / app menu / file-manager "Open with" |
+| `cinder.desktop` | `/usr/share/applications/cinder.desktop` | Desktop launcher entry - Activities / app menu / file-manager "Open with" |
 | `../../assets/branding/png/cinder-16.png` | `/usr/share/icons/hicolor/16x16/apps/cinder.png` | Hicolor icon (matched by `Icon=cinder` in the .desktop) |
 | `../../assets/branding/png/cinder-32.png` | `/usr/share/icons/hicolor/32x32/apps/cinder.png` | |
 | `../../assets/branding/png/cinder-48.png` | `/usr/share/icons/hicolor/48x48/apps/cinder.png` | |
@@ -42,7 +42,7 @@ In the AppImage, `cinder-cli` runs through a link of that name to the AppImage, 
 
 ## Source of truth
 
-The icons in this directory are NOT committed copies — they live under
+The icons in this directory are NOT committed copies - they live under
 `assets/branding/png/` and are generated from `assets/branding/cinder-logo.svg`
 by `tools/icons` (run `dotnet run` from `tools/icons` to regenerate). Packagers
 should copy from `assets/branding/` at build time.

@@ -38,7 +38,7 @@ public sealed class SlackUnallocCarver(FileCarver carver)
             // The region's offset is handed to the carver, which uses it for the reported
             // offsets and for the output file names. Naming files by the slice-relative
             // offset, as before, made every region's object at relative offset N overwrite
-            // the previous region's — with both hits left pointing at the survivor.
+            // the previous region's - with both hits left pointing at the survivor.
             await foreach (var hit in _carver.CarveAsync(slice, region.Offset, outputDirectory, null, ct).ConfigureAwait(false))
             {
                 yield return hit;

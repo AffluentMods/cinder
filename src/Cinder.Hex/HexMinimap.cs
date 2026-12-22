@@ -11,8 +11,8 @@ namespace Cinder.Hex;
 /// Whole-file entropy strip beside the hex grid, doubling as its scrollbar.
 ///
 /// <para>Each band is the Shannon entropy of a sample from its slice of the file. Brightness
-/// rises with entropy; bands at or above 7.2 bits/byte — the range of compressed and encrypted
-/// data — take the violet "high" hue, and all-zero bands draw nothing. An examiner can see an
+/// rises with entropy; bands at or above 7.2 bits/byte - the range of compressed and encrypted
+/// data - take the violet "high" hue, and all-zero bands draw nothing. An examiner can see an
 /// embedded archive, a VeraCrypt volume or a wiped region before scrolling to it.</para>
 ///
 /// <para>Sampling keeps cost flat: at most 4 KiB per band, bands ≈ one per 2 px, computed once
@@ -41,7 +41,7 @@ public sealed class HexMinimap : Control
     private const double BandPx = 2;
 
     private float[]? _entropy;      // bits/byte per band, -1 = all zero
-    private IBrush?[]? _bandBrushes; // precomputed once per buffer — Render runs on every scroll tick
+    private IBrush?[]? _bandBrushes; // precomputed once per buffer - Render runs on every scroll tick
     private int _computedBands;
     private IHexBuffer? _computedFor;
     private CancellationTokenSource? _cts;
@@ -97,7 +97,7 @@ public sealed class HexMinimap : Control
         ActualThemeVariantChanged += (_, _) => RefreshTheme();
         Width = 14;
         Cursor = new Cursor(StandardCursorType.Hand);
-        ToolTip.SetTip(this, "Entropy map — brighter is denser data; violet (≥ 7.2 bits/byte) is typically compressed or encrypted; dark is zeros. Click or drag to jump.");
+        ToolTip.SetTip(this, "Entropy map - brighter is denser data; violet (≥ 7.2 bits/byte) is typically compressed or encrypted; dark is zeros. Click or drag to jump.");
     }
 
     private void Recompute()

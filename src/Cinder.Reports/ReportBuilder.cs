@@ -4,7 +4,7 @@ namespace Cinder.Reports;
 
 /// <summary>
 /// Stateful builder for a single report. Accumulates sections + exhibits; can render to
-/// Markdown (canonical), HTML (Markdig-rendered, searchable), and JSON ("playbook" — re-runnable
+/// Markdown (canonical), HTML (Markdig-rendered, searchable), and JSON ("playbook" - re-runnable
 /// per docs/plan.md §8.13).
 ///
 /// PDF and DOCX exports are produced in-process by <see cref="ReportExporter"/> (QuestPDF and
@@ -177,7 +177,7 @@ public sealed class ReportBuilder
     /// <summary>
     /// A self-contained HTML page. Raw HTML in the Markdown is rendered as text, links and
     /// images are restricted (see <see cref="ReportMarkdown.ToSafeHtml"/>), the header fields
-    /// are HTML-encoded, and a Content-Security-Policy forbids script and every external load —
+    /// are HTML-encoded, and a Content-Security-Policy forbids script and every external load -
     /// so opening the report, or printing it through a headless browser, cannot run code or
     /// fetch anything, whatever the evidence contained.
     /// </summary>

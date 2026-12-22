@@ -144,7 +144,7 @@ public sealed class CaseBranchingTests : IDisposable
         var result = repo.Merge("alice", "main", "lead", _ => { asked++; return MergeResolution.Manual; });
 
         result.Ok.Should().BeTrue();
-        asked.Should().Be(0, "each key was changed by one side only — that is not a conflict");
+        asked.Should().Be(0, "each key was changed by one side only - that is not a conflict");
         var merged = repo.GetPayload("main");
         Text(merged, "tag").Should().Be("green");
         Text(merged, "note").Should().Be("alice's note");

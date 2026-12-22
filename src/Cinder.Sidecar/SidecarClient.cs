@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Cinder.Sidecar;
 
 /// <summary>
-/// Spawns a sidecar process and exchanges JSON-RPC messages over its stdio. NDJSON framing —
+/// Spawns a sidecar process and exchanges JSON-RPC messages over its stdio. NDJSON framing -
 /// one request or response per line, UTF-8 without a BOM in both directions.
 /// <para>
 /// Thread-safe: many callers can <see cref="InvokeAsync(string, JsonNode, CancellationToken)"/>
@@ -24,8 +24,8 @@ namespace Cinder.Sidecar;
 /// when the sidecar sends a line this side cannot parse (the same, the other way round) or one
 /// longer than the limit (which also ends the sidecar),
 /// or when the call's timeout expires. The timeout is an <em>inactivity</em> timeout: it runs
-/// out when the sidecar has sent nothing at all — no response to any call and no
-/// <c>$/progress</c> notification — for that long while the call is pending. A long job that
+/// out when the sidecar has sent nothing at all - no response to any call and no
+/// <c>$/progress</c> notification - for that long while the call is pending. A long job that
 /// keeps reporting progress is left alone; a hung or runaway one is not. When it expires the
 /// whole sidecar process tree is killed, because a worker that has stopped answering cannot be
 /// trusted with the next request either, and the client must then be disposed.

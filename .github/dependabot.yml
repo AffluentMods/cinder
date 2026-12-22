@@ -14,7 +14,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     groups:
-      # Avalonia moves as a suite — splitting it across PRs produces builds that don't restore.
+      # Avalonia moves as a suite - splitting it across PRs produces builds that don't restore.
       avalonia:
         patterns:
           - "Avalonia*"

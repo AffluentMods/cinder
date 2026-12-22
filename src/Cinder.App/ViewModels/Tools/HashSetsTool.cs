@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// HASH SETS — NSRL bulk import + manual lookup.
+// HASH SETS - NSRL bulk import + manual lookup.
 // =====================================================================================
 
 public sealed partial class HashSetsTool

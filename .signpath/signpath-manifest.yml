@@ -1,6 +1,6 @@
 project:
   name: cinder
-  display_name: Cinder — open-source digital-forensics toolkit
+  display_name: Cinder - open-source digital-forensics toolkit
   organization: AffluentMods
   repository_url: https://github.com/AffluentMods/cinder
   homepage_url: https://github.com/AffluentMods/cinder
@@ -13,7 +13,7 @@ description: |
   C#/.NET 10 on Avalonia 11. It reads EnCase E01 / VHD / VHDX / raw disk
   images in-process, parses every common Windows + Linux artifact,
   cross-merges them into a Plaso-style super-timeline, runs Volatility 3
-  for memory forensics, and ships court-ready PDF + DOCX reports —
+  for memory forensics, and ships court-ready PDF + DOCX reports -
   without a Python venv bootstrap for the common cases.
 
   Cinder is used by digital-forensics examiners, incident responders,

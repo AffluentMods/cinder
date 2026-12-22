@@ -10,7 +10,7 @@ signing program for open-source projects.
 | File | Purpose |
 | --- | --- |
 | `artifact-configuration.xml` | Declares which files inside the uploaded artifact ZIP get signed and how (Authenticode for `Cinder.exe` and `cinder-cli.exe`). Referenced from the SignPath project as the "artifact configuration slug". |
-| `signpath-manifest.yml` | Project metadata (name, upstream repo, release-signing policy) referenced during application review. Not consumed by the SignPath API — it's a human-facing description for the review team. |
+| `signpath-manifest.yml` | Project metadata (name, upstream repo, release-signing policy) referenced during application review. Not consumed by the SignPath API - it's a human-facing description for the review team. |
 
 ## Release pipeline hook
 

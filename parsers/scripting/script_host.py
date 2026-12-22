@@ -99,7 +99,7 @@ def eval_script(params: Any) -> dict[str, Any]:
     try:
         compiled = compile(code, "<script>", "exec")
         with contextlib.redirect_stdout(captured):
-            exec(compiled, locals_ns)  # noqa: S102 — trusted-script host; see module docstring
+            exec(compiled, locals_ns)  # noqa: S102 - trusted-script host; see module docstring
         last = _extract_result(locals_ns)
         # Persist any new top-level names so the next call sees them.
         for k, v in locals_ns.items():

@@ -15,7 +15,7 @@ To deploy:
        AffluentMods organisation.
     2. Inside it, create the path  profile/README.md  with the contents
        below (everything between the marker lines).
-    3. Commit. GitHub picks it up automatically — no action needed.
+    3. Commit. GitHub picks it up automatically - no action needed.
 
 Optional: add a profile/avatar.png and update the badges to match your colours.
 ================================================================================
@@ -46,11 +46,11 @@ provably the binaries we built.
 
 ## Projects
 
-### [Cinder](https://github.com/AffluentMods/cinder) — digital-forensics toolkit
+### [Cinder](https://github.com/AffluentMods/cinder): digital-forensics toolkit
 
 The cross-platform forensics workstation that consolidates eight or more
-single-purpose tools — Autopsy, FTK Imager, the Eric Zimmerman suite,
-Volatility, Hindsight, ExifTool, Plaso, WinHex — into one Avalonia-based UI on
+single-purpose tools - Autopsy, FTK Imager, the Eric Zimmerman suite,
+Volatility, Hindsight, ExifTool, Plaso, WinHex - into one Avalonia-based UI on
 .NET&nbsp;10. Apache-2.0.
 
 > *Currently pre-alpha. See the
@@ -73,7 +73,7 @@ Volatility, Hindsight, ExifTool, Plaso, WinHex — into one Avalonia-based UI on
 
 If something we build saves you time,
 [sponsor on GitHub](https://github.com/sponsors/AffluentMods). Funds go to
-code-signing renewals, test hardware, and domain fees — not salaries.
+code-signing renewals, test hardware, and domain fees - not salaries.
 
 ## License
 

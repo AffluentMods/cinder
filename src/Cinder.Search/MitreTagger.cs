@@ -12,7 +12,7 @@ namespace Cinder.Search;
 /// because the technique <em>is</em> the use of a valid account; a generic process-creation
 /// event is not tagged, because on its own it does not indicate any technique. Tactic
 /// identifiers (<c>TA0002</c> Execution) are used where the evidence proves the tactic but not
-/// a specific technique — Prefetch proves something ran, not how it came to run.</para>
+/// a specific technique - Prefetch proves something ran, not how it came to run.</para>
 /// </summary>
 public static partial class MitreTagger
 {

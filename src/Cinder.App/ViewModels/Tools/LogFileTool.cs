@@ -25,7 +25,7 @@ public sealed partial class LogFileTool : NtfsJournalTool
 `$LogFile` is NTFS's transaction journal: before the filesystem changes an MFT record
 or a directory index it writes what it is about to do (redo) and how to reverse it
 (undo). Every file creation, deletion and rename passes through it, and the payloads
-carry a full `$FILE_NAME` — so the log still holds a deleted file's name and parent
+carry a full `$FILE_NAME` - so the log still holds a deleted file's name and parent
 after the MFT record has been reused and the USN journal has rolled over.
 
 ## When you'd use it
@@ -40,7 +40,7 @@ after the MFT record has been reused and the USN journal has rolled over.
 1. Pick evidence: a disk image (every NTFS volume in it is read) or an extracted
    `$LogFile` (KAPE and most triage tools collect it).
 2. Each row is one log record: LSN, transaction, redo and undo operation (the names
-   Microsoft uses — `InitializeFileRecordSegment`, `AddIndexEntryAllocation`,
+   Microsoft uses - `InitializeFileRecordSegment`, `AddIndexEntryAllocation`,
    `DeleteIndexEntryAllocation`, …), the MFT record it is about, and, when the payload
    carried one, the file name, its parent record and the timestamps in the name
    attribute. When the write went to another record (the folder a name was added to),
@@ -51,8 +51,8 @@ after the MFT record has been reused and the USN journal has rolled over.
 - **InitializeFileRecordSegment** with a name: a file record was created (new file, or
   a reused record).
 - **AddIndexEntryAllocation / Root** with a name: the name was added to its parent
-  directory — creation or the new side of a rename.
-- **DeleteIndexEntryAllocation / Root** with a name: removed from the directory —
+  directory - creation or the new side of a rename.
+- **DeleteIndexEntryAllocation / Root** with a name: removed from the directory -
   deletion or the old side of a rename. The name comes from the undo payload.
 - **DeallocateFileRecordSegment**: the MFT record was freed.
 - Records in the same **transaction** happened together.
