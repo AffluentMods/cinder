@@ -70,7 +70,7 @@ public sealed class CloudConnectorTests
         file.Sha256.Should().BeNull("a provider digest in the Sha256 field makes every hash-set comparison miss");
         file.ProviderHash.Should().Be(ContentHash);
         file.ProviderHashAlgorithm.Should().Be(DropboxConnector.ContentHashAlgorithm);
-        files.Single(f => f.Path == "/Docs").ProviderHash.Should().BeNull();
+        files.Should().ContainSingle("a folder is not an empty file");
     }
 
     [Fact]
@@ -86,6 +86,47 @@ public sealed class CloudConnectorTests
         files.Select(f => f.Path).Should().Equal("/a", "/b");
         handler.Requests[1].Uri.AbsolutePath.Should().EndWith("/list_folder/continue");
         JsonNode.Parse(handler.Requests[1].Body)!["cursor"]!.GetValue<string>().Should().Be("CUR1");
+    }
+
+    [Fact]
+    public async Task Dropbox_deleted_entries_are_not_listed_as_empty_files()
+    {
+        var handler = new ScriptedHandler(_ => """
+            {"entries":[{".tag":"deleted","path_display":"/gone.txt"},{".tag":"file","id":"id:1","path_display":"/a","size":1}],"has_more":false}
+            """);
+
+        var files = await Collect(new DropboxConnector(new HttpClient(handler)).ListFilesAsync(Auth, CancellationToken.None));
+
+        files.Select(f => f.Path).Should().Equal("/a");
+    }
+
+    [Fact]
+    public async Task Every_sign_in_link_asks_for_the_connectors_own_scope_and_carries_its_state()
+    {
+        using var http = new HttpClient(new ScriptedHandler());
+        foreach (var (connector, scope) in new (ICloudConnector, string)[]
+        {
+            (new DropboxConnector(http) { ClientId = "c" }, "files.metadata.read"),
+            (new GoogleDriveConnector(http) { ClientId = "c" }, "https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/drive.activity.readonly"),
+            (new OneDriveConnector(http) { ClientId = "c" }, "Files.Read.All Sites.Read.All offline_access"),
+        })
+        {
+            var url = await connector.BeginAuthAsync("http://127.0.0.1:9999/", CancellationToken.None);
+            var query = System.Web.HttpUtility.ParseQueryString(url.Query);
+            query["scope"].Should().Be(scope, connector.DisplayName);
+            query["state"].Should().Be(connector.PendingState).And.NotBeNullOrEmpty();
+        }
+    }
+
+    [Fact]
+    public void Activity_that_cannot_be_read_is_an_error_not_an_empty_history()
+    {
+        using var http = new HttpClient(new ScriptedHandler());
+        foreach (var connector in new ICloudConnector[] { new DropboxConnector(http), new OneDriveConnector(http) })
+        {
+            connector.Invoking(c => c.ListActivityAsync(Auth, DateTimeOffset.UnixEpoch, CancellationToken.None))
+                .Should().Throw<NotSupportedException>();
+        }
     }
 
     // ---- OneDrive ----------------------------------------------------------------------------
@@ -204,6 +245,33 @@ public sealed class CloudConnectorTests
 
         files.Select(f => f.Path).Should().Equal("a", "b");
         handler.Requests[1].Uri.Query.Should().Contain("pageToken=a%2Bb%2Fc%3D%26x");
+    }
+
+    [Fact]
+    public async Task Google_folders_are_not_listed_as_empty_files()
+    {
+        var handler = new ScriptedHandler(_ => """
+            {"files":[{"id":"1","name":"Holiday","mimeType":"application/vnd.google-apps.folder"},
+                      {"id":"2","name":"a.txt","mimeType":"text/plain","size":"3"}]}
+            """);
+
+        var files = await Collect(new GoogleDriveConnector(new HttpClient(handler)).ListFilesAsync(Auth, CancellationToken.None));
+
+        files.Select(f => f.Path).Should().Equal("a.txt");
+        handler.Requests.Single().Uri.Query.Should().Contain("mimeType", "Drive returns only the fields that are asked for");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("the-secret")]
+    public async Task Google_client_secret_is_sent_only_when_there_is_one(string? secret)
+    {
+        var handler = new ScriptedHandler(_ => """{"access_token":"at"}""");
+        var connector = new GoogleDriveConnector(new HttpClient(handler)) { ClientId = "client", ClientSecret = secret };
+
+        await connector.CompleteAuthAsync("code", "verifier", "http://127.0.0.1:9999/", CancellationToken.None);
+
+        System.Web.HttpUtility.ParseQueryString(handler.Requests.Single().Body)["client_secret"].Should().Be(secret);
     }
 
     [Theory]
