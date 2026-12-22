@@ -109,4 +109,21 @@ public sealed class BookmarkStoreTests : IDisposable
         await bm.AddAsync(caseId, "bob", "hex", null, "offset 0x40", null, "{}");
         (await bm.ListAsync(caseId)).Should().ContainSingle();
     }
+
+    [Fact]
+    public async Task A_bookmark_waits_for_someone_reading_the_case_instead_of_failing()
+    {
+        var store = new CaseStore(Path.Combine(_dir, "busy.cinder"));
+        var c = await new CaseService(store, new Cinder.Core.Custody.CustodyLog(store)).CreateAsync("Busy", "bob", null);
+        var bookmarks = new BookmarkStore(store);
+        using var reader = CaseStore.OpenReadOnly(Path.Combine(_dir, "busy.cinder")).Open();
+        await Dapper.SqlMapper.ExecuteScalarAsync(reader, "BEGIN; SELECT COUNT(*) FROM cases;");
+
+        var adding = Task.Run(() => bookmarks.AddAsync(c.Id, "bob", "hex", null, "found", null, "{}"));
+        await Task.Delay(700);
+        await Dapper.SqlMapper.ExecuteAsync(reader, "COMMIT;");
+
+        await adding;
+        (await bookmarks.ListAsync(c.Id)).Should().ContainSingle();
+    }
 }

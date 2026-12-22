@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Avalonia.Data.Converters;
+using Cinder.Core.Custody;
 
 namespace Cinder.App.Services;
 
@@ -23,6 +24,10 @@ public static class CustodyText
         "report.exported" => "Report exported",
         "data.exported" => "Data exported",
         "annotation" => "Note",
+        "ai.action" => "AI action",
+        "custody.signed" => "Log signed",
+        "custody.timestamped" => "Signature timestamped",
+        "case.packed" => "Encrypted copy made",
         null => "",
         _ => action,
     };
@@ -97,6 +102,14 @@ public static class CustodyText
         }
         return sb.ToString();
     }
+
+    /// <summary>The entry's time in UTC, or a warning when the stored text is not a time.</summary>
+    public static string Time(CustodyEntry? entry) => entry is null ? ""
+        : entry.TimestampReadable ? entry.TimestampUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
+        : "unreadable";
+
+    public static IValueConverter TimeConverter { get; } =
+        new FuncValueConverter<CustodyEntry?, string>(Time);
 
     public static IValueConverter ActionConverter { get; } =
         new FuncValueConverter<string?, string>(Action);

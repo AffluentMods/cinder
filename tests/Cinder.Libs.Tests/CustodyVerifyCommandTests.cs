@@ -26,6 +26,7 @@ public sealed class CustodyVerifyCommandTests : IDisposable
     private string NewCasePath() => Path.Combine(_dir, $"case-{Guid.NewGuid():N}.cinder");
 
     /// <summary>Creates a case file holding the given cases, each with <paramref name="extraEntries"/> further custody entries.</summary>
+    /// <remarks>Cinder refuses to create a second case in a file, so the others are written straight into it.</remarks>
     private static async Task<List<Case>> CreateCasesAsync(string path, int extraEntries, params string[] names)
     {
         var store = new CaseStore(path);
@@ -34,7 +35,19 @@ public sealed class CustodyVerifyCommandTests : IDisposable
         var cases = new List<Case>();
         foreach (var name in names)
         {
-            var c = await service.CreateAsync(name, "examiner", null);
+            Case c;
+            if (cases.Count == 0)
+            {
+                c = await service.CreateAsync(name, "examiner", null);
+            }
+            else
+            {
+                c = cases[0] with { Id = Guid.NewGuid(), Name = name };
+                SqliteConnection.ClearAllPools();
+                Execute(path, "INSERT INTO cases (id, name, examiner, created_utc, schema_version) SELECT @new, @name, examiner, created_utc, schema_version FROM cases WHERE id = @first;",
+                    ("@new", c.Id.ToString("D")), ("@name", name), ("@first", cases[0].Id.ToString("D")));
+                await log.AppendAsync(c.Id, "examiner", CustodyAction.CaseCreated, $$"""{"Name":"{{name}}"}""");
+            }
             for (int i = 0; i < extraEntries; i++)
             {
                 await log.AppendAsync(c.Id, "examiner", CustodyAction.Annotation, $$"""{"n":{{i}}}""");

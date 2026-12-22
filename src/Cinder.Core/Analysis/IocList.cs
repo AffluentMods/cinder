@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Cinder.Core.Analysis;
@@ -11,10 +12,14 @@ public sealed record Indicator(string Value, IndicatorType Type, int Line)
 }
 
 /// <summary>
-/// Parses a plain IOC list — one indicator per line, <c>#</c> or <c>//</c> comments, blank lines
-/// ignored — and classifies each line by shape so the scanner knows whether to compare it
-/// against file hashes, look for it in bytes, or both. Anything unrecognised is a literal
-/// string to search for, which is the right default for a filename, a mutex name or a user.
+/// Parses a plain IOC list (<c>#</c> or <c>//</c> comments, blank lines ignored) and classifies
+/// each value by shape, so the scanner knows whether to compare it against file hashes, look
+/// for it in bytes, or both. Anything unrecognised is a literal string to search for, which is
+/// the right default for a filename, a mutex name or a user.
+///
+/// <para>A line may also be a CSV or tab-separated row. Every value in it that is recognisably
+/// an indicator is taken, so a row listing an address and the hashes seen there loses none of
+/// them. If the first row is a header, only the columns it names as indicators are read.</para>
 /// </summary>
 public static class IocList
 {
@@ -22,33 +27,112 @@ public static class IocList
     private static readonly Regex Hex40 = new("^[0-9a-fA-F]{40}$", RegexOptions.CultureInvariant);
     private static readonly Regex Hex64 = new("^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
 
+    /// <summary>Header names of columns that hold indicators, as threat feeds and exports write them.</summary>
+    private static readonly HashSet<string> IndicatorColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "indicator", "indicators", "ioc", "iocs", "value", "ioc_value", "indicator_value", "observable",
+        "hash", "file_hash", "md5", "md5_hash", "sha1", "sha-1", "sha1_hash", "sha256", "sha-256", "sha256_hash",
+        "ip", "ipv4", "ipv6", "ip_address", "src_ip", "dst_ip", "domain", "hostname", "host", "fqdn", "url", "uri",
+        "email", "email_address", "filename", "file_name", "mutex",
+    };
+
+    /// <summary>Header names of columns that describe an indicator without being one.</summary>
+    private static readonly HashSet<string> OtherColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "type", "ioc_type", "indicator_type", "description", "comment", "comments", "note", "notes", "source",
+        "reference", "date", "first_seen", "last_seen", "first seen", "last seen", "tags", "tag", "malware",
+        "family", "threat", "category", "confidence", "severity", "id", "name", "title",
+    };
+
     public static IReadOnlyList<Indicator> Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         var result = new List<Indicator>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lineNo = 0;
+        var first = true;
+        List<int>? columns = null;
 
-        foreach (var raw in text.Split('\n'))
+        foreach (var raw in text.TrimStart('\uFEFF').Split('\n'))
         {
             lineNo++;
-            var line = raw.Trim().TrimEnd('\r').Trim();
+            var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith('#') || line.StartsWith("//", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            // Tolerate "value  # comment" and "type,value" / "value,description" CSV-ish rows by
-            // taking the first token that classifies as something other than free text.
+            // A URL can have commas of its own, so a line that is one indicator is not split.
             var candidate = StripTrailingComment(line);
-            var value = PickValue(candidate);
-            if (value.Length == 0 || !seen.Add(value))
+            var fields = Classify(candidate) == IndicatorType.Text ? SplitFields(candidate) : [candidate];
+            if (first)
             {
-                continue;
+                first = false;
+                if (IsHeader(fields))
+                {
+                    if (fields.Count > 1)
+                    {
+                        columns = [.. Enumerable.Range(0, fields.Count).Where(i => IndicatorColumns.Contains(fields[i]))];
+                    }
+                    continue;
+                }
             }
-            result.Add(new Indicator(value, Classify(value), lineNo));
+
+            foreach (var value in columns is null ? PickValues(fields) : columns.Where(i => i < fields.Count).Select(i => fields[i]))
+            {
+                if (value.Length > 0 && seen.Add(value))
+                {
+                    result.Add(new Indicator(value, Classify(value), lineNo));
+                }
+            }
         }
         return result;
+    }
+
+    private static bool IsHeader(List<string> fields) =>
+        fields.Any(IndicatorColumns.Contains)
+        && fields.All(f => f.Length == 0 || IndicatorColumns.Contains(f) || OtherColumns.Contains(f));
+
+    /// <summary>Every recognised value in the row, or the first field when none is recognised.</summary>
+    private static IEnumerable<string> PickValues(List<string> fields)
+    {
+        var known = fields.Where(f => f.Length > 0 && Classify(f) != IndicatorType.Text).ToList();
+        return known.Count > 0 ? known : fields.Where(f => f.Length > 0).Take(1);
+    }
+
+    /// <summary>Splits on commas and tabs outside double quotes, and unquotes. One field when there are none.</summary>
+    private static List<string> SplitFields(string line)
+    {
+        var fields = new List<string>();
+        var field = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (c == '"' && (quoted || string.IsNullOrWhiteSpace(field.ToString())))
+            {
+                if (quoted && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    field.Append('"');
+                    i++;
+                }
+                else
+                {
+                    quoted = !quoted;
+                }
+            }
+            else if (!quoted && c is ',' or '\t')
+            {
+                fields.Add(field.ToString().Trim());
+                field.Clear();
+            }
+            else
+            {
+                field.Append(c);
+            }
+        }
+        fields.Add(field.ToString().Trim());
+        return fields;
     }
 
     public static IndicatorType Classify(string value)
@@ -89,23 +173,5 @@ public static class IocList
     {
         var hash = line.IndexOf(" #", StringComparison.Ordinal);
         return hash > 0 ? line[..hash].Trim() : line;
-    }
-
-    private static string PickValue(string line)
-    {
-        if (!line.Contains(',') && !line.Contains('\t'))
-        {
-            return line;
-        }
-        var parts = line.Split([',', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var p in parts)
-        {
-            var unquoted = p.Trim('"');
-            if (unquoted.Length > 0 && Classify(unquoted) != IndicatorType.Text)
-            {
-                return unquoted;
-            }
-        }
-        return parts.Length > 0 ? parts[0].Trim('"') : line;
     }
 }

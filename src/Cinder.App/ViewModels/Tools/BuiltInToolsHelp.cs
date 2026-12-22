@@ -1243,8 +1243,14 @@ At the start of an examination, and each time you come back to it.
    reopening.
 3. The open case is shown at the top of the window. Several cases can be open at
    once; tools record their activity in whichever case is selected there.
+4. To hand a case over, type a passphrase twice and "Save an encrypted copy…". The
+   copy is one file (.cinderbundle), and making it is recorded in the custody log
+   with its SHA-256. To open one you were sent, type its passphrase and "Open an
+   encrypted copy…": it is unpacked into a new folder beside the file.
 
 ## Limits
+- An encrypted copy is only as strong as its passphrase, and nobody can open it
+  without. Once unpacked, the files are ordinary files again.
 - Evidence is not copied into the case. The case records which files were examined
   and what was found, so keep the evidence where the paths in the log still lead.
 - Without an open case nothing is logged and rows cannot be bookmarked.
@@ -1265,12 +1271,24 @@ At the end of an examination, to produce the document you hand over.
 1. Pick a template. It sets the section headings; add or remove sections freely.
    Changing the template keeps the text you have already written.
 2. Write each section. Plain text works; Markdown is supported.
-3. With "Include in the report" ticked, the open case's bookmarks become an Exhibits
+3. With "Bookmarks as exhibits" ticked, the open case's bookmarks become an Exhibits
    section: one numbered exhibit per bookmark, with your note, every column of the
-   row, who bookmarked it and when. The bookmarks are read from the open case when
-   you open this tool, when you switch case, and again immediately before each
-   export.
-4. "Update preview" shows the report as Markdown. Export writes the file.
+   row, who bookmarked it and when, and whether it still matches what the custody
+   log recorded.
+4. With "Chain of custody" ticked, the report says whether the log holds and how far
+   it is signed, and lists the evidence hashes, the signatures and the log.
+5. "What was not covered" is always added when a case is open. It lists every
+   recorded run that skipped files, met damage or stopped at a limit.
+6. "Update preview" shows the report as Markdown. Export writes the file and records
+   its SHA-256 in the custody log.
+
+The case is read again immediately before each export. If it cannot be read, nothing
+is exported.
+
+## Where your text is kept
+In the case file, a moment after you stop typing. Each case has its own report, and
+opening another case shows that case's. What you write with no case open is kept only
+until Cinder closes.
 
 ## About the PDF
 The PDF option writes PDF/A-2b, the archival form of PDF: fonts are embedded and the
@@ -1279,9 +1297,9 @@ and whenever it is opened. If a PDF/A-2b file cannot be produced, the export fai
 and says why. Cinder does not write an ordinary PDF in its place.
 
 ## Limits
-- The custody log is not included in the report. Each export is recorded in the
-  log; view and check the log in Chain of custody.
-- The text you write is not saved in the case. Export before closing Cinder.
+- The report can only name gaps that were recorded. Work done with no case open, or
+  outside Cinder, is not in it.
+- A long custody log is cut to its last 1,000 entries in the report, which says so.
 - Whether a report is fit for a court or a client is your judgement, not Cinder's:
   read the exported document before you sign it.
 """;
@@ -1303,12 +1321,13 @@ inserted breaks the chain and the check says so.
 - Every mount, every data export (which tool, format, path, row count) and every
   report export (title, template, format, sections).
 - Bookmarks added or deleted, and manual hashes from the Hash dialog.
+- Every signature and timestamp on the log itself, and every encrypted copy made.
 
 Nothing is recorded while no case is open.
 
 ## How to use it in Cinder
 1. "Check the open case" (or "Check a case file…") recomputes the chain and lists
-   every entry.
+   every entry. The file is opened read-only: checking never changes it.
 2. "Sign the log" at milestones: the end of a session, before handing the case
    over, before writing the report. Cinder signs the latest entry — its sequence
    number, hash and the time — with an ECDSA P-256 key created on first use in your
@@ -1319,6 +1338,9 @@ Nothing is recorded while no case is open.
    later than when, from a clock you do not control.
 4. "Export signature…" writes the signature to a file. Send it somewhere you cannot
    edit afterwards, such as an email to a supervisor or the case ticket.
+5. "Compare with a signature…" checks the log against a signature exported earlier.
+   This is the strongest check: whatever was done to the case file, it cannot have
+   changed the copy you kept.
 
 ## What it proves
 The chain alone catches accidental corruption and naive tampering. It does not
@@ -1329,6 +1351,10 @@ the check will still say "intact".
 A signature changes that. After a rewrite the entry at the signed sequence no
 longer carries the signed hash, and re-signing needs the private key — so nobody
 without your key can alter the log up to that point without the signature failing.
+Entries cut from the end, or a signature removed, are noticed on the computer that
+signed, which keeps its own record of what it signed. Elsewhere they are noticed only
+if the cut leaves a trace in the file, or if you compare with an exported signature.
+Entries made after the last signature are not covered by it.
 The remaining gap is you, the key holder; that is what sending the exported
 signature out of your own reach is for. SECURITY.md has the full reasoning.
 """;

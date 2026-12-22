@@ -2,8 +2,22 @@ using Cinder.Artifacts;
 
 namespace Cinder.Reports;
 
-/// <summary>An exhibit attached to a report — usually one bookmark, an image, a hex region, or
-/// a parser-output table.</summary>
+/// <summary>
+/// One named value in an exhibit. Both parts are plain text, usually straight out of evidence:
+/// each export format writes them verbatim in its own way, so what the reader sees is what was
+/// found and not a Markdown rendering of it.
+/// </summary>
+public sealed record ReportField(string Name, string Value);
+
+/// <summary>A table of plain-text cells, such as the custody log.</summary>
+public sealed record ReportTable(string Title, IReadOnlyList<string> Headers, IReadOnlyList<IReadOnlyList<string>> Rows);
+
+/// <summary>
+/// An exhibit attached to a report: usually one bookmark. <see cref="Description"/> is Markdown
+/// the examiner wrote; anything from evidence belongs in <see cref="Fields"/>.
+/// <see cref="CapturedUtc"/> is when the exhibit was recorded, not when the evidence was made
+/// or acquired, and reports label it so.
+/// </summary>
 public sealed record Exhibit(
     string Id,                 // generated, e.g. "EX-0001"
     string Title,
@@ -15,15 +29,16 @@ public sealed record Exhibit(
     string? Examiner,
     DateTimeOffset CapturedUtc,
     IReadOnlyList<IArtifact>? Artifacts = null,
-    IReadOnlyDictionary<string, string>? Properties = null);
+    IReadOnlyList<ReportField>? Fields = null);
 
 public enum ExhibitKind { File, Image, Snippet, ArtifactSet, Hash, Note, Screenshot }
 
-/// <summary>One section in a report — a header + free-form Markdown body + zero or more exhibits.</summary>
+/// <summary>One section in a report: a heading, a Markdown body, then any tables and exhibits.</summary>
 public sealed record ReportSection(
     string Title,
     string MarkdownBody,
-    IReadOnlyList<Exhibit> Exhibits);
+    IReadOnlyList<Exhibit> Exhibits,
+    IReadOnlyList<ReportTable>? Tables = null);
 
 /// <summary>The report being built. Snapshotted to JSON for round-trip into the case file.</summary>
 public sealed record Report(
@@ -38,6 +53,9 @@ public sealed record Report(
 
 public static class ReportTemplates
 {
+    /// <summary>The template's display name, or the id itself for one this build does not know.</summary>
+    public static string NameOf(string id) => All.FirstOrDefault(t => t.Id == id)?.Name ?? id;
+
     public static IReadOnlyList<ReportTemplate> All { get; } =
     [
         new("expert-witness", "Expert Witness Report",

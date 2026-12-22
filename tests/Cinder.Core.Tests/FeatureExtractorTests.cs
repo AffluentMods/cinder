@@ -127,4 +127,21 @@ public sealed class FeatureExtractorTests
         Action act = () => { _ = FeatureExtractor.ExtractAll(nasty).ToList(); };
         act.ExecutionTime().Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
+    [Fact]
+    public void A_search_that_runs_out_of_time_is_recorded()
+    {
+        var slow = new FeaturePreset("slow", "Slow pattern", "", new System.Text.RegularExpressions.Regex(
+            @"x|(a|aa)+\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(20)));
+        var tail = new string('a', 60) + "!";
+        var first = new Cinder.Core.Evidence.ScanCompleteness();
+        var second = new Cinder.Core.Evidence.ScanCompleteness();
+
+        slow.IsMatch(tail, first).Should().BeFalse();
+        var hits = FeatureExtractor.Extract("x" + tail, slow, second).ToList();
+
+        first.IsComplete.Should().BeFalse();
+        first.Describe().Should().Contain("Slow pattern");
+        hits.Select(h => h.Value).Should().Equal(["x"], "what was found before the time ran out is kept");
+        second.IsComplete.Should().BeFalse();
+    }
 }

@@ -5,6 +5,7 @@
     <AssemblyName>cinder-cli</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Cinder.Cases\Cinder.Cases.csproj" />
     <ProjectReference Include="..\Cinder.Core\Cinder.Core.csproj" />
     <ProjectReference Include="..\Cinder.Imaging\Cinder.Imaging.csproj" />
     <ProjectReference Include="..\Cinder.Filesystems\Cinder.Filesystems.csproj" />

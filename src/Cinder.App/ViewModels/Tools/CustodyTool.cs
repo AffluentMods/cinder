@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using Cinder.App.Services;
 using Cinder.Core.Cases;
 using Cinder.Core.Custody;
@@ -34,8 +33,18 @@ public sealed partial class CustodyTool
     public bool VerdictIsOk => VerdictOk == true;
     public bool VerdictIsBroken => VerdictOk == false;
 
-    public CustodyTool()
+    private readonly SettingsStore? _settings;
+    private readonly string? _keyPath;
+
+    public CustodyTool() : this(null, null)
     {
+    }
+
+    /// <summary>For tests: a settings file and an examiner key other than the user's own.</summary>
+    internal CustodyTool(SettingsStore? settings, string? keyPath)
+    {
+        _settings = settings;
+        _keyPath = keyPath;
         ActiveCaseContext.Changed += session => HasOpenCase = session?.Path is not null;
     }
 
@@ -46,6 +55,12 @@ public sealed partial class CustodyTool
 
     [ObservableProperty] private string? _attestationVerdict;
     [ObservableProperty] private string? _keyFingerprint;
+
+    /// <summary>What comparing the log with a signature kept outside the case showed. Null when none was compared.</summary>
+    [ObservableProperty] private string? _suppliedVerdict;
+
+    /// <summary>Signatures the examiner brought in to compare with, for the case file being checked.</summary>
+    private readonly List<CustodyAttestation> _supplied = [];
 
     private Guid? _loadedCaseId;
 
@@ -65,28 +80,34 @@ public sealed partial class CustodyTool
         }
         try
         {
-            var signer = new CustodySigner(new CaseStore(CasePath));
+            // The one thing this tool does that changes the file.
+            var signer = new CustodySigner(new CaseStore(CasePath), _keyPath);
             var a = await signer.SignTipAsync(caseId, Environment.UserName, ct);
-            KeyFingerprint = a.KeyFingerprint;
-            StatusLine = $"Signed: the log up to entry {a.Sequence} is now covered by your key ({a.KeyFingerprint}). Export the signature and send it somewhere you cannot edit afterwards.";
+            var status = $"Signed: the log up to entry {a.Sequence} is now covered by your key ({a.KeyFingerprint}). Export the signature and send it somewhere you cannot edit afterwards.";
 
             // Countersign with a Time-Stamp Authority when one is configured: the examiner
             // key says who, the TSA says no later than when, from a clock that is not ours.
-            var tsaUrl = new SettingsStore().Load().TimestampAuthorityUrl;
+            var tsaUrl = (_settings ?? SettingsStore.OpenDefault()).Load().TimestampAuthorityUrl;
             if (!string.IsNullOrWhiteSpace(tsaUrl))
             {
                 try
                 {
                     using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
                     var stamped = await signer.TimestampAsync(a.Id, new Uri(tsaUrl), http, ct);
-                    StatusLine += $" Countersigned by the time-stamp service {tsaUrl} at {stamped.TsaTime:yyyy-MM-dd HH:mm:ss} UTC.";
+                    status += $" Countersigned by the time-stamp service {tsaUrl} at {stamped.TsaTime:yyyy-MM-dd HH:mm:ss} UTC.";
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    StatusLine += $" The time-stamp service {tsaUrl} could not be reached ({ex.Message}); the log is signed but carries no independent time.";
+                    status += $" The time-stamp service {tsaUrl} could not be reached ({ex.Message}); the log is signed but carries no independent time.";
                 }
             }
-            await ReloadAttestationsAsync(signer, caseId, ct);
+            if (a.RecordError is { } recordError)
+            {
+                status += $" This computer could not note the signature in its own record ({recordError}), so it would not notice if the signature were removed.";
+            }
+            // Signing is itself an entry, so the list and the verdict have changed.
+            await CheckAsync(CasePath, ct);
+            StatusLine = status;
         }
         catch (Exception ex)
         {
@@ -116,43 +137,79 @@ public sealed partial class CustodyTool
         }
     }
 
-    private async Task ReloadAttestationsAsync(CustodySigner signer, Guid caseId, CancellationToken ct)
+    /// <summary>Compares the log with a signature exported earlier and kept where nobody could change it.</summary>
+    [RelayCommand]
+    private async Task CompareAttestationAsync(CancellationToken ct)
     {
-        Attestations.Clear();
-        foreach (var v in await signer.VerifyAsync(caseId, ct))
+        var path = await ToolDialog.PickFileAsync("Open an exported signature", "Exported signature", "*.json");
+        if (!string.IsNullOrEmpty(path))
         {
-            Attestations.Add(v);
+            await CompareWithAsync(path, ct);
         }
-        if (Attestations.Count == 0)
+    }
+
+    internal async Task CompareWithAsync(string attestationPath, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(CasePath))
         {
-            AttestationVerdict = "Not signed yet. The log can detect an edit, but not a complete rewrite; signing it closes that gap.";
+            StatusLine = "Open a case file here first.";
             return;
+        }
+        try
+        {
+            _supplied.Add(CustodySigner.ParseAttestation(await File.ReadAllTextAsync(attestationPath, ct)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            StatusLine = $"Could not read {System.IO.Path.GetFileName(attestationPath)}: {ex.Message}";
+            return;
+        }
+        await CheckAsync(CasePath, ct);
+    }
+
+    private static string DescribeAttestations(IReadOnlyList<AttestationVerification> all, string trustedKeysDirectory)
+    {
+        if (all.Count == 0)
+        {
+            return "Not signed yet. The log can detect an edit, but not a complete rewrite or entries cut from its end; signing it closes that gap.";
         }
         // Three different answers, never merged: a signature that is wrong, a signature that
         // is right but from a key nobody here vouches for, and a signature that holds.
-        var broken = Attestations.Where(a => !a.Ok && !a.SignedByUnknownKey).ToList();
-        var unknown = Attestations.Where(a => a.SignedByUnknownKey).ToList();
-        var stamped = Attestations.Count(a => a.Timestamp is { SignatureValid: true });
-        var untrustedTsa = Attestations.Count(a => a.Timestamp is { SignatureValid: true, ChainTrusted: false });
-        if (broken.Count > 0)
+        var wrong = all.FirstOrDefault(CustodyCheck.IsWrong);
+        if (wrong is not null)
         {
-            AttestationVerdict = $"Signature for entry {broken[0].Attestation.Sequence} does NOT verify: {broken[0].Reason}";
-            return;
+            return $"Signature for entry {wrong.Attestation.Sequence} does NOT verify: {wrong.Reason}";
         }
+        var unknown = all.Where(a => a.SignedByUnknownKey).ToList();
         if (unknown.Count > 0)
         {
-            AttestationVerdict =
+            return
                 $"{unknown.Count} signature{(unknown.Count == 1 ? " is" : "s are")} mathematically valid but made with a key this computer does not know "
                 + $"({unknown[0].Attestation.KeyFingerprint}), so {(unknown.Count == 1 ? "it proves" : "they prove")} nothing yet: anyone able to edit the case file could have made {(unknown.Count == 1 ? "it" : "them")}. "
-                + $"If that is a colleague's key, get their public key file (.pub) directly from them and put it in {signer.TrustedKeysDirectory}, then check again.";
-            return;
+                + $"If that is a colleague's key, get their public key file (.pub) directly from them and put it in {trustedKeysDirectory}, then check again.";
         }
-        var unbound = Attestations.Count(a => !a.ExaminerBound);
-        AttestationVerdict =
-            $"{Attestations.Count} signature{(Attestations.Count == 1 ? "" : "s")} verify; the latest covers the log up to entry {Attestations[^1].Attestation.Sequence}"
+        var stamped = all.Count(a => a.Timestamp is { SignatureValid: true });
+        var untrustedTsa = all.Count(a => a.Timestamp is { SignatureValid: true, ChainTrusted: false });
+        var unbound = all.Count(a => !a.ExaminerBound);
+        return
+            $"{all.Count} signature{(all.Count == 1 ? " verifies" : "s verify")}; the latest covers the log up to entry {all.Max(a => a.Attestation.Sequence)}"
             + (stamped > 0 ? $"; {stamped} carry an independent RFC 3161 timestamp" : "")
             + (untrustedTsa > 0 ? $" ({untrustedTsa} from a time-stamp service this computer does not trust; check who issued it)" : "")
-            + (unbound > 0 ? $". {unbound} older signature{(unbound == 1 ? " does" : "s do")} not cover the examiner name, so treat that name as a label." : ".");
+            + (unbound > 0 ? $". {unbound} older signature{(unbound == 1 ? " does" : "s do")} not cover the examiner name, so treat that name as a label." : ".")
+            + string.Concat(all.Select(a => a.ClockNote).OfType<string>().Select(note => " " + note));
+    }
+
+    private static string? DescribeSupplied(IReadOnlyList<AttestationVerification> supplied)
+    {
+        if (supplied.Count == 0)
+        {
+            return null;
+        }
+        return string.Join(" ", supplied.Select(s =>
+            $"The signature you brought, for entry {s.Attestation.Sequence}, "
+            + (s.Ok ? "matches this log: up to that entry it is what was signed."
+                : CustodyCheck.IsWrong(s) ? $"does NOT match this log: {s.Reason}"
+                : $"matches this log, but is made with a key this computer does not know ({s.Attestation.KeyFingerprint}).")));
     }
 
     [RelayCommand]
@@ -177,12 +234,20 @@ public sealed partial class CustodyTool
         await VerifyFileAsync(path, ct);
     }
 
-    private async Task VerifyFileAsync(string path, CancellationToken ct)
+    /// <summary>Checks a file afresh: signatures brought in to compare with another file do not carry over.</summary>
+    internal Task VerifyFileAsync(string path, CancellationToken ct)
+    {
+        _supplied.Clear();
+        return CheckAsync(path, ct);
+    }
+
+    private async Task CheckAsync(string path, CancellationToken ct)
     {
         CasePath = path;
         Entries.Clear();
         Attestations.Clear();
         AttestationVerdict = null;
+        SuppliedVerdict = null;
         Verdict = null;
         VerdictOk = null;
         KeyFingerprint = null;
@@ -190,61 +255,63 @@ public sealed partial class CustodyTool
         StatusLine = "Checking…";
         try
         {
-            var store = new CaseStore(path);
-            store.Migrate();
+            // Read-only: the file may be someone else's evidence, and checking must not change it.
+            var store = CaseStore.OpenReadOnly(path);
+            store.EnsureIsCase();
             var log = new CustodyLog(store);
+            var signer = new CustodySigner(store, _keyPath);
 
-            // A case file normally holds one case; verify every chain it contains.
+            // A case file normally holds one case; check every one it contains, including a
+            // case whose log is gone and a log whose case is gone.
             var caseIds = new List<Guid>();
             using (var conn = store.Open())
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT DISTINCT case_id FROM custody_entries;";
+                cmd.CommandText = "SELECT id FROM cases UNION SELECT case_id FROM custody_entries;";
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
                     caseIds.Add(Guid.Parse(r.GetString(0)));
                 }
             }
+            if (caseIds.Count == 0)
+            {
+                StatusLine = "There is no case in this file, so nothing was checked.";
+                return;
+            }
+            if (_supplied.FirstOrDefault(s => !caseIds.Contains(s.CaseId)) is { } stray)
+            {
+                _supplied.Remove(stray);
+                SuppliedVerdict = $"The signature you brought is for another case ({stray.CaseId:D}), so it says nothing about this one.";
+            }
 
             string? broken = null;
-            long total = 0;
+            string? limits = null;
             foreach (var caseId in caseIds)
             {
                 foreach (var e in await log.ListAsync(caseId, ct))
                 {
                     Entries.Add(e);
-                    total++;
                 }
-                var v = await log.VerifyAsync(caseId, ct);
-                if (!v.Ok && broken is null)
+                var check = await signer.CheckAsync(caseId, supplied: _supplied.Where(s => s.CaseId == caseId), ct: ct);
+                broken ??= DescribeFault(check);
+                limits = check.Limits();
+
+                Attestations.Clear();
+                foreach (var a in check.Attestations)
                 {
-                    broken = $"Log altered: the chain breaks at entry {v.FirstBrokenSequence} ({v.Reason}). Entries from there on cannot be relied on.";
+                    Attestations.Add(a);
                 }
+                AttestationVerdict = DescribeAttestations(check.Attestations, signer.TrustedKeysDirectory);
+                SuppliedVerdict = DescribeSupplied(check.Supplied) ?? SuppliedVerdict;
                 _loadedCaseId = caseId;
             }
+            try { KeyFingerprint = File.Exists(signer.KeyPath) ? signer.KeyFingerprint() : null; } catch { KeyFingerprint = null; }
 
-            if (_loadedCaseId is { } last)
-            {
-                // Attestations catch what the chain cannot: a full rewrite that re-hashes
-                // consistently. The public key travels inside each attestation.
-                var signer = new CustodySigner(store);
-                await ReloadAttestationsAsync(signer, last, ct);
-                try { KeyFingerprint = File.Exists(signer.KeyPath) ? signer.KeyFingerprint() : null; } catch { KeyFingerprint = null; }
-            }
-
-            if (total == 0)
-            {
-                Verdict = "This case file has no log entries yet.";
-                VerdictOk = null;
-            }
-            else
-            {
-                VerdictOk = broken is null;
-                Verdict = broken ?? $"Log intact: all {total:N0} entries are present, in order and unaltered.";
-            }
+            VerdictOk = broken is null;
+            Verdict = broken ?? $"Log intact: all {Entries.Count:N0} entries are present, in order and unaltered. {limits}";
             StatusLine = caseIds.Count > 1
-                ? $"{total:N0} entries across {caseIds.Count} cases in this file. Attestations are shown for the last case only."
+                ? $"{Entries.Count:N0} entries across {caseIds.Count} cases in this file. Signatures are shown for the last case only."
                 : null;
         }
         catch (OperationCanceledException)
@@ -253,10 +320,29 @@ public sealed partial class CustodyTool
         }
         catch (Exception ex)
         {
+            Entries.Clear();
             Verdict = null;
             VerdictOk = null;
             StatusLine = $"Could not read {System.IO.Path.GetFileName(path)}: {ex.Message}";
         }
+    }
+
+    /// <summary>What is wrong with the log, or null when nothing is.</summary>
+    private static string? DescribeFault(CustodyCheck check)
+    {
+        if (!check.Chain.Ok)
+        {
+            return check.Chain.FirstBrokenSequence is { } at
+                ? $"Log altered: the chain breaks at entry {at} ({check.Chain.Reason}). Entries from there on cannot be relied on."
+                : $"Log altered: {check.Chain.Reason}";
+        }
+        if (check.Missing.Count > 0)
+        {
+            return "Log altered or incomplete: " + string.Join(" ", check.Missing);
+        }
+        return check.Attestations.Concat(check.Supplied).FirstOrDefault(CustodyCheck.IsWrong) is { } wrong
+            ? $"Log altered: the entries agree with each other, but not with the signature made at entry {wrong.Attestation.Sequence}: {wrong.Reason}"
+            : null;
     }
 
     [RelayCommand]
@@ -265,7 +351,7 @@ public sealed partial class CustodyTool
         var rows = Entries.Select(e => (object)new
         {
             e.Sequence,
-            TimestampUtc = e.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            TimestampUtc = CustodyText.Time(e),
             e.Examiner,
             e.Action,
             Details = e.DetailsJson,

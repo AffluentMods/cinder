@@ -501,6 +501,17 @@ public sealed class WorkspaceAiBridge
                 var store = new BookmarkStore(new CaseStore(session.Path));
                 var payloadJson = JsonSerializer.Serialize(new { source = "ai-assisted", title, note, evidence });
                 var bm = await store.AddAsync(session.Id, Environment.UserName, toolId, evidence, title, note, payloadJson, ct).ConfigureAwait(false);
+                await ActiveCaseContext.LogAsync(session, CustodyAction.Annotation, new
+                {
+                    Kind = "bookmark",
+                    Tool = "add_case_bookmark",
+                    BookmarkId = bm.Id,
+                    Title = title,
+                    Note = note,
+                    Evidence = evidence,
+                    RowSha256 = BookmarkStore.RowSha256(payloadJson),
+                }, ct).ConfigureAwait(false);
+
                 return new CinderToolExecution(true, $"Saved bookmark #{bm.Id}: {title}", $"added bookmark #{bm.Id} \"{title}\"");
             }));
 

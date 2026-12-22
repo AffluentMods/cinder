@@ -499,6 +499,7 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
                 Evidence = CustodyEvidence,
                 Title = title,
                 Note = BookmarkNote,
+                RowSha256 = Cinder.Core.Cases.BookmarkStore.RowSha256(json),
             }, ct);
 
             StatusLine = $"Bookmarked #{bm.Id}: {title}";

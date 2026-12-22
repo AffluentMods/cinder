@@ -1,5 +1,9 @@
 using System.Collections.ObjectModel;
-using Avalonia.Platform.Storage;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Cinder.App.Services;
+using Cinder.Core.Cases;
+using Cinder.Core.Custody;
 using Cinder.Reports;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,9 +13,9 @@ namespace Cinder.App.ViewModels;
 /// <summary>
 /// UI for the report builder. Wraps <see cref="Cinder.Reports.ReportBuilder"/>.
 ///
-/// <para>The bookmark list that becomes the Exhibits section belongs to one case. It reloads
-/// when the active case changes, when the Reports tool is opened and immediately before every
-/// export, and a list loaded from one case is never written into a report for another.</para>
+/// <para>Everything here belongs to one case. The text is kept in the case file as it is
+/// written, and changes with the open case; what the case itself contributes (exhibits,
+/// coverage, custody) is read again for every export, and an export that cannot read it fails.</para>
 /// </summary>
 public sealed partial class ReportsToolViewModel : ViewModelBase
 {
@@ -43,39 +47,41 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
     private string? _statusLine;
 
     /// <summary>Bookmarks loaded from the active case, in creation order.</summary>
-    public ObservableCollection<Cinder.Core.Cases.Bookmark> Bookmarks { get; } = new();
+    public ObservableCollection<Bookmark> Bookmarks { get; } = new();
 
-    /// <summary>The case <see cref="Bookmarks"/> was loaded from. Null when nothing is loaded.</summary>
-    private Guid? _bookmarksCaseId;
+    /// <summary>What the preview shows of the open case. Null when nothing is loaded.</summary>
+    private CaseReport? _loaded;
     private int _bookmarkLoadSerial;
 
-    /// <summary>True when the loaded bookmarks belong to the case that is open now.</summary>
-    private bool BookmarksAreForOpenCase =>
-        _bookmarksCaseId is { } id && Services.ActiveCaseContext.Current?.Id == id;
-
-    /// <summary>When set, <see cref="Build"/> appends an "Exhibits" section with one exhibit per bookmark.</summary>
+    /// <summary>When set, the report has an "Exhibits" section with one exhibit per bookmark.</summary>
     [ObservableProperty]
     private bool _includeBookmarks = true;
+
+    /// <summary>When set, the report has a "Chain of custody" section.</summary>
+    [ObservableProperty]
+    private bool _includeCustody = true;
 
     [ObservableProperty]
     private string _bookmarkSummary = "No bookmarks loaded.";
 
     partial void OnIncludeBookmarksChanged(bool value) => Refresh();
 
+    partial void OnIncludeCustodyChanged(bool value) => Refresh();
+
     /// <summary>Reads the active case's bookmarks so they can become exhibits.</summary>
     [RelayCommand]
     private Task LoadBookmarksAsync(CancellationToken ct) => SyncBookmarksAsync(ct);
 
     /// <summary>
-    /// Replaces <see cref="Bookmarks"/> with the open case's bookmarks (or nothing, when no case
-    /// is open) and refreshes the preview. A slower earlier load cannot overwrite a later one.
+    /// Reads the open case again (or clears, when no case is open) and refreshes the preview.
+    /// A slower earlier load cannot overwrite a later one.
     /// </summary>
     internal async Task SyncBookmarksAsync(CancellationToken ct)
     {
         var serial = ++_bookmarkLoadSerial;
-        var session = Services.ActiveCaseContext.Current;
+        var session = ActiveCaseContext.Current;
         Bookmarks.Clear();
-        _bookmarksCaseId = null;
+        _loaded = null;
         if (session?.Path is null)
         {
             BookmarkSummary = "Open a case to add its bookmarks as exhibits.";
@@ -84,17 +90,16 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
         }
         try
         {
-            var store = new Cinder.Core.Cases.BookmarkStore(new Cinder.Core.Cases.CaseStore(session.Path));
-            var list = await store.ListAsync(session.Id, ct);
+            var loaded = await ReadCaseAsync(session, ct);
             if (serial != _bookmarkLoadSerial)
             {
                 return;
             }
-            foreach (var b in list)
+            _loaded = loaded;
+            foreach (var b in loaded.Bookmarks)
             {
                 Bookmarks.Add(b);
             }
-            _bookmarksCaseId = session.Id;
             BookmarkSummary = Bookmarks.Count == 0
                 ? $"No bookmarks in {session.Name} yet. Select a row in any tool and choose Bookmark."
                 : $"{Bookmarks.Count} bookmark{(Bookmarks.Count == 1 ? "" : "s")} from {session.Name}";
@@ -109,69 +114,182 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
             {
                 return;
             }
-            BookmarkSummary = $"Could not load the bookmarks of {session.Name}: {ex.Message}";
+            BookmarkSummary = $"Could not read {session.Name}: {ex.Message} A report cannot be exported until this is fixed.";
         }
         Refresh();
     }
 
-    /// <summary>Turns a bookmark into an exhibit: the note as the description, the row as properties.</summary>
-    private static Exhibit ToExhibit(Cinder.Core.Cases.Bookmark b, int ordinal, string examiner)
+    private static async Task<CaseReport> ReadCaseAsync(CaseSession session, CancellationToken ct)
     {
-        IReadOnlyDictionary<string, string>? props = null;
-        var description = new System.Text.StringBuilder();
-        if (!string.IsNullOrWhiteSpace(b.Note))
+        var report = await Task.Run(() => CaseReport.ReadAsync(CaseStore.OpenReadOnly(session.Path!), ct: ct), ct);
+        return report.Case.Id == session.Id
+            ? report
+            : throw new InvalidDataException("The case file now holds a different case.");
+    }
+
+    // ---- the draft --------------------------------------------------------------------------
+
+    /// <summary>The case the text on screen belongs to. Null for text written with no case open.</summary>
+    private CaseSession? _draftCase;
+
+    /// <summary>The draft as last loaded or saved, to tell whether there is anything to save.</summary>
+    private ReportDraft? _savedDraft;
+
+    /// <summary>What was written with no case open. It is kept for this run only and never moves into a case.</summary>
+    private ReportDraft? _caselessDraft;
+
+    /// <summary>The saved text could not be read, so it must not be written over.</summary>
+    private bool _draftUnreadable;
+    private bool _loadingDraft;
+    private int _draftSaveSerial;
+
+    /// <summary>The report as it stands on screen.</summary>
+    internal ReportDraft CurrentDraft() => new(Title, Examiner, SelectedTemplate.Id,
+        [.. Sections.Select(s => new ReportDraftSection(s.Title, s.Body))], IncludeBookmarks, IncludeCustody);
+
+    private static bool Same(ReportDraft? a, ReportDraft? b) =>
+        a is not null && b is not null && a with { Sections = [] } == b with { Sections = [] } && a.Sections.SequenceEqual(b.Sections);
+
+    private void OnActiveCaseChanged(CaseSession? session)
+    {
+        SaveDraft();
+        ShowDraftOf(session);
+        _ = SyncBookmarksAsync(CancellationToken.None);
+    }
+
+    /// <summary>Puts the text of <paramref name="session"/> on screen, or a blank report when it has none.</summary>
+    private void ShowDraftOf(CaseSession? session)
+    {
+        _draftCase = session?.Path is null ? null : session;
+        _draftUnreadable = false;
+        ReportDraft? draft = null;
+        if (_draftCase is null)
         {
-            description.AppendLine(b.Note.Trim());
-            description.AppendLine();
+            draft = _caselessDraft;
+        }
+        else
+        {
+            try
+            {
+                draft = new ReportDraftStore(CaseStore.OpenReadOnly(_draftCase.Path!)).Load(_draftCase.Id);
+            }
+            catch (Exception ex)
+            {
+                _draftUnreadable = true;
+                StatusLine = $"{ex.Message} What you write now will not be saved, so that the old text is not lost.";
+            }
+        }
+
+        _loadingDraft = true;
+        try
+        {
+            Title = draft?.Title ?? "Untitled report";
+            Examiner = draft?.Examiner ?? _draftCase?.Examiner ?? Environment.UserName;
+            IncludeBookmarks = draft?.IncludeBookmarks ?? true;
+            IncludeCustody = draft?.IncludeCustody ?? true;
+            SelectedTemplate = Templates.FirstOrDefault(t => t.Id == draft?.Template) ?? Templates[0];
+            Sections.Clear();
+            if (draft is { Sections.Count: > 0 })
+            {
+                foreach (var s in draft.Sections)
+                {
+                    Sections.Add(new DraftSection { Title = s.Title, Body = s.Body });
+                }
+                SelectedSection = Sections[0];
+            }
+            else
+            {
+                ApplyTemplate(SelectedTemplate);
+            }
+        }
+        finally
+        {
+            _loadingDraft = false;
+        }
+        _savedDraft = CurrentDraft();
+        _loaded = null;
+        Bookmarks.Clear();
+        Refresh();
+    }
+
+    /// <summary>
+    /// Writes the text into the case it belongs to, if it changed. Never throws; a failure is
+    /// shown, because the examiner believes the text is safe.
+    /// </summary>
+    internal void SaveDraft()
+    {
+        _draftSaveSerial++;
+        var draft = CurrentDraft();
+        if (_draftUnreadable || Same(draft, _savedDraft))
+        {
+            return;
+        }
+        if (_draftCase is not { Path: { } path } session)
+        {
+            _caselessDraft = draft;
+            _savedDraft = draft;
+            return;
         }
         try
         {
-            var dict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string?>>(b.RowJson);
-            if (dict is not null)
+            if (!File.Exists(path))
             {
-                props = dict.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value!);
-                foreach (var kv in dict)
-                {
-                    if (!string.IsNullOrEmpty(kv.Value))
-                    {
-                        // Values come from evidence: escaped so a crafted file name or page
-                        // title cannot add headings, tables or links to the report.
-                        description.AppendLine($"- **{ReportMarkdown.EscapeInline(kv.Key)}:** {ReportMarkdown.EscapeInline(kv.Value)}");
-                    }
-                }
+                // Opening it would create an empty file under the case's name.
+                throw new FileNotFoundException($"{path} is no longer there.");
             }
+            new ReportDraftStore(new CaseStore(path)).Save(session.Id, draft);
+            _savedDraft = draft;
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception ex)
         {
-            description.AppendLine(ReportMarkdown.EscapeInline(b.RowJson));
+            StatusLine = $"The report text could not be saved in {session.Name}: {ex.Message}";
+            ShellNotice.Error(StatusLine);
         }
-        description.AppendLine();
-        description.AppendLine($"_Bookmarked by {ReportMarkdown.EscapeInline(b.Examiner ?? "")} in {ReportMarkdown.EscapeInline(b.Tool ?? "")} at {b.CreatedUtc.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC" +
-                               (string.IsNullOrEmpty(b.EvidencePath) ? "_" : $" from {ReportMarkdown.CodeSpan(b.EvidencePath)}_"));
+    }
 
-        return new Exhibit(
-            Id: $"EX-{ordinal:D4}",
-            Title: b.Title,
-            Kind: ExhibitKind.ArtifactSet,
-            Description: description.ToString(),
-            FilePath: b.EvidencePath,
-            FileSize: null,
-            Sha256: null,
-            Examiner: b.Examiner ?? examiner,
-            CapturedUtc: b.CreatedUtc,
-            Properties: props);
+    /// <summary>Saves shortly after the last change, so typing does not write the file at every key.</summary>
+    private async void SaveDraftSoon()
+    {
+        if (_loadingDraft)
+        {
+            return;
+        }
+        var serial = ++_draftSaveSerial;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        if (serial == _draftSaveSerial)
+        {
+            SaveDraft();
+        }
+    }
+
+    private void OnSectionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (DraftSection s in e.NewItems ?? Array.Empty<DraftSection>())
+        {
+            s.PropertyChanged += (_, _) => SaveDraftSoon();
+        }
+        SaveDraftSoon();
+    }
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(Title) or nameof(Examiner) or nameof(SelectedTemplate) or nameof(IncludeBookmarks) or nameof(IncludeCustody))
+        {
+            SaveDraftSoon();
+        }
     }
 
     public ReportsToolViewModel(Func<string> activeCaseAccessor)
     {
         _activeCaseAccessor = activeCaseAccessor ?? throw new ArgumentNullException(nameof(activeCaseAccessor));
         _selectedTemplate = ReportTemplates.All[0];
-        ApplyTemplate(_selectedTemplate);
-        Refresh();
+        Sections.CollectionChanged += OnSectionsChanged;
+        ShowDraftOf(ActiveCaseContext.Current);
 
         // Exhibits follow the open case: reload when it changes, and when the Reports tool is
         // opened (bookmarks may have been added in other tools since).
-        Services.ActiveCaseContext.Changed += OnActiveCaseChanged;
+        ActiveCaseContext.Changed += OnActiveCaseChanged;
         Tools.ToolViewModel.ToolSelected += tool =>
         {
             if (tool.Kind == "reports")
@@ -179,16 +297,22 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
                 _ = SyncBookmarksAsync(CancellationToken.None);
             }
         };
-        if (Services.ActiveCaseContext.Current is not null)
+        if (ActiveCaseContext.Current is not null)
         {
             _ = SyncBookmarksAsync(CancellationToken.None);
         }
+        if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IControlledApplicationLifetime lifetime)
+        {
+            lifetime.Exit += (_, _) => SaveDraft();
+        }
     }
-
-    private void OnActiveCaseChanged(CaseSession? session) => _ = SyncBookmarksAsync(CancellationToken.None);
 
     partial void OnSelectedTemplateChanged(ReportTemplate value)
     {
+        if (_loadingDraft)
+        {
+            return;
+        }
         ApplyTemplate(value);
         Refresh();
     }
@@ -240,93 +364,88 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
         Refresh();
     }
 
+    /// <summary>The most text the preview pane is given; laying out a long custody log would freeze it.</summary>
+    internal const int MaxPreviewLength = 60_000;
+
     [RelayCommand]
     private void Refresh()
     {
-        var rb = Build();
-        PreviewMarkdown = rb.ToMarkdown();
-    }
-
-    private ReportBuilder Build()
-    {
-        var rb = new ReportBuilder(_activeCaseAccessor(), Examiner, Title, SelectedTemplate.Id);
-        foreach (var s in Sections)
+        if (_loadingDraft)
         {
-            rb.AddSection(s.Title, s.Body);
+            return;
         }
-        // Only bookmarks loaded from the case this report is for. A list left over from
-        // another case is ignored here and replaced as soon as the reload finishes.
-        if (IncludeBookmarks && Bookmarks.Count > 0 && BookmarksAreForOpenCase)
-        {
-            // Exhibits are constructed directly and handed to AddSection, which registers them
-            // in the index once; RegisterExhibit + AddSection would list each twice.
-            var exhibits = Bookmarks.Select((b, i) => ToExhibit(b, i + 1, Examiner)).ToList();
-            rb.AddSection("Exhibits",
-                $"{exhibits.Count} finding{(exhibits.Count == 1 ? "" : "s")} bookmarked during examination, in the order they were recorded.",
-                exhibits);
-        }
-        return rb;
+        // Only what was read from the case this report is for. Anything left over from another
+        // case is ignored here and replaced as soon as the reload finishes.
+        var forOpenCase = _loaded is { } r && ActiveCaseContext.Current?.Id == r.Case.Id ? _loaded : null;
+        var markdown = CaseReportComposer.Compose(CurrentDraft(), forOpenCase, _activeCaseAccessor()).ToMarkdown();
+        PreviewMarkdown = markdown.Length <= MaxPreviewLength
+            ? markdown
+            : markdown[..MaxPreviewLength] + "\n\n(The preview stops here. The exported report has all of it.)";
     }
 
     [RelayCommand]
     private async Task ExportAsync(string format)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = Cinder.App.Services.ActiveCaseContext.Current;
+        // The report being exported is the one on screen now, for the case that is open now,
+        // even if the examiner switches case while the save dialog is up.
+        var session = ActiveCaseContext.Current;
+        var draft = CurrentDraft();
         if (string.IsNullOrEmpty(format))
         {
             return;
         }
-        var owner = (Avalonia.Application.Current?.ApplicationLifetime
-            as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.MainWindow;
-        if (owner is null) return;
-
         var (extension, fmt) = format switch
         {
-            "html" => (".html", ReportFormat.Html),
-            "pdf" => (".pdf", ReportFormat.PdfA),
-            "json" => (".json", ReportFormat.JsonPlaybook),
-            "docx" => (".docx", ReportFormat.Docx),
-            _ => (".md", ReportFormat.Markdown),
+            "html" => ("html", ReportFormat.Html),
+            "pdf" => ("pdf", ReportFormat.PdfA),
+            "json" => ("json", ReportFormat.JsonPlaybook),
+            "docx" => ("docx", ReportFormat.Docx),
+            _ => ("md", ReportFormat.Markdown),
         };
+        var path = await Tools.ToolDialog.SaveFileAsync("Export report", $"report.{extension}", extension);
+        if (!string.IsNullOrEmpty(path))
+        {
+            await ExportToAsync(session, draft, fmt, path);
+        }
+    }
 
-        var picked = await owner.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+    /// <summary>
+    /// Writes the report and records it, with the SHA-256 of the file, in the custody log. If
+    /// the case cannot be read nothing is written: a report without its exhibits looks finished.
+    /// </summary>
+    internal async Task ExportToAsync(CaseSession? session, ReportDraft draft, ReportFormat format, string path)
+    {
+        SaveDraft();
+        CaseReport? report = null;
+        if (session?.Path is not null)
         {
-            Title = "Export report",
-            DefaultExtension = extension.TrimStart('.'),
-            SuggestedFileName = $"report{extension}",
-        });
-        var path = picked?.TryGetLocalPath();
-        if (string.IsNullOrEmpty(path))
-        {
-            return;
+            try
+            {
+                report = await ReadCaseAsync(session, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                StatusLine = $"Nothing was exported. The bookmarks and custody log of {session.Name} could not be read: {ex.Message}";
+                return;
+            }
         }
         try
         {
-            // Read the bookmarks again from the open case, so the export reflects the case file
-            // as it is now and can never carry another case's findings.
-            await SyncBookmarksAsync(CancellationToken.None);
-            var rb = Build();
-            var exporter = new ReportExporter();
-            var actual = await exporter.ExportAsync(rb, fmt, path);
+            var actual = await new ReportExporter().ExportAsync(
+                CaseReportComposer.Compose(draft, report, session?.Name ?? _activeCaseAccessor()), format, path);
             LastExportPath = actual;
-            StatusLine = fmt == ReportFormat.PdfA
-                ? $"Exported to {actual} as PDF/A-2b."
-                : $"Exported to {actual}.";
+            var details = await CaseReportComposer.DescribeExportAsync(draft, report, format, actual);
+            var recorded = await ActiveCaseContext.LogAsync(session, CustodyAction.ReportExported, details);
 
-            await Services.ActiveCaseContext.LogAsync(custodyCase, Cinder.Core.Custody.CustodyAction.ReportExported, new
-            {
-                Title,
-                Template = SelectedTemplate.Id,
-                Format = fmt.ToString(),
-                Path = actual,
-                Sections = Sections.Select(s => s.Title).ToArray(),
-                Examiner,
-            });
+            StatusLine = (format == ReportFormat.PdfA ? $"Exported to {actual} as PDF/A-2b." : $"Exported to {actual}.")
+                + (recorded ? " Its SHA-256 is in the custody log."
+                    : session is null ? " No case is open, so the export is not recorded anywhere."
+                    : " The export could NOT be recorded in the custody log.")
+                + (report is { Custody.Failed: true } ? " Warning: the custody log of this case does not check out, and the report says so if it includes the custody section. Open Chain of custody to see why." : "");
         }
         catch (Exception ex)
         {
-            StatusLine = DescribeExportFailure(fmt, path, ex);
+            StatusLine = DescribeExportFailure(format, path, ex);
         }
     }
 

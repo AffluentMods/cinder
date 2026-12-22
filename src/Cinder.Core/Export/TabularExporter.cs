@@ -114,10 +114,18 @@ public static class TabularExporter
         string s => CsvField(s),
         bool b => b ? "true" : "false",
         DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-        DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+        DateTime dt => InKnownZone(dt).ToString("O", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => CsvField(value.ToString()),
     };
+
+    /// <summary>
+    /// UTC when the zone is known. A time whose zone the evidence does not say (Kind
+    /// Unspecified) is written as it stands, without a Z: converting it would treat it as the
+    /// examining computer's own local time and move it by that computer's offset.
+    /// </summary>
+    private static DateTime InKnownZone(DateTime dt) =>
+        dt.Kind == DateTimeKind.Unspecified ? dt : dt.ToUniversalTime();
 
     private static void WriteJsonValue(Utf8JsonWriter json, object? value)
     {
@@ -137,7 +145,7 @@ public static class TabularExporter
             case float f: json.WriteNumberValue(f); break;
             case decimal m: json.WriteNumberValue(m); break;
             case DateTimeOffset dto: json.WriteStringValue(dto.ToUniversalTime()); break;
-            case DateTime dt: json.WriteStringValue(dt.ToUniversalTime()); break;
+            case DateTime dt: json.WriteStringValue(InKnownZone(dt)); break;
             case Guid g: json.WriteStringValue(g); break;
             default: json.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture)); break;
         }
@@ -164,7 +172,7 @@ public static class TabularExporter
                 null => null,
                 string s => s,
                 DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-                DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                DateTime dt => InKnownZone(dt).ToString("O", CultureInfo.InvariantCulture),
                 IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
                 _ => v.ToString(),
             };

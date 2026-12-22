@@ -147,6 +147,7 @@ public sealed partial class TimelineToolViewModel : ViewModelBase
                 Tool = "timeline",
                 Title = title,
                 Note = BookmarkNote,
+                RowSha256 = Cinder.Core.Cases.BookmarkStore.RowSha256(bm.RowJson),
             }, ct);
             StatusLine = $"Bookmarked #{bm.Id}: {title}";
             BookmarkNote = null;

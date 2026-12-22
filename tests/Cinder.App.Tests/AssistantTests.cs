@@ -47,7 +47,20 @@ public sealed class AssistantTests : IDisposable
     {
         ActiveCaseContext.Set(null);
         SqliteConnection.ClearAllPools();
-        Directory.Delete(_dir, recursive: true);
+        // A log entry written in the background may still hold a case for a moment.
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                Directory.Delete(_dir, recursive: true);
+                return;
+            }
+            catch (IOException) when (i < 100)
+            {
+                Thread.Sleep(20);
+                SqliteConnection.ClearAllPools();
+            }
+        }
     }
 
     private void UseLocal()

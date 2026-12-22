@@ -23,7 +23,7 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="Template" Classes="label" FontSize="11.5" />
                         <ComboBox ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate}" HorizontalAlignment="Stretch"
-                                  ToolTip.Tip="A template is a starting set of sections. Choosing another one replaces the sections below.">
+                                  ToolTip.Tip="A template is a starting set of sections. Choosing another one keeps every section you have written in.">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate DataType="rep:ReportTemplate">
                                     <TextBlock Text="{Binding Name}" />
@@ -36,12 +36,15 @@
                 <!-- Export, pinned to the bottom: the last thing you do. -->
                 <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
                     <Border Height="1" Background="{DynamicResource CinderBorderBrush}" />
-                    <TextBlock Text="EXHIBITS FROM BOOKMARKS" Classes="section" Margin="0,4,0,0" />
+                    <TextBlock Text="FROM THE CASE" Classes="section" Margin="0,4,0,0" />
                     <Grid ColumnDefinitions="Auto,*">
-                        <Button Classes="tb" Height="28" Content="Load bookmarks" Command="{Binding LoadBookmarksCommand}"
-                                ToolTip.Tip="Reads the open case's bookmarks so they can be included as numbered exhibits" />
-                        <CheckBox Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
-                                  IsChecked="{Binding IncludeBookmarks}" Content="Include in the report" />
+                        <Button Classes="tb" Height="28" VerticalAlignment="Top" Content="Read again" Command="{Binding LoadBookmarksCommand}"
+                                ToolTip.Tip="Reads the open case again and updates the preview. An export always reads it again by itself." />
+                        <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                            <CheckBox IsChecked="{Binding IncludeBookmarks}" Content="Bookmarks as exhibits" />
+                            <CheckBox IsChecked="{Binding IncludeCustody}" Content="Chain of custody"
+                                      ToolTip.Tip="Whether the custody log holds, the evidence hashes, the signatures and the log itself" />
+                        </StackPanel>
                     </Grid>
                     <TextBlock Text="{Binding BookmarkSummary}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                     <c:ExportButton Classes="accent" Height="30" HorizontalAlignment="Left" Margin="0,4,0,0"

@@ -47,6 +47,24 @@
                         </Border>
                     </StackPanel>
 
+                    <!-- Handing a case over: one encrypted file, opened with a passphrase. -->
+                    <StackPanel Spacing="10" IsVisible="{Binding !ShowEmpty}">
+                        <TextBlock Text="ENCRYPTED COPY" Classes="section" />
+                        <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap"
+                                   Text="To send a case to someone, save an encrypted copy of it. To open one you were sent, type its passphrase and open it; it is unpacked into a new folder beside the file." />
+                        <Grid ColumnDefinitions="*,8,*">
+                            <TextBox PasswordChar="•" Text="{Binding Passphrase}" Watermark="Passphrase, 12 characters or more"
+                                     AutomationProperties.Name="Passphrase" />
+                            <TextBox Grid.Column="2" PasswordChar="•" Text="{Binding PassphraseAgain}" Watermark="Again, when saving a copy"
+                                     AutomationProperties.Name="Passphrase again" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding IsIdle}">
+                            <Button Classes="tb" Content="Save an encrypted copy…" Command="{Binding PackCommand}" IsVisible="{Binding HasActiveCase}"
+                                    ToolTip.Tip="Copies the open case into one encrypted file. The case itself is not changed, apart from a log entry." />
+                            <Button Classes="tb" Content="Open an encrypted copy…" Command="{Binding UnpackCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+
                     <StackPanel Spacing="10" IsVisible="{Binding Recents.Count}">
                         <TextBlock Text="RECENT CASES" Classes="section" />
                         <ItemsControl ItemsSource="{Binding Recents}">
@@ -77,9 +95,17 @@
 
             <c:EmptyState Icon="{Binding IconGeometry}" Title="No cases yet" IsVisible="{Binding ShowEmpty}"
                           Message="A case is one file (.cinder) that holds your bookmarks, notes and a tamper-evident log of everything you do to the evidence. Create one before you start examining, so your work is recorded.">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Classes="accent" Height="30" Padding="14,0" Content="New case…" Command="{Binding CreateCommand}" />
-                    <Button Classes="tb" Height="30" Padding="14,0" Content="Open case…" Command="{Binding OpenCommand}" />
+                <StackPanel Spacing="14">
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                        <Button Classes="accent" Height="30" Padding="14,0" Content="New case…" Command="{Binding CreateCommand}" />
+                        <Button Classes="tb" Height="30" Padding="14,0" Content="Open case…" Command="{Binding OpenCommand}" />
+                    </StackPanel>
+                    <!-- Someone sent an encrypted case has no case of their own yet. -->
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" IsEnabled="{Binding IsIdle}">
+                        <TextBox Width="220" PasswordChar="•" Text="{Binding Passphrase}" Watermark="Passphrase"
+                                 AutomationProperties.Name="Passphrase of an encrypted copy" />
+                        <Button Classes="tb" Height="30" Padding="14,0" Content="Open an encrypted copy…" Command="{Binding UnpackCommand}" />
+                    </StackPanel>
                 </StackPanel>
             </c:EmptyState>
         </Panel>

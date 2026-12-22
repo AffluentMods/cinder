@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Cinder.Core.Cases;
 using Dapper;
 using Microsoft.Data.Sqlite;
@@ -9,23 +10,29 @@ using Microsoft.Data.Sqlite;
 namespace Cinder.Core.Custody;
 
 /// <summary>
-/// SQLite-backed chain-of-custody log. Each appended entry is hashed against its predecessor:
-/// <c>entry_hash = SHA-256(prev_hash || US || sequence || US || timestamp || US || examiner ||
-///   US || action || US || details)</c> where US = U+001F (ASCII Unit Separator).
-/// Genesis prev_hash is 64 zero hex chars.
+/// SQLite-backed chain-of-custody log. Each appended entry is hashed against its predecessor,
+/// with fields joined by U+001F (ASCII Unit Separator):
+/// <list type="bullet">
+/// <item>Version 2, written since schema 5: SHA-256 of <c>"cinder-custody-entry/2", case_id,
+/// prev_hash, sequence, timestamp, examiner, action, details</c>.</item>
+/// <item>Version 1: the same without the tag and the case id. Still verified, never written.
+/// Once a log has a version 2 entry, a later version 1 entry is a break.</item>
+/// </list>
+/// The first entry's prev_hash is 64 zero hex characters.
 ///
-/// <para><b>What the chain proves.</b> <see cref="VerifyAsync"/> detects accidental corruption
-/// and naive tampering — an edited, deleted, reordered or spliced entry all break it. It does
-/// not resist a deliberate rewrite: the hash is unkeyed and lives in the same file as the data,
-/// so anyone who can write the case database can recompute the whole chain and produce a log
-/// that verifies clean. This is tamper-<em>evident</em>, not tamper-proof. Making it resist a
-/// motivated rewrite needs an anchor outside the file — a signature over the tip, or a
-/// published/timestamped tip. See the custody section of SECURITY.md.</para>
+/// <para><b>What the chain proves.</b> <see cref="VerifyAsync(Guid, CancellationToken)"/> detects an
+/// edited, reordered, spliced or removed entry, except entries removed from the end: what is left is
+/// a shorter chain with nothing wrong in it. It also cannot resist a deliberate rewrite, because the
+/// hash is unkeyed and lives in the same file as the data. Both need an anchor outside the
+/// file, which is what <see cref="CustodySigner"/> adds. See the custody section of SECURITY.md.</para>
 /// </summary>
 public sealed class CustodyLog : ICustodyLog
 {
     private const string GenesisPrevHash = "0000000000000000000000000000000000000000000000000000000000000000";
     private const char Separator = '';
+
+    private const int LatestHashVersion = 2;
+    private const string HashV2Tag = "cinder-custody-entry/2";
 
     private readonly CaseStore _store;
     private readonly TimeProvider _clock;
@@ -43,6 +50,27 @@ public sealed class CustodyLog : ICustodyLog
         string detailsJson,
         CancellationToken ct = default)
     {
+        // Cheap when the case is current, and an entry written into an older schema would have
+        // nowhere to record how it was hashed.
+        _store.Migrate();
+        await using var conn = _store.Open();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var entry = await AppendAsync(conn, tx, caseId, examiner, action, detailsJson, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return entry;
+    }
+
+    public async Task<CustodyEntry> AppendAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        Guid caseId,
+        string examiner,
+        string action,
+        string detailsJson,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(conn);
+        ArgumentNullException.ThrowIfNull(tx);
         ArgumentException.ThrowIfNullOrWhiteSpace(examiner);
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
         detailsJson = string.IsNullOrEmpty(detailsJson) ? "{}" : detailsJson;
@@ -65,20 +93,17 @@ public sealed class CustodyLog : ICustodyLog
             throw new ArgumentException("DetailsJson contains the chain-hash separator (U+001F).", nameof(detailsJson));
         }
 
-        await using var conn = _store.Open();
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
-
         var tip = await GetTipAsync(conn, tx, caseId, ct).ConfigureAwait(false);
         var sequence = (tip?.Sequence ?? 0) + 1;
         var prevHash = tip?.EntryHash ?? GenesisPrevHash;
         var timestamp = _clock.GetUtcNow();
-        var entryHash = ComputeEntryHash(prevHash, sequence, timestamp, examiner, action, detailsJson);
+        var entryHash = ComputeEntryHash(LatestHashVersion, caseId, prevHash, sequence, timestamp, examiner, action, detailsJson);
 
         const string insert = """
             INSERT INTO custody_entries
-                (case_id, sequence, timestamp_utc, examiner, action, details_json, prev_hash, entry_hash)
+                (case_id, sequence, timestamp_utc, examiner, action, details_json, prev_hash, entry_hash, hash_version)
             VALUES
-                (@CaseId, @Sequence, @TimestampUtc, @Examiner, @Action, @DetailsJson, @PrevHash, @EntryHash)
+                (@CaseId, @Sequence, @TimestampUtc, @Examiner, @Action, @DetailsJson, @PrevHash, @EntryHash, @HashVersion)
             RETURNING id;
             """;
 
@@ -94,27 +119,32 @@ public sealed class CustodyLog : ICustodyLog
                 DetailsJson = detailsJson,
                 PrevHash = prevHash,
                 EntryHash = entryHash,
+                HashVersion = LatestHashVersion,
             },
             transaction: tx,
             cancellationToken: ct)).ConfigureAwait(false);
 
-        await tx.CommitAsync(ct).ConfigureAwait(false);
-        return new CustodyEntry(id, caseId, sequence, timestamp, examiner, action, detailsJson, prevHash, entryHash);
+        return new CustodyEntry(id, caseId, sequence, timestamp, examiner, action, detailsJson, prevHash, entryHash)
+        {
+            HashVersion = LatestHashVersion,
+        };
     }
 
     public async Task<IReadOnlyList<CustodyEntry>> ListAsync(Guid caseId, CancellationToken ct = default)
     {
         await using var conn = _store.Open();
-        const string sql = """
+        // A case that was only opened to look at may predate the column and must not gain it.
+        var versionColumn = CaseStore.HasColumn(conn, "custody_entries", "hash_version") ? "hash_version" : "1";
+        var sql = $"""
             SELECT id            AS Id,
-                   case_id       AS CaseId,
                    sequence      AS Sequence,
                    timestamp_utc AS TimestampUtc,
                    examiner      AS Examiner,
                    action        AS Action,
                    details_json  AS DetailsJson,
                    prev_hash     AS PrevHash,
-                   entry_hash    AS EntryHash
+                   entry_hash    AS EntryHash,
+                   {versionColumn} AS HashVersion
             FROM custody_entries
             WHERE case_id = @CaseId
             ORDER BY sequence ASC;
@@ -125,39 +155,101 @@ public sealed class CustodyLog : ICustodyLog
             new { CaseId = caseId.ToString("D") },
             cancellationToken: ct)).ConfigureAwait(false);
 
-        return [.. rows.Select(r => r.ToEntry())];
+        return [.. rows.Select(r => r.ToEntry(caseId))];
     }
 
     public async Task<CustodyVerificationResult> VerifyAsync(Guid caseId, CancellationToken ct = default)
     {
         var entries = await ListAsync(caseId, ct).ConfigureAwait(false);
-        var prev = GenesisPrevHash;
-        long expectedSeq = 1;
+        var result = VerifyChain(entries, ct);
+        return result.Ok && await DescribeCaseMismatchAsync(caseId, entries[0], ct).ConfigureAwait(false) is { } mismatch
+            ? new CustodyVerificationResult(false, 0, 1, mismatch)
+            : result;
+    }
 
+    internal static CustodyVerificationResult VerifyChain(IReadOnlyList<CustodyEntry> entries, CancellationToken ct)
+    {
+        if (entries.Count == 0)
+        {
+            return new CustodyVerificationResult(false, 0, null,
+                "The log has no custody entries. Every case is created with one, so they have been removed.");
+        }
+
+        var prev = GenesisPrevHash;
+        var version = 1;
+        long expectedSeq = 1;
         foreach (var e in entries)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (e.Sequence != expectedSeq)
+            var fault =
+                e.Sequence != expectedSeq ? "Sequence gap or duplicate."
+                : !string.Equals(e.PrevHash, prev, StringComparison.Ordinal) ? "Prev-hash mismatch."
+                : !e.TimestampReadable ? "The entry's time cannot be read, so it was changed after it was written."
+                : e.HashVersion is < 1 or > LatestHashVersion ? $"The entry uses hash version {e.HashVersion}, which this version of Cinder does not know."
+                : e.HashVersion < version ? "The entry uses an older hash than the entry before it, which Cinder never writes."
+                : !string.Equals(Rehash(e), e.EntryHash, StringComparison.Ordinal) ? "Entry-hash mismatch (tampering)."
+                : null;
+            if (fault is not null)
             {
-                return new CustodyVerificationResult(false, expectedSeq - 1, e.Sequence, "Sequence gap or duplicate.");
-            }
-            if (!string.Equals(e.PrevHash, prev, StringComparison.Ordinal))
-            {
-                return new CustodyVerificationResult(false, expectedSeq - 1, e.Sequence, "Prev-hash mismatch.");
-            }
-
-            var recomputed = ComputeEntryHash(e.PrevHash, e.Sequence, e.TimestampUtc, e.Examiner, e.Action, e.DetailsJson);
-            if (!string.Equals(recomputed, e.EntryHash, StringComparison.Ordinal))
-            {
-                return new CustodyVerificationResult(false, expectedSeq - 1, e.Sequence, "Entry-hash mismatch (tampering).");
+                return new CustodyVerificationResult(false, expectedSeq - 1, e.Sequence, fault);
             }
 
             prev = e.EntryHash;
+            version = e.HashVersion;
             expectedSeq++;
         }
-
         return new CustodyVerificationResult(true, entries.Count, null, null);
+    }
+
+    /// <summary>
+    /// The case's name, examiner and the rest sit in a plain table no hash covers, but the
+    /// first log entry repeats them. Null when they agree, or when there is nothing to compare.
+    /// </summary>
+    private async Task<string?> DescribeCaseMismatchAsync(Guid caseId, CustodyEntry first, CancellationToken ct)
+    {
+        if (first.Action != CustodyAction.CaseCreated)
+        {
+            return null;
+        }
+        await using var conn = _store.Open();
+        var row = await conn.QueryFirstOrDefaultAsync<CaseFields?>(new CommandDefinition(
+            "SELECT name AS Name, examiner AS Examiner, description AS Description, created_utc AS CreatedUtc FROM cases WHERE id = @Id;",
+            new { Id = caseId.ToString("D") },
+            cancellationToken: ct)).ConfigureAwait(false);
+        if (row is null)
+        {
+            return null;
+        }
+
+        JsonElement details;
+        try
+        {
+            using var doc = JsonDocument.Parse(first.DetailsJson);
+            details = doc.RootElement.Clone();
+        }
+        catch (JsonException) { return null; }
+        if (details.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        foreach (var (property, label, stored) in new[]
+        {
+            ("Name", "name", row.Name),
+            ("Examiner", "examiner", row.Examiner),
+            ("Description", "description", row.Description),
+            ("CreatedUtc", "creation time", row.CreatedUtc),
+        })
+        {
+            if (details.TryGetProperty(property, out var logged)
+                && logged.ValueKind is JsonValueKind.String or JsonValueKind.Null
+                && !string.Equals(logged.GetString() ?? "", stored ?? "", StringComparison.Ordinal))
+            {
+                return $"The case {label} was changed outside Cinder: the log says \"{logged.GetString()}\", the case record says \"{stored}\".";
+            }
+        }
+        return null;
     }
 
     private static async Task<TipRow?> GetTipAsync(
@@ -181,7 +273,12 @@ public sealed class CustodyLog : ICustodyLog
             cancellationToken: ct)).ConfigureAwait(false);
     }
 
-    private static string ComputeEntryHash(
+    private static string Rehash(CustodyEntry e) =>
+        ComputeEntryHash(e.HashVersion, e.CaseId, e.PrevHash, e.Sequence, e.TimestampUtc, e.Examiner, e.Action, e.DetailsJson);
+
+    internal static string ComputeEntryHash(
+        int version,
+        Guid caseId,
         string prevHash,
         long sequence,
         DateTimeOffset timestamp,
@@ -189,16 +286,20 @@ public sealed class CustodyLog : ICustodyLog
         string action,
         string detailsJson)
     {
-        var payload = new StringBuilder(128 + detailsJson.Length)
+        var payload = new StringBuilder(192 + detailsJson.Length);
+        if (version >= 2)
+        {
+            payload.Append(HashV2Tag).Append(Separator).Append(caseId.ToString("D")).Append(Separator);
+        }
+        payload
             .Append(prevHash).Append(Separator)
             .Append(sequence.ToString(CultureInfo.InvariantCulture)).Append(Separator)
             .Append(timestamp.ToString("O", CultureInfo.InvariantCulture)).Append(Separator)
             .Append(examiner).Append(Separator)
             .Append(action).Append(Separator)
-            .Append(detailsJson)
-            .ToString();
+            .Append(detailsJson);
 
-        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(payload.ToString()));
         return Convert.ToHexStringLower(digest);
     }
 
@@ -229,10 +330,17 @@ public sealed class CustodyLog : ICustodyLog
         public string EntryHash { get; set; } = "";
     }
 
+    private sealed class CaseFields
+    {
+        public string? Name { get; set; }
+        public string? Examiner { get; set; }
+        public string? Description { get; set; }
+        public string? CreatedUtc { get; set; }
+    }
+
     private sealed class CustodyRow
     {
         public long Id { get; set; }
-        public string CaseId { get; set; } = "";
         public long Sequence { get; set; }
         public string TimestampUtc { get; set; } = "";
         public string Examiner { get; set; } = "";
@@ -240,16 +348,16 @@ public sealed class CustodyLog : ICustodyLog
         public string DetailsJson { get; set; } = "";
         public string PrevHash { get; set; } = "";
         public string EntryHash { get; set; } = "";
+        public long HashVersion { get; set; } = 1;
 
-        public CustodyEntry ToEntry() => new(
-            Id,
-            Guid.Parse(CaseId),
-            Sequence,
-            DateTimeOffset.Parse(TimestampUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            Examiner,
-            Action,
-            DetailsJson,
-            PrevHash,
-            EntryHash);
+        public CustodyEntry ToEntry(Guid caseId)
+        {
+            var readable = DateTimeOffset.TryParse(TimestampUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp);
+            return new CustodyEntry(Id, caseId, Sequence, timestamp, Examiner, Action, DetailsJson, PrevHash, EntryHash)
+            {
+                HashVersion = HashVersion is >= 0 and <= int.MaxValue ? (int)HashVersion : -1,
+                TimestampReadable = readable,
+            };
+        }
     }
 }

@@ -31,7 +31,7 @@
         <Border Grid.Row="1" Padding="14,10" BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1"
                 IsVisible="{Binding Verdict, Converter={x:Static ObjectConverters.IsNotNull}}">
             <Grid ColumnDefinitions="Auto,*">
-                <Ellipse Classes="status-dot muted" Classes.ok="{Binding VerdictIsOk}" Classes.danger="{Binding VerdictIsBroken}"
+                <Ellipse Classes="status-dot" Classes.ok="{Binding VerdictIsOk}" Classes.danger="{Binding VerdictIsBroken}"
                          Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <SelectableTextBlock Grid.Column="1" Text="{Binding Verdict}" FontSize="13" FontWeight="500" TextWrapping="Wrap" />
             </Grid>
@@ -39,18 +39,26 @@
 
         <!-- Signatures: the anchor outside the file. A consistent rewrite passes the chain check; a signed tip does not. -->
         <Border Grid.Row="2" Classes="subbar" IsVisible="{Binding HasCaseFile}">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-                <Button Grid.Column="0" Classes="tb" Content="Sign the log" Command="{Binding SignTipCommand}"
-                        ToolTip.Tip="Signs the latest entry with your examiner key. If someone later rewrites the whole log, the signature no longer matches." />
-                <Button Grid.Column="1" Classes="tb" Margin="6,0,0,0" Content="Export signature…" Command="{Binding ExportAttestationCommand}"
-                        ToolTip.Tip="Saves the signature and your public key to a file. Send it somewhere you cannot edit afterwards." />
-                <TextBlock Grid.Column="2" Margin="14,0" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12.5"
-                           Text="{Binding AttestationVerdict}" />
-                <TextBlock Grid.Column="3" Classes="mono dim" FontSize="11.5" VerticalAlignment="Center" MaxWidth="220"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding KeyFingerprint}"
-                           Text="{Binding KeyFingerprint, StringFormat='your key {0}'}"
-                           IsVisible="{Binding KeyFingerprint, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            </Grid>
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,*">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="tb" Content="Sign the log" Command="{Binding SignTipCommand}"
+                                ToolTip.Tip="Signs the latest entry with your examiner key. If someone later rewrites the whole log, the signature no longer matches." />
+                        <Button Classes="tb" Content="Export signature…" Command="{Binding ExportAttestationCommand}"
+                                ToolTip.Tip="Saves the signature and your public key to a file. Send it somewhere you cannot edit afterwards." />
+                        <Button Classes="tb" Content="Compare with a signature…" Command="{Binding CompareAttestationCommand}"
+                                ToolTip.Tip="Open a signature exported earlier and kept outside the case. The log must still match it." />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Classes="mono dim" FontSize="11.5" Margin="14,0,0,0" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding KeyFingerprint}"
+                               Text="{Binding KeyFingerprint, StringFormat='your key {0}'}"
+                               IsVisible="{Binding KeyFingerprint, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                </Grid>
+                <SelectableTextBlock TextWrapping="Wrap" FontSize="12.5" Text="{Binding AttestationVerdict}"
+                                     IsVisible="{Binding AttestationVerdict, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <SelectableTextBlock TextWrapping="Wrap" FontSize="12.5" Text="{Binding SuppliedVerdict}"
+                                     IsVisible="{Binding SuppliedVerdict, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
         </Border>
 
         <Panel Grid.Row="3">
@@ -58,7 +66,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="56"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
-                    <DataGridTextColumn Header="Time (UTC)" Binding="{Binding TimestampUtc, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}'}" Width="170"
+                    <DataGridTextColumn Header="Time (UTC)" Binding="{Binding ., Converter={x:Static svc:CustodyText.TimeConverter}}" SortMemberPath="TimestampUtc" Width="190"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                     <DataGridTextColumn Header="Examiner" Binding="{Binding Examiner}" Width="110" />
                     <DataGridTextColumn Header="Action" Binding="{Binding Action, Converter={x:Static svc:CustodyText.ActionConverter}}" Width="130" />
@@ -70,7 +78,7 @@
             </DataGrid>
             <c:EmptyState Icon="{Binding IconGeometry}" Title="Check that a case log has not been altered"
                           IsVisible="{Binding !Entries.Count}"
-                          Message="Every action in a case is written to a log in which each entry is locked to the one before it. Cinder re-computes that chain here: if an entry was changed, removed or reordered after it was written, the check fails and names the entry.">
+                          Message="Every action in a case is written to a log in which each entry is locked to the one before it. Cinder re-computes that chain here: if an entry was changed, removed or reordered after it was written, the check fails and names the entry. Checking never changes the file.">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button Classes="accent" Height="30" Padding="14,0" Content="Check the open case"
                             Command="{Binding VerifyOpenCaseCommand}" IsVisible="{Binding HasOpenCase}" />
