@@ -194,14 +194,14 @@ public sealed class EwfWriterTests : IDisposable
 
         using var r = EwfReader.Open(path);
         r.ChunkCount.Should().Be(2);
-        var offsets = r.ChunkOffsets;
-        (offsets[0] < 0).Should().BeTrue("all-zero chunk is compressed (flag in the sign bit)");
-        (offsets[1] < 0).Should().BeFalse("random chunk is stored");
+        var offsets = new[] { r.ChunkLocation(0), r.ChunkLocation(1) };
+        offsets[0].Compressed.Should().BeTrue("all-zero chunk is compressed");
+        offsets[1].Compressed.Should().BeFalse("random chunk is stored");
 
         var bytes = File.ReadAllBytes(path);
-        var stored = (int)(offsets[1] & 0x7FFFFFFFFFFFFFFF);
+        var stored = (int)offsets[1].Offset;
         BitConverter.ToUInt32(bytes, stored + noise.Length).Should().Be(EwfWriter.Adler32(noise));
-        bytes[(int)(offsets[0] & 0x7FFFFFFFFFFFFFFF)].Should().Be(0x78, "zlib header");
+        bytes[(int)offsets[0].Offset].Should().Be(0x78, "zlib header");
     }
 
     [Fact]

@@ -12,7 +12,7 @@ namespace Cinder.Imaging.Ewf;
 /// indistinguishable from end-of-stream to a hasher or a carver, which would then report a
 /// clean result over a partially-read image.</para>
 /// </summary>
-public sealed class EwfStream : Stream, IEvidenceDamageSource
+public sealed class EwfStream : Stream, IEvidenceDamageSource, IUnreadableRangeSource
 {
     private readonly EwfReader _reader;
     private long _position;
@@ -21,6 +21,10 @@ public sealed class EwfStream : Stream, IEvidenceDamageSource
 
     /// <inheritdoc />
     public IReadOnlyList<int> DamagedChunks => _reader.DamagedChunks;
+
+    /// <inheritdoc />
+    public IReadOnlyList<UnreadableRange> UnreadableRanges =>
+        [.. _reader.RecordedBadSectors.Select(r => new UnreadableRange(r.FirstSector * _reader.BytesPerSector, r.Count * _reader.BytesPerSector))];
 
     public EwfStream(EwfReader reader)
     {
