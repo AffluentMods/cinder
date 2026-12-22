@@ -60,7 +60,7 @@ public sealed partial class EventLogTool : SidecarToolViewModel
     public override string Id => "evtx";
     public override string Title => "Event Log";
     public override string Icon => "📋";
-    public override string Subtitle => "List the events in a Windows event log file: time, event ID, provider, computer, user and description.";
+    public override string Subtitle => "List the events in a Windows event log file: time, event ID, provider, computer, user, description and the data each one holds.";
     public override string Phase => "4";
     public override string Kind => "evtx";
     public override string EmptyStateHint => "Pick an .evtx file, normally found in Windows\\System32\\winevt\\Logs.";
