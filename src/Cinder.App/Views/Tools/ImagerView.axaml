@@ -15,6 +15,27 @@
                              FontFamily="{DynamicResource CinderFontFamilyMono}" />
                     <Button Grid.Column="1" Classes="tb" Margin="6,0,0,0" Height="28" Content="Pick…" Command="{Binding PickSourceCommand}" />
                 </Grid>
+                <!-- The drives are listed on request: a name like PhysicalDrive1 says nothing about
+                     which drive it is, the model and the serial number do. -->
+                <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                    <ComboBox ItemsSource="{Binding Drives}" SelectedItem="{Binding SelectedDrive}"
+                              HorizontalAlignment="Stretch" PlaceholderText="Drives of this computer"
+                              AutomationProperties.Name="Drives of this computer"
+                              IsEnabled="{Binding Drives.Count}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="tools:DriveRow">
+                                <StackPanel Spacing="2" Margin="0,2">
+                                    <TextBlock Text="{Binding Title}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" Classes="mono dim" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1" Classes="tb" Margin="6,0,0,0" Height="28" Content="List drives" Command="{Binding RefreshDrivesCommand}"
+                            ToolTip.Tip="Asks the system which drives are attached. Nothing is read from them." />
+                </Grid>
+                <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding DriveNote}"
+                           IsVisible="{Binding DriveNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
             <StackPanel>
                 <TextBlock Classes="field-label" Text="Save the image as" />
@@ -28,6 +49,17 @@
                 <TextBlock Classes="field-label" Text="Image format" />
                 <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" MinWidth="160" />
             </StackPanel>
+            <StackPanel>
+                <TextBlock Classes="field-label" Text="Give up after this many unreadable MB in a row" />
+                <NumericUpDown Value="{Binding StopAfterUnreadableMiB}" Minimum="0" Maximum="1048576" Increment="64" FormatString="0"
+                               Width="160" HorizontalAlignment="Left"
+                               AutomationProperties.Name="Unreadable megabytes in a row before giving up"
+                               ToolTip.Tip="A drive that stopped answering is not filled up with zeros. Raise this for a drive with a large dead area. 0 never gives up." />
+            </StackPanel>
+            <CheckBox IsChecked="{Binding VerifyAfter}" Content="Read the image back afterwards and check it"
+                      ToolTip.Tip="Takes about as long again as imaging. Without it, use Image verify later." />
+            <CheckBox IsChecked="{Binding KeepWhenStopped}" Content="Keep what was read when I stop"
+                      ToolTip.Tip="The unfinished image keeps the ending .partial. A raw image can be continued later; the other formats cannot." />
             <CheckBox IsChecked="{Binding Overwrite}" Content="Replace an existing image at this path"
                       ToolTip.Tip="Off by default. Without it, imaging refuses to start if a file is already there, including what is left of an earlier failed run." />
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
@@ -37,9 +69,12 @@
                         <TextBlock Text="Start imaging" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
+                <Button Classes="tb" Height="30" Padding="12,0" Content="Continue the unfinished image"
+                        Command="{Binding StartCommand}" CommandParameter="{x:Static tools:ImagerTool.Continue}" IsVisible="{Binding CanContinue}"
+                        ToolTip.Tip="Reads the areas that are missing, then tries the unreadable ones again. The source must be the same drive." />
                 <Button Classes="tb" Height="30" Padding="12,0" Content="Stop imaging"
                         Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}"
-                        ToolTip.Tip="Stops and deletes the unfinished output" />
+                        ToolTip.Tip="Stops imaging. The unfinished image is deleted unless you chose to keep it." />
             </StackPanel>
         </StackPanel>
 
@@ -51,7 +86,7 @@
                     <c:Step Number="1" Title="Reads the source once, from start to end"
                             Text="A disk, a partition or an existing image. Sectors that cannot be read are retried, then filled with zeros and listed in the acquisition log saved beside the image." />
                     <c:Step Number="2" Title="Hashes every byte as it is read"
-                            Text="MD5, SHA-1 and SHA-256 are worked out during the copy, so the hashes describe exactly what was written." />
+                            Text="MD5, SHA-1 and SHA-256 are worked out during the copy, so the hashes describe exactly what was written. The finished image is then read back and compared with them." />
                     <c:Step Number="3" Title="Writes the image in the format you chose"
                             Text="Raw, E01, AFF4, VHD or VHDX. The file only appears under its final name once it is complete, so an interrupted run cannot be mistaken for a finished image." />
                     <c:Step Number="4" Title="Records the acquisition"
@@ -70,8 +105,8 @@
                 <StackPanel Spacing="12" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <TextBlock Classes="section" Text="RESULT" />
                     <StackPanel Spacing="8" IsVisible="{Binding StartCommand.IsRunning}">
-                        <ProgressBar IsIndeterminate="True" />
-                        <TextBlock Text="{Binding BytesRead, StringFormat='{}{0:N0} bytes read so far'}" Classes="mono dim" FontSize="12" />
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" IsIndeterminate="{Binding ProgressUnknown}" />
+                        <TextBlock Text="{Binding ProgressText}" Classes="mono dim" FontSize="12" TextWrapping="Wrap" />
                     </StackPanel>
                     <Border Classes="result">
                         <SelectableTextBlock Text="{Binding StatusLine}" TextWrapping="Wrap" FontSize="12.5" LineHeight="19" />

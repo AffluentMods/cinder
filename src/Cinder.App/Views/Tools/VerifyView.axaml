@@ -47,7 +47,7 @@
 
                 <StackPanel Spacing="12" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <TextBlock Classes="section" Text="RESULT" />
-                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding PickAndRunCommand.IsRunning}" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" IsVisible="{Binding PickAndRunCommand.IsRunning}" />
                     <Border Classes="result">
                         <SelectableTextBlock Text="{Binding StatusLine}" TextWrapping="Wrap" FontSize="12.5" LineHeight="19" />
                     </Border>

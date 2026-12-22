@@ -60,8 +60,8 @@
                 <StackPanel Spacing="12" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <TextBlock Classes="section" Text="RESULT" />
                     <StackPanel Spacing="8" IsVisible="{Binding RunCommand.IsRunning}">
-                        <ProgressBar IsIndeterminate="True" />
-                        <TextBlock Text="{Binding BytesConverted, StringFormat='{}{0:N0} bytes converted so far'}" Classes="mono dim" FontSize="12" />
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" IsIndeterminate="{Binding ProgressUnknown}" />
+                        <TextBlock Text="{Binding ProgressText}" Classes="mono dim" FontSize="12" TextWrapping="Wrap" />
                     </StackPanel>
                     <Border Classes="result">
                         <SelectableTextBlock Text="{Binding StatusLine}" TextWrapping="Wrap" FontSize="12.5" LineHeight="19" />

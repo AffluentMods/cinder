@@ -149,62 +149,82 @@ public sealed class RegressionSeamTests : IDisposable
     // ---- 11: the write blocker only claims what it confirmed ------------------------------------
 
 #pragma warning disable CA1416 // the class is Linux-only in production; here its commands are faked
+    /// <summary>Two disks with a partition each, a CD drive, and flags that behave like the kernel's.</summary>
+    private sealed class FakeKernel(params string[] alreadyReadOnly)
+    {
+        public HashSet<string> ReadOnly { get; } = [.. alreadyReadOnly.Select(d => "/dev/" + d)];
+        public List<string> Calls { get; } = [];
+        public string? Refuses { get; init; }
+        public bool Ignores { get; init; }
+
+        public (int, string) Run(string file, IReadOnlyList<string> args)
+        {
+            Calls.Add(file + " " + string.Join(' ', args));
+            switch (file, args[0])
+            {
+                case ("lsblk", _):
+                    return (0, "sda disk\nsda1 part sda\nnvme0n1 disk\nnvme0n1p1 part nvme0n1\nroot lvm sda1\nsr0 rom\nloop0 loop\n");
+                case ("blockdev", "--getro"):
+                    return (0, ReadOnly.Contains(args[1]) ? "1\n" : "0\n");
+                case ("blockdev", "--setro"):
+                    if (args[1] == Refuses) return (1, "");   // e.g. not root
+                    if (!Ignores) ReadOnly.Add(args[1]);
+                    return (0, "");
+                case ("blockdev", "--setrw"):
+                    ReadOnly.Remove(args[1]);
+                    return (0, "");
+                default:
+                    return (127, "");
+            }
+        }
+    }
+
     [Fact]
     public void Write_blocker_is_not_engaged_when_blockdev_fails()
     {
-        var blocker = new LinuxBlockdevWriteBlocker((file, args) => (file, args[0]) switch
-        {
-            ("lsblk", _) => (0, "sda disk\nsdb disk\nsr0 rom\n"),
-            ("blockdev", "--setro") => args[1] == "/dev/sdb" ? (1, "") : (0, ""),   // e.g. not root
-            ("blockdev", "--getro") => (0, "1\n"),
-            _ => (0, ""),
-        });
+        var blocker = new LinuxBlockdevWriteBlocker(new FakeKernel { Refuses = "/dev/sda1" }.Run);
 
         blocker.TryEngage().Should().BeFalse();
-        blocker.IsActive.Should().BeFalse("a disk is still writable");
-        blocker.FailedDevices.Should().Equal("sdb");
-        blocker.ProtectedDevices.Should().BeEquivalentTo("sda");
+        blocker.IsActive.Should().BeFalse("a partition is still writable");
+        blocker.FailedDevices.Should().Equal("sda1");
+        blocker.ProtectedDevices.Should().BeEquivalentTo("sda", "nvme0n1", "nvme0n1p1");
     }
 
     [Fact]
     public void Write_blocker_is_not_engaged_when_the_read_only_flag_does_not_read_back()
     {
-        var blocker = new LinuxBlockdevWriteBlocker((file, args) => (file, args[0]) switch
-        {
-            ("lsblk", _) => (0, "sda disk\n"),
-            ("blockdev", "--getro") => (0, "0\n"),   // setro "succeeded" but the device is still read-write
-            _ => (0, ""),
-        });
+        var blocker = new LinuxBlockdevWriteBlocker(new FakeKernel { Ignores = true }.Run);
 
         blocker.TryEngage().Should().BeFalse();
         blocker.IsActive.Should().BeFalse();
-        blocker.FailedDevices.Should().Equal("sda");
+        blocker.ProtectedDevices.Should().BeEmpty();
     }
 
     [Fact]
-    public void Write_blocker_engages_when_every_disk_is_confirmed_read_only_and_releases_them()
+    public void Write_blocker_covers_disks_and_partitions_and_releases_only_what_it_set()
     {
-        var calls = new List<string>();
-        var blocker = new LinuxBlockdevWriteBlocker((file, args) =>
-        {
-            calls.Add(file + " " + string.Join(' ', args));
-            return (file, args[0]) switch
-            {
-                ("lsblk", _) => (0, "sda disk\nnvme0n1 disk\nsr0 rom\n"),
-                ("blockdev", "--getro") => (0, "1\n"),
-                _ => (0, ""),
-            };
-        });
+        var kernel = new FakeKernel("nvme0n1", "nvme0n1p1");   // behind a hardware blocker already
+        var blocker = new LinuxBlockdevWriteBlocker(kernel.Run);
 
         blocker.TryEngage().Should().BeTrue();
-        blocker.IsActive.Should().BeTrue();
-        blocker.FailedDevices.Should().BeEmpty();
-        calls.Should().Contain("blockdev --setro /dev/sda").And.Contain("blockdev --setro /dev/nvme0n1");
-        calls.Should().NotContain(c => c.Contains("sr0"), "optical drives are not acquisition targets");
+        kernel.ReadOnly.Should().BeEquivalentTo("/dev/sda", "/dev/sda1", "/dev/nvme0n1", "/dev/nvme0n1p1");
+        kernel.Calls.Should().NotContain(c => c.Contains("sr0") || c.Contains("loop0"));
 
         blocker.TryDisengage().Should().BeTrue();
         blocker.IsActive.Should().BeFalse();
-        calls.Should().Contain("blockdev --setrw /dev/sda").And.Contain("blockdev --setrw /dev/nvme0n1");
+        kernel.ReadOnly.Should().BeEquivalentTo(["/dev/nvme0n1", "/dev/nvme0n1p1"], "somebody else made those read-only");
+    }
+
+    [Fact]
+    public void Write_blocker_never_touches_the_system_disk_or_the_one_images_go_to()
+    {
+        var kernel = new FakeKernel();
+        var blocker = new LinuxBlockdevWriteBlocker(kernel.Run, () => ["sda"]);
+
+        blocker.TryEngage().Should().BeTrue();
+        blocker.KeptWritable.Should().Equal("sda");
+        kernel.ReadOnly.Should().BeEquivalentTo("/dev/nvme0n1", "/dev/nvme0n1p1");
+        kernel.Calls.Should().NotContain(c => c.Contains("/dev/sda"));
     }
 #pragma warning restore CA1416
 
