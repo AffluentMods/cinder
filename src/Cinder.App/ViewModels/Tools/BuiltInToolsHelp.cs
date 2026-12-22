@@ -1379,8 +1379,12 @@ write a summary — and want to be able to show was done the same way.
 
 ## How to use it in Cinder
 1. "Open workflow…" loads a workflow file and lists its steps in the order they
-   will run.
-2. "Run" executes them. Each step that completes adds a line with what it did.
+   will run, with the file each one reads and what it writes.
+2. If a step writes files, "Output folder…" picks where. A step can only write
+   inside that folder, and never over something that is already there.
+3. Check the Reads and Writes columns, most of all when somebody else wrote the
+   workflow. "Run" then executes the steps. Each step that completes adds a line
+   with what it did.
 
 ## Steps available
 - open-image — checks that a file exists and passes it to later steps.
@@ -1396,7 +1400,8 @@ write a summary — and want to be able to show was done the same way.
 - There is no editor: workflow files are written by hand.
 - If a step cannot do its work the run stops there, and the message names the step
   and the reason. Later steps do not run.
-- Results are not written to the case's custody log.
+- With a case open, every run is written to its custody log: the workflow file and
+  its SHA-256, what each step read and wrote, and how the run ended.
 """;
 }
 

@@ -1,5 +1,4 @@
 using System.Globalization;
-using Cinder.Core.Diagnostics;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -153,17 +152,10 @@ pff.close()
     /// </summary>
     private static void ParsePstOst(string path, List<object> rows, CancellationToken ct)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = ResolvePython(),
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
+        var psi = Cinder.App.Services.PythonLauncher.NewStartInfo();
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add(PstScript);
-        psi.ArgumentList.Add(path);
+        psi.ArgumentList.Add(Path.GetFullPath(path));
 
         using var p = System.Diagnostics.Process.Start(psi)
             ?? throw new InvalidOperationException("Could not start Python. Install Python 3.12 or later, then try again.");
@@ -253,18 +245,4 @@ pff.close()
     /// <summary>The last non-empty line of a traceback: the part that names the actual error.</summary>
     internal static string LastLine(string? text) =>
         (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
-
-    private static string ResolvePython()
-    {
-        var venv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinder", "venv");
-        var local = OperatingSystem.IsWindows()
-            ? Path.Combine(venv, "Scripts", "python.exe")
-            : Path.Combine(venv, "bin", "python");
-        if (File.Exists(local)) return local;
-
-        // Absolute path, not a bare name — see ExecutableResolver for why that matters here.
-        return ExecutableResolver.ResolveRequired(
-            OperatingSystem.IsWindows() ? "python.exe" : "python3",
-            "Install Python 3.12+ and make sure it is on PATH.");
-    }
 }

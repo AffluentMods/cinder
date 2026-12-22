@@ -14,7 +14,6 @@
 
 using System.Diagnostics;
 using System.Text.Json;
-using Cinder.Core.Diagnostics;
 
 namespace Cinder.App.Services;
 
@@ -46,12 +45,13 @@ public static class Vol3Runner
         string plugin,
         CancellationToken ct)
     {
-        var psi = NewPython();
+        var psi = PythonLauncher.NewStartInfo();
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add(Launcher);
         psi.ArgumentList.Add("-r"); psi.ArgumentList.Add("json");
         psi.ArgumentList.Add("-q");
-        psi.ArgumentList.Add("-f"); psi.ArgumentList.Add(memoryImagePath);
+        // Absolute: Python does not run in the folder Cinder was started from.
+        psi.ArgumentList.Add("-f"); psi.ArgumentList.Add(Path.GetFullPath(memoryImagePath));
         psi.ArgumentList.Add(plugin);
 
         using var p = Process.Start(psi);
@@ -153,7 +153,7 @@ public static class Vol3Runner
         ProcessStartInfo psi;
         try
         {
-            psi = NewPython();
+            psi = PythonLauncher.NewStartInfo();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -206,31 +206,5 @@ public static class Vol3Runner
     {
         var lines = (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return string.Join(" ", lines.Skip(Math.Max(0, lines.Length - count)));
-    }
-
-    private static ProcessStartInfo NewPython() => new()
-    {
-        FileName = ResolvePython(),
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        UseShellExecute = false,
-        CreateNoWindow = true,
-    };
-
-    private static string ResolvePython()
-    {
-        // A per-user virtual environment, if one exists, lives here; fall back to PATH otherwise.
-        var venv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinder", "venv");
-        var local = OperatingSystem.IsWindows()
-            ? Path.Combine(venv, "Scripts", "python.exe")
-            : Path.Combine(venv, "bin", "python");
-        if (File.Exists(local)) return local;
-
-        // Resolved to an absolute path rather than handed to Process.Start as a bare name:
-        // Windows would otherwise search Cinder's own directory first, so a python.exe sitting
-        // beside the portable executable would run in preference to the real interpreter.
-        return ExecutableResolver.ResolveRequired(
-            OperatingSystem.IsWindows() ? "python.exe" : "python3",
-            "Install Python 3.12+ and make sure it is on PATH.");
     }
 }
