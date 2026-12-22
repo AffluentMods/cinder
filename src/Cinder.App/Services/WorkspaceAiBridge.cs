@@ -5,9 +5,11 @@ using Avalonia.Threading;
 using Cinder.AI;
 using Cinder.App.ViewModels;
 using Cinder.App.ViewModels.Tools;
+using Cinder.Artifacts;
 using Cinder.Core.Cases;
 using Cinder.Core.Custody;
 using Cinder.Core.Export;
+using Cinder.Search;
 
 namespace Cinder.App.Services;
 
@@ -378,6 +380,42 @@ public sealed class WorkspaceAiBridge
                 return new CinderToolExecution(true, json, $"read case '{session.Name}' ({bookmarks.Count} bookmarks, {custody.Count} custody)");
             }));
 
+        registry.Register(new CinderRegisteredTool(
+            new AiToolDefinition(
+                "find_timeline_anomalies",
+                "Look through the super-timeline of the open case for unusual activity: users mostly active outside 08:00 to 19:00 UTC, days far busier than that user's median day, and sources seen for one user only. Plain statistics, no model. Results are leads to check, not findings.",
+                """{"type":"object","properties":{}}""",
+                RequiresApproval: false,
+                IsReadOnly: true),
+            _ => "Look for unusual activity in the timeline",
+            async (_, ct) =>
+            {
+                var (timeline, notice) = await OnUiAsync(() => (_main.Timeline.Timeline, _main.Timeline.CoverageNotice)).ConfigureAwait(false);
+                if (timeline.Count == 0)
+                {
+                    return new CinderToolExecution(false, "The timeline is empty. The examiner has to add a folder in the Super-timeline tool first.", "find_timeline_anomalies: empty timeline");
+                }
+
+                return await Task.Run(() =>
+                {
+                    var events = timeline.Range(DateTimeOffset.MinValue, DateTimeOffset.MaxValue)
+                        .Select(IArtifact (e) => new TimelineArtifact(e))
+                        .ToArray();
+                    ct.ThrowIfCancellationRequested();
+                    var found = new AnomalyDetector().Detect(events).ToArray();
+                    var json = JsonSerializer.Serialize(new
+                    {
+                        events_examined = events.Length,
+                        events_without_user = events.Count(e => e.User is null),
+                        not_covered = notice,
+                        note = "Hours are UTC, not the user's local time. Events without a user are not judged.",
+                        anomaly_count = found.Length,
+                        anomalies = found.Take(MaxAnomalies).Select(a => new { a.Kind, a.User, a.Message, from = a.From, to = a.To }).ToArray(),
+                    }, PrettyJson);
+                    return new CinderToolExecution(true, json, $"found {found.Length} anomalies in {events.Length} timeline events");
+                }, ct).ConfigureAwait(false);
+            }));
+
         // ---- State-changing / navigation tools (require examiner approval) ----
 
         registry.Register(new CinderRegisteredTool(
@@ -597,6 +635,11 @@ public sealed class WorkspaceAiBridge
         }
         return null;
     }
+
+    private const int MaxAnomalies = 50;
+
+    private sealed record TimelineArtifact(TimelineEvent Event)
+        : ArtifactBase(Event.Source, Event.User, Event.Timestamp, Event.Summary);
 
     private Task<T> OnUiAsync<T>(Func<T> action) =>
         IsOnUiThread() ? Task.FromResult(action()) : Dispatcher.UIThread.InvokeAsync(action).GetTask();

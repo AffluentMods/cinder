@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -11,7 +12,12 @@ public sealed partial class ShimcacheTool
 
     private static ParseResult Parse(string path, CancellationToken ct)
     {
-        var hive = HiveReader.Open(path);
+        var opened = HiveReader.Load(path);
+        return opened.Finish(Parse(opened.Hive, path, ct));
+    }
+
+    private static ParseResult Parse(global::Registry.RegistryHive hive, string path, CancellationToken ct)
+    {
         var sets = HiveReader.ControlSets(hive);
         if (sets.Count == 0)
         {
@@ -22,6 +28,8 @@ public sealed partial class ShimcacheTool
 
         var rows = new List<object>();
         int found = 0, undecoded = 0;
+        var truncated = false;
+        var coverage = new ScanCompleteness();
         foreach (var set in sets)
         {
             ct.ThrowIfCancellationRequested();
@@ -31,12 +39,19 @@ public sealed partial class ShimcacheTool
                 continue;
             }
             found++;
-            var entries = DecodeAppCompatCache(blob, RowBudget);
+            var entries = DecodeAppCompatCache(blob, RowBudget + 1, out var unread);
+            if (unread > 0)
+            {
+                coverage.Add(ScanGapKind.Damaged, $@"{set.KeyName}\...\AppCompatCache",
+                    $"decoding stopped after {entries.Count:N0} entries at a damaged one; the last {unread:N0} bytes were not decoded");
+            }
             if (entries.Count == 0)
             {
                 undecoded++;
+                coverage.Add(ScanGapKind.Damaged, $@"{set.KeyName}\...\AppCompatCache", "a layout Cinder does not decode");
                 continue;
             }
+            truncated |= entries.Count > RowBudget - rows.Count;
             for (var i = 0; i < entries.Count && rows.Count < RowBudget; i++)
             {
                 rows.Add(new
@@ -59,7 +74,7 @@ public sealed partial class ShimcacheTool
         var note = found == 0
             ? "This SYSTEM hive has no AppCompatCache value."
             : undecoded > 0 ? $"{undecoded} control set(s) hold a ShimCache value in a layout Cinder does not decode; they are not shown." : null;
-        return ParseResult.WithBudget(rows, RowBudget, note);
+        return new ParseResult(rows, truncated, Note: note, Completeness: coverage);
     }
 
     /// <summary>
@@ -77,8 +92,12 @@ public sealed partial class ShimcacheTool
     /// starts at <c>entry + 12 + size</c>. Returns an empty list for a value in any other layout
     /// rather than guessing.</para>
     /// </summary>
-    internal static List<ShimEntry> DecodeAppCompatCache(byte[] blob, int max = RowBudget)
+    internal static List<ShimEntry> DecodeAppCompatCache(byte[] blob, int max = RowBudget) => DecodeAppCompatCache(blob, max, out _);
+
+    /// <summary>As above. <paramref name="unread"/> is how many bytes were left when an entry could not be followed; 0 when the value was read to its end.</summary>
+    internal static List<ShimEntry> DecodeAppCompatCache(byte[] blob, int max, out long unread)
     {
+        unread = 0;
         var entries = new List<ShimEntry>();
         if (blob is null || blob.Length < 0x34 + 14)
         {
@@ -132,10 +151,15 @@ public sealed partial class ShimcacheTool
             DateTimeOffset? modified = null;
             if (p + 8 <= next)
             {
-                modified = FileTimeOrNull(BitConverter.ToInt64(blob, p));
+                modified = Cinder.App.Services.TimelineIngester.FromFileTime(BitConverter.ToInt64(blob, p));
             }
             entries.Add(new ShimEntry(path, modified));
             i = next;
+        }
+        // Zero padding after the last entry is normal; anything else is entries that were lost.
+        if (entries.Count < max && i < blob.Length && blob.AsSpan((int)i).ContainsAnyExcept((byte)0))
+        {
+            unread = blob.Length - i;
         }
         return entries;
     }
@@ -144,20 +168,4 @@ public sealed partial class ShimcacheTool
         offset >= 0 && offset + 4 <= blob.Length
         && (blob[offset] == (byte)'1' || blob[offset] == (byte)'0')
         && blob[offset + 1] == (byte)'0' && blob[offset + 2] == (byte)'t' && blob[offset + 3] == (byte)'s';
-
-    private static DateTimeOffset? FileTimeOrNull(long fileTime)
-    {
-        if (fileTime <= 0)
-        {
-            return null;
-        }
-        try
-        {
-            return DateTimeOffset.FromFileTime(fileTime).ToUniversalTime();
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return null;
-        }
-    }
 }

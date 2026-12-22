@@ -10,13 +10,15 @@ public sealed partial class ShellbagsTool
 
     protected override async Task<ParseResult> ParseAsync(string evidencePath, CancellationToken ct)
     {
-        var rows = await Task.Run(() => Parse(evidencePath, ct), ct);
-        return ParseResult.WithBudget(rows, RowBudget);
+        return await Task.Run(() =>
+        {
+            var opened = HiveReader.Load(evidencePath);
+            return opened.Finish(ParseResult.WithBudget(Parse(opened.Hive, evidencePath, ct), RowBudget));
+        }, ct);
     }
 
-    private static List<object> Parse(string path, CancellationToken ct)
+    private static List<object> Parse(global::Registry.RegistryHive hive, string path, CancellationToken ct)
     {
-        var hive = HiveReader.Open(path);
         var rows = new List<object>();
         // BagMRU lives at slightly different paths depending on hive flavour:
         //   NTUSER.DAT       Software\Microsoft\Windows\Shell\BagMRU

@@ -30,7 +30,7 @@ public sealed class CustodyToolFlowTests : IDisposable
         SqliteConnection.ClearAllPools();
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            TestFolder.Delete(_dir);
         }
         catch (IOException)
         {

@@ -77,10 +77,11 @@ program touched.
 3. The Export menu writes whatever the list currently shows.
 4. "Hide gibberish" suppresses short runs that are almost certainly coincidence from
    compressed bytes. Leave it on for readable output; turn it off if you're hunting
-   for tiny tokens.
+   for tiny tokens. While a filter or preset is set nothing is hidden, so a search
+   never leaves a match out.
 5. "Min length" controls how long a run of printable bytes has to be before it
    counts. 6 is a sensible default; raise it to cut noise, lower it to catch shorter
-   tokens. Use "Scan again" after changing it.
+   tokens. Use "Scan again" after changing it. "Stop" ends a long scan.
 6. Each row shows the offset, the encoding (ASCII or UTF-16) and the string itself.
 
 ## Heads-up on compressed files
@@ -92,7 +93,9 @@ Documents tool instead.
 ## Limits
 Only ASCII and UTF-16 (little-endian) text is found; text in other encodings is not.
 A scan stops after 50,000 strings, so on a large image the list can cover only the
-start of the file.
+start of the file. A run of text longer than 65,536 characters is listed in pieces.
+Disk images (E01, AFF4, VHD) are read as the disk they hold, so offsets are offsets on
+that disk; the Hex Viewer shows the image file itself and cannot jump to them.
 """;
 }
 
@@ -120,6 +123,8 @@ was taken and embedded dates that show when.
   line says so; pick a subfolder to see the others.
 - Formats Cinder cannot draw (HEIC, AVIF) are listed without a thumbnail or preview,
   but their embedded details are still read where possible.
+- A picture of more than 210 million pixels is listed but not drawn: a small file can
+  claim a size that would use up the computer's memory.
 - "Modified" is the file's last-modified time on disk, which copying a file can
   change. The camera's own date is in the details list.
 """;
@@ -140,11 +145,13 @@ file when the program that made it is not installed.
 1. Click "Pick document…" and choose a PDF, Word, Excel, PowerPoint, OpenDocument,
    EPUB, rich-text or plain-text file.
 2. The text appears in the tool. If nothing can be extracted, the tool says why.
+   Slides come in the order they are shown, and sheets in the order of their tabs with
+   their names; hidden sheets are marked. Empty cells keep their place in a row.
 
 ## Limits
 Text only: there is no page layout, no pictures, and no display of author details,
 comments or tracked changes. Scanned documents that are pictures of text contain no
-text to extract.
+text to extract. Very long documents are cut, and a banner says so.
 """;
 }
 
@@ -222,7 +229,10 @@ conveniently; this tool shows everything.
 ## Limits
 - The grid stops at 25,000 values and at 8 levels of key nesting. A banner says so
   when either limit is reached; a large SOFTWARE hive is always cut short.
-- Value data longer than 256 characters is shortened with "…".
+- Value data is shown in full, however long it is.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Deleted keys and values are not recovered.
 """;
 }
@@ -243,13 +253,17 @@ shutdowns; many programs have a log of their own.
 ## How to use it in Cinder
 1. Pick an .evtx file.
 2. Each row is one event: time (UTC), channel, provider, event ID, level, computer,
-   user and a short description.
+   user, a short description, and the data stored in the event itself (which account,
+   from which address, which program).
 3. Type an event ID or any text in the filter box to narrow the list. For example
    4624 is a successful sign-in and 1102 is the security log being cleared.
 
 ## Limits
-The grid stops at 100,000 events and says so. To see the same events alongside
-other evidence in time order, ingest the folder in the Super-timeline tool.
+- The description comes from a short list of well-known events built into Cinder. For
+  any other event it is blank. The Data column always shows what the event holds, so
+  nothing is left out for want of a description.
+- The grid stops at 100,000 events and says so. To see the same events alongside
+  other evidence in time order, ingest the folder in the Super-timeline tool.
 """;
 }
 
@@ -272,7 +286,7 @@ been deleted.
 
 ## Limits
 - At most 5,000 files are read from one folder; a banner says so if there are more.
-- Subfolders are not searched.
+- Subfolders are searched too.
 - A file that cannot be parsed stays in the list with the reason in its Note column.
 - Prefetch files from Windows 10 and 11 are compressed in a way that can only be
   read when Cinder runs on Windows.
@@ -301,6 +315,9 @@ Showing that a user browsed to a particular folder, or that a folder existed.
   always, when the folder was last opened.
 - Folder names are rebuilt from the stored records; a record in a form Cinder does
   not recognise shows whatever readable text it contains, or the key's number.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - The grid stops at 25,000 folders and says so.
 """;
 }
@@ -412,6 +429,9 @@ Showing that a particular USB stick or drive was connected to a particular compu
   or last connection time, and recent versions of Windows rewrite these keys during
   updates. Connection times need other sources, such as the setup log and event
   logs, which this tool does not read.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Drive letters and the user who connected the device are not shown.
 - An instance name with "&" as its second character was generated by Windows because
   the device has no serial number of its own; it does not identify one device.
@@ -444,6 +464,9 @@ hotel, a company guest network — and when.
   no time zone. They are shown exactly as stored; work out the zone from the SYSTEM
   hive before comparing them with UTC times.
 - The access point's hardware address (BSSID) and the security type are not shown.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - A hive that is not a SOFTWARE hive is reported as an error.
 """;
 }
@@ -476,6 +499,7 @@ gone — for example how many bytes a file-transfer tool sent.
 - A database copied from a running computer may be marked as not cleanly shut down
   and refuse to open. The error says so; repair a copy with `esentutl /p` and open
   the repaired copy.
+- "not recorded" means the row holds no value, which is not the same as zero.
 - Other SRUM tables (network connections, push notifications) are not read.
 """;
 }
@@ -505,6 +529,9 @@ file it was by its hash — even after the file has been deleted.
   first appeared.
 - Windows hashes only the first 31 MB of a large file, so the SHA-1 of a bigger file
   will not match a hash of the whole file.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - At most 25,000 entries are shown; a banner says so if there are more.
 """;
 }
@@ -532,6 +559,9 @@ since been deleted and files on drives that are no longer attached.
   to the cache. On Windows 10 and 11 an entry does not prove the program was run.
 - The cache is written to the hive when Windows shuts down, so activity since the
   last shutdown is missing from a hive taken from a running computer.
+- Changes Windows had not yet written into the hive are in the files ending in .LOG1
+  and .LOG2 beside it. Keep them in the same folder and they are applied to a copy
+  before reading; when they are needed and missing, a banner says so.
 - Windows 8, 8.1, 10 and 11 are supported. A cache from an older version of Windows
   is reported as one that could not be decoded.
 """;
@@ -557,6 +587,8 @@ since been emptied but the `$I` record has been recovered.
    (UTC), and whether the matching `$R` content is present beside it.
 
 ## Limits
+- A folder with no `$I` files and no user folders is reported as not being a Recycle
+  Bin, rather than as one with nothing deleted.
 - The owner is shown as a security identifier, not a user name.
 - The tool lists deletion records. It does not open or restore the deleted content.
 - A record that cannot be read stays in the list with the reason in its Note column.
@@ -578,8 +610,9 @@ what, and when.
 
 ## How to use it in Cinder
 1. Pick a .msg, .eml, .mbox, .pst or .ost file.
-2. Each row is one message: sender, recipients (To and Cc), subject, sent time, and
-   for single messages the file size and number of attachments.
+2. Each row is one message: sender, recipients (To and Cc), subject, the time it was
+   sent, the time it was received (Outlook files only), and for single messages the
+   file size and number of attachments.
 3. Filter by any text, export the list, or bookmark a row.
 
 ## Limits
@@ -587,7 +620,8 @@ what, and when.
   saved from here.
 - .pst and .ost files need Python with the libpff-python package installed. Without
   it the tool says what to install. For these mailboxes the list shows folder,
-  sender name, subject, delivery time and attachment count; recipients are not read.
+  sender name, subject, sent and received times and attachment count; recipients are
+  not read. Folders and messages that are damaged are counted in a banner.
 - For an MBOX file the sent time is the message's Date header exactly as written,
   including its time zone; it is not converted to UTC.
 - At most 50,000 messages are shown; a banner says so if there are more.
@@ -613,7 +647,8 @@ commands they ran, which accounts exist.
    or `secure`, `var/log/syslog` or `messages`, `var/log/wtmp` and `btmp` (sign-ins
    and failed sign-ins), `etc/crontab`, `etc/passwd`, `etc/shadow`,
    `etc/ssh/ssh_known_hosts`, and the bash, zsh, fish and Python history of every
-   user under `home` and of root.
+   user under `home` and of root. Older copies kept beside a log (`auth.log.1`,
+   `auth.log.2.gz`, `secure-20240101`) are read too.
 3. Each row is one line or record: the file it came from, a category, the time, what
    kind of time that is, the user where known, and the text.
 
@@ -623,14 +658,19 @@ commands they ran, which accounts exist.
   that wrote the log.
 - "no year in log" — older log formats write only month, day and time. Cinder shows
   them as `MM-DD HH:MM:SS` and does not guess the year.
-- Shell history, account files and scheduled-task files have no time per line.
+- fish history has a time (UTC) for each command. Other shell history, account files
+  and scheduled-task files have no time per line.
 
 ## Limits
 - All files are shown in one list; use the filter box (for example the category
   name) to look at one kind.
-- The systemd journal, rotated or compressed logs, per-user scheduled tasks, package
-  manager logs and the trash folder are not read.
-- At most 50,000 rows are shown; a banner says so if there are more.
+- The systemd journal, per-user scheduled tasks, package manager logs and the trash
+  folder are not read. Logs compressed with gzip are; xz, bzip2 and zstd files are
+  listed as not read.
+- Symbolic links are not followed, because they can lead onto your own disk. Each one
+  has a "link" row that says where it points.
+- At most 50,000 rows are read from each file and 500,000 in all, and lines longer
+  than 16,384 characters are cut. A banner says so when any of these is reached.
 """;
 }
 
@@ -660,6 +700,7 @@ unusual parent — a command prompt started by a document viewer, for example.
   code and credential extraction are not offered here; run Volatility directly for
   those.
 - Windows memory images only.
+- An empty cell means Volatility gave no value; it does not mean zero.
 - The first run on an image can take several minutes, and Volatility may need
   internet access to download symbol files. Use "Stop" to end a run.
 - If Volatility fails, its own error message is shown.
@@ -678,7 +719,8 @@ Seeing which addresses a computer talked to, on which ports and when.
 
 ## How to use it in Cinder
 1. Pick a .pcap or .pcapng file.
-2. Each row is one packet: its number in the file, time (UTC), protocol, source and
+2. Each row is one packet: its number in the file, time (UTC, to the
+   microsecond), protocol, source and
    destination address and port, size, and for TCP the flags that were set.
 3. Filter by an address or port to follow one conversation.
 
@@ -686,6 +728,8 @@ Seeing which addresses a computer talked to, on which ports and when.
 - This is a packet list. Conversations are not reassembled, and web requests, name
   lookups and transferred files are not extracted.
 - At most 50,000 packets are shown; a banner says so if the capture holds more.
+- A packet that cannot be decoded stays in the list as "not decoded" and is counted
+  in the banner.
 - If the file is cut short or damaged part-way, the packets before the damage are
   shown under a banner that says how many were read and that the rest is missing.
 
@@ -719,6 +763,8 @@ particular database or file is — before extracting anything.
 - This is a listing. Messages, call logs and app data are not decoded, and files are
   not extracted.
 - Encrypted backups cannot be opened; the tool says so.
+- If an Android backup is cut short, the files before the break are listed under a
+  banner that says so.
 - At most 50,000 files are listed; a banner says so if the backup holds more.
 """;
 }
@@ -768,6 +814,12 @@ recorded in the case's custody log.
 ## Limits
 - The grid shows the first 5,000 matching events, earliest first, and the status
   line says how many matched in all.
+- Each case has its own timeline. Opening another case shows that case's events, and
+  closing a case drops them.
+- A banner under the toolbar says what was not read: folders that could not be opened,
+  damaged files, and limits that were reached.
+- Event data longer than 4,096 characters is cut in the summary; open the log in the
+  Event Log tool to see it whole.
 - The timeline lives in memory. It is not saved in the case; ingest the folders
   again after restarting Cinder.
 - Ingesting the same folder twice adds its events twice. "Clear the timeline" in the
@@ -801,7 +853,11 @@ Placing a device at a location at a time, from the pictures taken with it.
 - This tool lists positions; it does not draw a map.
 - Only photo GPS data is read. Positions from Wi-Fi networks, browsers or cell towers
   are not collected.
-- One folder adds at most 25,000 points, and the status line says so when it stops.
+- One folder adds at most 25,000 points, and a banner says so when it stops. Adding the
+  same folder again carries on after the photos already listed; no photo is added twice.
+- Photos that could not be read, and positions of exactly 0,0 (usually a camera without
+  a fix), are counted in the banner.
+- The list belongs to the case that was open when it was started.
 """;
 }
 
@@ -827,8 +883,11 @@ in contact with a particular address.
 ## Limits
 - Lists, not a drawn graph.
 - Mail files only: chat logs and Outlook .pst mailboxes are not read.
-- One folder adds at most 25,000 sender-to-recipient links, and the status line says
-  so when it stops.
+- One folder adds at most 25,000 sender-to-recipient links, and a banner says so when it
+  stops. Adding the same folder again carries on after the messages already read; no
+  message is counted twice.
+- Mail files that could not be read are counted in the banner.
+- The list belongs to the case that was open when it was started.
 """;
 }
 
@@ -923,6 +982,9 @@ attributed to the folder.
 
 ## Limits
 - Files over 256 MB are not hashed and files over 512 MB are not searched for text.
+- File paths are compared from the folder you picked downwards, so the name of your
+  own evidence folder never matches.
+- Hidden files are included; symbolic links are not followed.
 - The scan stops at 200,000 files and 50,000 matches, and says so.
 - A hash indicator must be the exact hash.
 - Changing the list or the folder stops a running scan and clears the results; run
@@ -954,6 +1016,9 @@ write down.
   strings (`any of them`, `all of them`, `2 of them`, `$a and $b`). Regular
   expressions, modules, file-size tests and other conditions are not supported; a
   rule that needs them is skipped and listed as skipped.
+- A `global` rule that does not match keeps every other rule from matching, as in YARA,
+  and the results say so. A `private` rule is evaluated but not listed as a match. An
+  `include` line is not loaded; it is listed as skipped.
 - One file at a time. Memory and unallocated space can be scanned only as a file.
 - A scan stops after a fixed number of matches and says so.
 """;
@@ -980,6 +1045,10 @@ Checking whether a suspicious file is already known, without uploading anything.
 - "No record" means VirusTotal has never seen that hash. It does not mean the file
   is safe.
 - Free API keys allow only a few lookups a minute and a limited number a day.
+
+## What is recorded
+Every hash that was sent, with the answer, is written to the open case's custody log.
+The API key never is.
 
 ## Privacy
 Only the hash leaves your computer. The hash itself can reveal that you hold a

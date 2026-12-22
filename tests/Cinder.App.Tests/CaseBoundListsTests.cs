@@ -33,7 +33,7 @@ public sealed class CaseBoundListsTests : IDisposable
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            TestFolder.Delete(_dir);
         }
         catch (IOException)
         {

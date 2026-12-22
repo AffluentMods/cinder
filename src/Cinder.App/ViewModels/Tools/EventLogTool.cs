@@ -1,4 +1,6 @@
 using System.Globalization;
+using Cinder.App.Services;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -8,34 +10,28 @@ public sealed partial class EventLogTool
 {
     private const int RowBudget = 100_000;
 
-    protected override async Task<ParseResult> ParseAsync(string evidencePath, CancellationToken ct)
-    {
-        var rows = await Task.Run(() => Parse(evidencePath, ct), ct);
-        return ParseResult.WithBudget(rows, RowBudget);
-    }
+    protected override Task<ParseResult> ParseAsync(string evidencePath, CancellationToken ct) =>
+        Task.Run(() => Parse(evidencePath, ct), ct);
 
-    private static List<object> Parse(string path, CancellationToken ct)
+    internal static ParseResult Parse(string path, CancellationToken ct, int budget = RowBudget)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var log = new evtx.EventLog(fs);
+        var coverage = new ScanCompleteness();
         var rows = new List<object>(capacity: 8192);
-        foreach (var rec in log.GetEventRecords())
+        var truncated = RowBudgets.Take(EventLogText.Read(path, coverage, ct), budget, rows, rec => new
         {
-            ct.ThrowIfCancellationRequested();
-            if (rows.Count >= RowBudget) break;
-            rows.Add(new
-            {
-                Time = rec.TimeCreated.ToString("u", CultureInfo.InvariantCulture),
-                Channel = rec.Channel ?? "",
-                Provider = rec.Provider ?? "",
-                EventId = rec.EventId,
-                Level = rec.Level ?? "",
-                Computer = rec.Computer ?? "",
-                User = rec.UserName ?? rec.UserId ?? "",
-                Description = rec.MapDescription ?? "",
-                RecordId = rec.EventRecordId,
-            });
-        }
-        return rows;
+            Time = rec.TimeCreated.ToString("u", CultureInfo.InvariantCulture),
+            Channel = rec.Channel ?? "",
+            Provider = rec.Provider ?? "",
+            EventId = rec.EventId,
+            Level = rec.Level ?? "",
+            Computer = rec.Computer ?? "",
+            User = EventLogText.User(rec),
+            Description = EventLogText.Description(rec),
+            // The values stored in the event: who, from where, which program. This is the event;
+            // the description only says what kind it is.
+            Data = EventLogText.Data(rec.Payload),
+            RecordId = rec.EventRecordId,
+        });
+        return new ParseResult(rows, truncated, Completeness: coverage);
     }
 }

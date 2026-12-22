@@ -47,20 +47,7 @@ public sealed class AssistantTests : IDisposable
     {
         ActiveCaseContext.Set(null);
         SqliteConnection.ClearAllPools();
-        // A log entry written in the background may still hold a case for a moment.
-        for (var i = 0; ; i++)
-        {
-            try
-            {
-                Directory.Delete(_dir, recursive: true);
-                return;
-            }
-            catch (IOException) when (i < 100)
-            {
-                Thread.Sleep(20);
-                SqliteConnection.ClearAllPools();
-            }
-        }
+        TestFolder.Delete(_dir);
     }
 
     private void UseLocal()
@@ -382,6 +369,37 @@ public sealed class AssistantTests : IDisposable
         tool.StatusLine.Should().NotBeNullOrEmpty("the tool has to have run, not only been opened");
         shell.AiBridge.BuildContextSnapshot().Split("</workspace_state>").Should().HaveCount(2);
     }
+
+    [Fact]
+    public async Task Timeline_anomalies_are_read_from_the_timeline_on_screen()
+    {
+        var shell = new MainWindowViewModel(new CommandRegistry());
+        shell.AiBridge.IsOnUiThread = () => true;
+        shell.ToolRegistry.SetReadGrant("AI", true);
+        var caller = new CinderToolCaller("AI");
+
+        var empty = await shell.ToolRegistry.ExecuteAsync("find_timeline_anomalies", "{}", caller, default);
+        empty.Succeeded.Should().BeFalse();
+        empty.Output.Should().Contain("timeline is empty");
+
+        var start = new DateTimeOffset(2026, 3, 1, 2, 0, 0, TimeSpan.Zero);
+        for (var i = 0; i < 12; i++)
+        {
+            shell.Timeline.Timeline.Add(new NightEvent("evtx", i == 0 ? null : "alice", start.AddMinutes(i), "logon"));
+        }
+        shell.Timeline.Timeline.Sort();
+
+        var found = await shell.ToolRegistry.ExecuteAsync("find_timeline_anomalies", "{}", caller, default);
+
+        found.Succeeded.Should().BeTrue();
+        using var json = System.Text.Json.JsonDocument.Parse(found.Output);
+        json.RootElement.GetProperty("events_examined").GetInt32().Should().Be(12);
+        json.RootElement.GetProperty("events_without_user").GetInt32().Should().Be(1);
+        json.RootElement.GetProperty("anomalies")[0].GetProperty("Kind").GetString().Should().Be("off-hours-skew");
+    }
+
+    private sealed record NightEvent(string Source, string? User, DateTimeOffset? Timestamp, string Summary)
+        : Cinder.Artifacts.ArtifactBase(Source, User, Timestamp, Summary);
 
     [Fact]
     public void The_assistant_stays_out_of_the_way_until_asked_for()

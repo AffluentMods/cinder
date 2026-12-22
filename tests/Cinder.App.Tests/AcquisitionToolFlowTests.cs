@@ -20,7 +20,7 @@ public sealed class AcquisitionToolFlowTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            TestFolder.Delete(_dir);
         }
         catch (IOException)
         {

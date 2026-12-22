@@ -317,6 +317,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         Hex = slot;
         Workspace.Dashboard.NoteEvidenceOpened(path);
         Announce($"Opened {System.IO.Path.GetFileName(path)}");
+        // Reading a file byte by byte is looking at evidence like any tool run is. Logged once,
+        // when the file is opened, not each time its tab is brought back.
+        _ = Services.ActiveCaseContext.LogRunAsync(
+            Services.ActiveCaseContext.Current, "hex", full, "opened", rows: 0,
+            detail: new { Bytes = slot.Buffer?.Length });
         return true;
     }
 
@@ -432,7 +437,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     public void OpenCase(Guid id, string name, string examiner, string? path)
     {
-        var existing = OpenCases.FirstOrDefault(c => c.Id == id);
+        var (existing, copyOf) = MatchOpenCase(OpenCases, id, path);
         var newlyOpened = existing is null;
         if (existing is null)
         {
@@ -441,6 +446,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         ActiveCase = existing;
         Workspace.Dashboard.NoteCaseOpened(id, name, examiner, path);
+        if (copyOf is not null)
+        {
+            AnnounceNotice(DescribeCopy(copyOf));
+        }
 
         if (newlyOpened)
         {
@@ -455,6 +464,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             });
         }
     }
+
+    /// <summary>
+    /// Finds a case among the open tabs. Matched on the file as well as the id: a copy of a case
+    /// shares the id of the original, and treating it as already open would send its work to the
+    /// wrong file. <c>CopyOf</c> is the open case this one is a copy of, if any.
+    /// </summary>
+    internal static (CaseSession? Same, CaseSession? CopyOf) MatchOpenCase(IEnumerable<CaseSession> open, Guid id, string? path)
+    {
+        var sameId = open.Where(c => c.Id == id).ToList();
+        var same = sameId.Find(c => CaseSession.IsSameFile(c.Path, path));
+        return (same, same is null ? sameId.FirstOrDefault() : null);
+    }
+
+    internal static string DescribeCopy(CaseSession original) =>
+        $"This is a copy of \"{original.Name}\", which is already open from {original.Path}. " +
+        "The two files keep separate bookmarks and custody logs. Work done now goes into this one.";
 
     [RelayCommand]
     private void SelectCase(CaseSession? session)
@@ -480,6 +505,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 ? null
                 : OpenCases[Math.Max(0, Math.Min(idx, OpenCases.Count - 1))];
         }
+        Timeline.Forget(session);
     }
 
     [RelayCommand]
@@ -634,8 +660,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 ActiveCaseName = c.Name;
-                OpenCase(c.Id, c.Name, c.Examiner, casePath);
+                // Said first, so a warning that this is a copy of an open case is what stays on screen.
                 Announce($"Case opened: {c.Name}");
+                OpenCase(c.Id, c.Name, c.Examiner, casePath);
             });
         }
         catch (Exception ex)
@@ -654,5 +681,30 @@ public sealed record CaseSession(
     string Name,
     string Examiner,
     string? Path,
-    DateTimeOffset OpenedUtc);
+    DateTimeOffset OpenedUtc)
+{
+    /// <summary>
+    /// True when both are the same case file. The id alone is not enough: a copy of a .cinder
+    /// file has the same id, but its own bookmarks and its own custody log.
+    /// </summary>
+    public bool IsSameCase(CaseSession? other) => other is not null && Id == other.Id && IsSameFile(Path, other.Path);
+
+    /// <summary>True when two case paths name the same file, however they are written.</summary>
+    public static bool IsSameFile(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+        var ignoreCase = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        try
+        {
+            return string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), ignoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return string.Equals(a, b, ignoreCase);
+        }
+    }
+}
 

@@ -137,7 +137,8 @@ custody log: without one, nothing you do is recorded.
     /// </summary>
     public void NoteCaseOpened(Guid id, string name, string? examiner, string? path)
     {
-        var existing = RecentCases.FirstOrDefault(r => r.Id == id);
+        // A copy of a case has the same id. It is another file, so it gets its own entry.
+        var existing = RecentCases.FirstOrDefault(r => r.Id == id && CaseSession.IsSameFile(r.Path, path));
         if (existing is not null)
         {
             RecentCases.Remove(existing);

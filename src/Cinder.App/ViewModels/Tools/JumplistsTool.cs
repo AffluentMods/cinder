@@ -1,4 +1,3 @@
-using System.Globalization;
 using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
@@ -31,24 +30,29 @@ public sealed partial class JumplistsTool
                 throw new InvalidOperationException(
                     "Jump lists reads .automaticDestinations-ms and .customDestinations-ms files. This file is neither.");
             }
-            ParseOne(path, Path.GetFileName(path), rows);
-            return ParseResult.WithBudget(rows, RowBudget);
+            return new ParseResult(rows, Truncated: RowBudgets.Take(Entries(path, Path.GetFileName(path)), RowBudget, rows, static r => r));
         }
 
         int files = 0, failed = 0;
+        var truncated = false;
         var skips = new ScanCompleteness();
         foreach (var f in EvidenceFolder.Files(path, skips, ct).Where(IsJumpList))
         {
             ct.ThrowIfCancellationRequested();
-            if (rows.Count >= RowBudget) break;
+            if (rows.Count >= RowBudget)
+            {
+                truncated = true;
+                break;
+            }
             files++;
             try
             {
-                ParseOne(f, FolderScan.Display(path, f), rows);
+                truncated |= RowBudgets.Take(Entries(f, FolderScan.Display(path, f)), RowBudget - rows.Count, rows, static r => r);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
+                skips.Add(ScanGapKind.UnreadFile, f, ex.Message);
                 rows.Add(Row(Path.GetExtension(f).TrimStart('.'), FolderScan.Display(path, f), "", "", "", "", "", "", false, "", $"Could not parse: {ex.Message}"));
             }
         }
@@ -58,10 +62,10 @@ public sealed partial class JumplistsTool
                 "This folder has no jump list files. Pick a Recent\\AutomaticDestinations or Recent\\CustomDestinations folder." +
                 (FolderScan.SkippedNote((int)skips.Count(ScanGapKind.UnreadFolder)) is { } skipped ? " " + skipped : ""));
         }
-        return ParseResult.WithBudget(rows, RowBudget, FolderScan.Note(files, failed, (int)skips.Count(ScanGapKind.UnreadFolder)));
+        return new ParseResult(rows, truncated, Note: FolderScan.Note(files, failed), Completeness: skips);
     }
 
-    private static void ParseOne(string path, string display, List<object> rows)
+    private static IEnumerable<object> Entries(string path, string display)
     {
         var bytes = File.ReadAllBytes(path);
         if (Path.GetExtension(path).Equals(".automaticDestinations-ms", StringComparison.OrdinalIgnoreCase))
@@ -69,11 +73,11 @@ public sealed partial class JumplistsTool
             var jl = new JumpList.Automatic.AutomaticDestination(bytes, path, codepage: 1252);
             foreach (var e in jl.DestListEntries)
             {
-                rows.Add(Row("automatic", display, jl.AppId?.AppId ?? "", jl.AppId?.Description ?? "",
+                yield return Row("automatic", display, jl.AppId?.AppId ?? "", jl.AppId?.Description ?? "",
                     e.Path ?? "", e.Hostname ?? "",
-                    e.LastModified.ToString("u", CultureInfo.InvariantCulture),
-                    e.CreatedOn.ToString("u", CultureInfo.InvariantCulture),
-                    e.Pinned, e.MacAddress ?? "", ""));
+                    LnkTool.HeaderTime(e.LastModified),
+                    LnkTool.HeaderTime(e.CreatedOn),
+                    e.Pinned, e.MacAddress ?? "", "");
             }
         }
         else
@@ -83,11 +87,11 @@ public sealed partial class JumplistsTool
             {
                 foreach (var lnk in e.LnkFiles ?? [])
                 {
-                    rows.Add(Row("custom", display, jl.AppId?.AppId ?? "", jl.AppId?.Description ?? "",
+                    yield return Row("custom", display, jl.AppId?.AppId ?? "", jl.AppId?.Description ?? "",
                         lnk.LocalPath ?? "", "",
                         LnkTool.HeaderTime(lnk.Header?.TargetModificationDate),
                         LnkTool.HeaderTime(lnk.Header?.TargetCreationDate),
-                        false, "", ""));
+                        false, "", "");
                 }
             }
         }

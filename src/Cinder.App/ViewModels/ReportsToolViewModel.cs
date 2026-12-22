@@ -51,6 +51,9 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
 
     /// <summary>What the preview shows of the open case. Null when nothing is loaded.</summary>
     private CaseReport? _loaded;
+
+    /// <summary>The case file <see cref="_loaded"/> was read from. A copy of a case has the same id.</summary>
+    private CaseSession? _loadedFrom;
     private int _bookmarkLoadSerial;
 
     /// <summary>When set, the report has an "Exhibits" section with one exhibit per bookmark.</summary>
@@ -96,6 +99,7 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
                 return;
             }
             _loaded = loaded;
+            _loadedFrom = session;
             foreach (var b in loaded.Bookmarks)
             {
                 Bookmarks.Add(b);
@@ -376,7 +380,7 @@ public sealed partial class ReportsToolViewModel : ViewModelBase
         }
         // Only what was read from the case this report is for. Anything left over from another
         // case is ignored here and replaced as soon as the reload finishes.
-        var forOpenCase = _loaded is { } r && ActiveCaseContext.Current?.Id == r.Case.Id ? _loaded : null;
+        var forOpenCase = ActiveCaseContext.Current?.IsSameCase(_loadedFrom) == true ? _loaded : null;
         var markdown = CaseReportComposer.Compose(CurrentDraft(), forOpenCase, _activeCaseAccessor()).ToMarkdown();
         PreviewMarkdown = markdown.Length <= MaxPreviewLength
             ? markdown

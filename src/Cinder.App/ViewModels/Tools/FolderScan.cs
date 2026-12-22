@@ -7,18 +7,6 @@ namespace Cinder.App.ViewModels.Tools;
 /// </summary>
 internal static class FolderScan
 {
-    /// <summary>
-    /// One folder, no subfolders, nothing left out. The framework default skips hidden and
-    /// system entries, and evidence is full of those: everything in $Recycle.Bin is both.
-    /// </summary>
-    public static readonly EnumerationOptions TopLevel = new()
-    {
-        RecurseSubdirectories = false,
-        IgnoreInaccessible = true,
-        MatchCasing = MatchCasing.CaseInsensitive,
-        AttributesToSkip = default,
-    };
-
     /// <summary>The status note for a folder scan: null when every file parsed and every subfolder opened.</summary>
     public static string? Note(int files, int failed, int skippedFolders = 0)
     {

@@ -88,7 +88,6 @@
 
     <!-- YARA-lite pattern matcher + archive reader. -->
     <PackageReference Include="AhoCorasick" />
-    <PackageReference Include="SharpCompress" />
 
     <!-- Image metadata for the Map / Gallery auto-ingest pipelines. -->
     <PackageReference Include="MetadataExtractor" />

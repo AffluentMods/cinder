@@ -24,12 +24,17 @@ public sealed partial class LnkTool
         }
 
         int files = 0, failed = 0;
+        var truncated = false;
         var skips = new ScanCompleteness();
         foreach (var lnk in EvidenceFolder.Files(path, skips, ct)
                      .Where(f => Path.GetExtension(f).Equals(".lnk", StringComparison.OrdinalIgnoreCase)))
         {
             ct.ThrowIfCancellationRequested();
-            if (rows.Count >= RowBudget) break;
+            if (rows.Count >= RowBudget)
+            {
+                truncated = true;
+                break;
+            }
             files++;
             try
             {
@@ -38,6 +43,7 @@ public sealed partial class LnkTool
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
+                skips.Add(ScanGapKind.UnreadFile, lnk, ex.Message);
                 rows.Add(Row(FolderScan.Display(path, lnk), "", "", "", "", "", "", "", "", "", $"Could not parse: {ex.Message}"));
             }
         }
@@ -47,7 +53,7 @@ public sealed partial class LnkTool
                 "This folder has no .lnk files in it or in its subfolders." +
                 (FolderScan.SkippedNote((int)skips.Count(ScanGapKind.UnreadFolder)) is { } skipped ? " " + skipped : ""));
         }
-        return ParseResult.WithBudget(rows, RowBudget, FolderScan.Note(files, failed, (int)skips.Count(ScanGapKind.UnreadFolder)));
+        return new ParseResult(rows, truncated, Note: FolderScan.Note(files, failed), Completeness: skips);
     }
 
     private static object ParseOne(string path, string display)
@@ -71,9 +77,11 @@ public sealed partial class LnkTool
             "");
     }
 
-    /// <summary>A shortcut header time as UTC text. An unset FILETIME (1601) is blank, not a date.</summary>
-    internal static string HeaderTime(DateTimeOffset? t) =>
-        t is { Year: > 1601 } v ? v.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) : "";
+    /// <summary>A shortcut header time, or null when it was never set (a FILETIME of zero reads as 1601).</summary>
+    internal static DateTimeOffset? Time(DateTimeOffset? t) => t is { Year: > 1601 } v ? v.ToUniversalTime() : null;
+
+    /// <summary>A shortcut header time as UTC text. An unset time is blank, not a date.</summary>
+    internal static string HeaderTime(DateTimeOffset? t) => Time(t)?.ToString("u", CultureInfo.InvariantCulture) ?? "";
 
     private static object Row(string source, string target, string args, string workingDir,
                               string created, string modified, string accessed,

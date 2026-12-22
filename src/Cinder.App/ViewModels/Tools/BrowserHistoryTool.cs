@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinder.App.Services;
 using Cinder.Core.Evidence;
 using Microsoft.Data.Sqlite;
 
@@ -79,15 +80,33 @@ public sealed partial class BrowserHistoryTool
             }
             try
             {
-                using var staged = new StagedDatabase(db);
-                var limit = Math.Min(perDatabaseLimit, room);
-                truncated |= browser == "Firefox"
-                    ? ReadFirefox(staged, display, rows, limit, ct)
-                    : ReadChromium(staged, browser, display, rows, limit, ct);
+                using var staged = new StagedDatabase(db, skips);
+                var badTimes = 0;
+                truncated |= ReadVisits(staged, Math.Min(perDatabaseLimit, room), ct, visit =>
+                {
+                    if (visit.LastVisit is null && visit.RawTime != 0)
+                    {
+                        badTimes++;
+                    }
+                    rows.Add(new
+                    {
+                        Browser = browser,
+                        Source = display,
+                        LastVisited = visit.LastVisit?.ToString("u", CultureInfo.InvariantCulture) ?? "",
+                        visit.Url,
+                        visit.Title,
+                        visit.VisitCount,
+                    });
+                });
+                if (badTimes > 0)
+                {
+                    skips.Add(ScanGapKind.Damaged, display, "visit times that are out of range; those rows are shown without a time", badTimes);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failures.Add($"{display}: {ex.Message}");
+                skips.Add(ScanGapKind.UnreadFile, db, ex.Message);
             }
         }
 
@@ -98,16 +117,10 @@ public sealed partial class BrowserHistoryTool
                     ? $"Could not read {failures[0]}"
                     : $"None of the {failures.Count} history databases could be read. First: {failures[0]}");
         }
-        var notes = new List<string>(2);
-        if (failures.Count > 0)
-        {
-            notes.Add($"{failures.Count:N0} of {databases.Count:N0} history databases could not be read ({failures[0]}).");
-        }
-        if (FolderScan.SkippedNote((int)skips.Count(ScanGapKind.UnreadFolder)) is { } skippedNote)
-        {
-            notes.Add(skippedNote);
-        }
-        return new ParseResult(rows, truncated, null, notes.Count == 0 ? null : string.Join(" ", notes));
+        var note = failures.Count > 0
+            ? $"{failures.Count:N0} of {databases.Count:N0} history databases could not be read ({failures[0]})."
+            : null;
+        return new ParseResult(rows, truncated, null, note, Completeness: skips);
     }
 
     /// <summary>
@@ -127,94 +140,56 @@ public sealed partial class BrowserHistoryTool
         return "Chromium-based (browser not identified)";
     }
 
-    /// <summary>Returns true when the database holds more rows than <paramref name="limit"/>.</summary>
-    private static bool ReadChromium(StagedDatabase db, string browser, string source, List<object> rows, int limit, CancellationToken ct)
+    /// <summary>One address from a history database. <see cref="RawTime"/> is 0 when no visit is recorded.</summary>
+    internal readonly record struct Visit(string Url, string Title, long? VisitCount, long RawTime, DateTimeOffset? LastVisit);
+
+    /// <summary>
+    /// Hands every address in a Chromium-family or Firefox database to <paramref name="found"/>,
+    /// most recent first, up to <paramref name="limit"/>. Returns true when there are more. The
+    /// layout is read from the database, not guessed from the file's name.
+    /// </summary>
+    internal static bool ReadVisits(StagedDatabase db, int limit, CancellationToken ct, Action<Visit> found)
     {
         using var conn = new SqliteConnection(db.ConnectionString);
         conn.Open();
+        var chromium = HasColumn(conn, "urls", "last_visit_time");
+        // Chromium: microseconds since 1601-01-01 UTC. Firefox: microseconds since the Unix epoch.
+        var (table, time) = chromium ? ("urls", "last_visit_time") : ("moz_places", "last_visit_date");
+        var count = HasColumn(conn, table, "visit_count") ? "visit_count" : "NULL";
         using var cmd = conn.CreateCommand();
-        // Chromium stores last_visit_time as microseconds since 1601-01-01 UTC. One extra row
-        // is requested so "exactly the limit" and "more than the limit" can be told apart.
-        cmd.CommandText = """
-            SELECT url, title, visit_count, last_visit_time
-            FROM urls
-            ORDER BY last_visit_time DESC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$limit", limit + 1);
+        // One extra row is requested so "exactly the limit" and "more than the limit" can be told apart.
+        cmd.CommandText = $"SELECT url, title, {count}, {time} FROM {table} ORDER BY {time} DESC LIMIT $limit;";
+        cmd.Parameters.AddWithValue("$limit", (long)limit + 1);
         using var r = cmd.ExecuteReader();
-        var read = 0;
-        while (r.Read())
+        for (var read = 0; r.Read(); read++)
         {
             ct.ThrowIfCancellationRequested();
-            if (read++ >= limit)
+            if (read >= limit)
             {
                 return true;
             }
-            rows.Add(Row(browser, source,
-                ChromiumTimeToString(r.IsDBNull(3) ? 0L : r.GetInt64(3)),
-                r.IsDBNull(0) ? "" : r.GetString(0),
-                r.IsDBNull(1) ? "" : r.GetString(1),
-                r.IsDBNull(2) ? 0L : r.GetInt64(2)));
+            // A cell of the wrong type is a damaged cell; it must not end the read.
+            var raw = r.GetValue(3) switch { long l => l, DBNull => 0L, _ => -1L };
+            found(new Visit(
+                Convert.ToString(r.GetValue(0), CultureInfo.InvariantCulture) ?? "",
+                Convert.ToString(r.GetValue(1), CultureInfo.InvariantCulture) ?? "",
+                r.GetValue(2) as long?,
+                raw,
+                raw <= 0 ? null : chromium ? TimelineIngester.FromWebKitMicroseconds(raw) : TimelineIngester.FromUnixMicroseconds(raw)));
         }
         return false;
     }
 
-    private static bool ReadFirefox(StagedDatabase db, string source, List<object> rows, int limit, CancellationToken ct)
+    private static bool HasColumn(SqliteConnection conn, string table, string column)
     {
-        using var conn = new SqliteConnection(db.ConnectionString);
-        conn.Open();
         using var cmd = conn.CreateCommand();
-        // Firefox moz_places: last_visit_date is microseconds since the Unix epoch.
-        cmd.CommandText = """
-            SELECT url, title, visit_count, last_visit_date
-            FROM moz_places
-            ORDER BY last_visit_date DESC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$limit", limit + 1);
-        using var r = cmd.ExecuteReader();
-        var read = 0;
-        while (r.Read())
-        {
-            ct.ThrowIfCancellationRequested();
-            if (read++ >= limit)
-            {
-                return true;
-            }
-            var lvd = r.IsDBNull(3) ? 0L : r.GetInt64(3);
-            rows.Add(Row("Firefox", source,
-                lvd > 0
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(lvd / 1000).UtcDateTime.ToString("u", CultureInfo.InvariantCulture)
-                    : "",
-                r.IsDBNull(0) ? "" : r.GetString(0),
-                r.IsDBNull(1) ? "" : r.GetString(1),
-                r.IsDBNull(2) ? 0L : r.GetInt64(2)));
-        }
-        return false;
+        cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name = $column COLLATE NOCASE;";
+        cmd.Parameters.AddWithValue("$table", table);
+        cmd.Parameters.AddWithValue("$column", column);
+        return cmd.ExecuteScalar() is long and > 0;
     }
 
-    private static object Row(string browser, string source, string lastVisited, string url, string title, long visitCount) => new
-    {
-        Browser = browser,
-        Source = source,
-        LastVisited = lastVisited,
-        Url = url,
-        Title = title,
-        VisitCount = visitCount,
-    };
-
-    /// <summary>Chromium time = µs since 1601-01-01 UTC.</summary>
-    internal static string ChromiumTimeToString(long ts)
-    {
-        if (ts <= 0) return "";
-        try
-        {
-            return DateTime.FromFileTimeUtc(checked(ts * 10)).ToString("u", CultureInfo.InvariantCulture);
-        }
-        catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException)
-        {
-            return "";
-        }
-    }
+    /// <summary>Chromium time (microseconds since 1601-01-01 UTC) as text, or "" when it is unset or out of range.</summary>
+    internal static string ChromiumTimeToString(long ts) =>
+        TimelineIngester.FromWebKitMicroseconds(ts)?.ToString("u", CultureInfo.InvariantCulture) ?? "";
 }

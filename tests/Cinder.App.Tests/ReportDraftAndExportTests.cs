@@ -24,7 +24,7 @@ public sealed class ReportDraftAndExportTests : IDisposable
     {
         ActiveCaseContext.Set(null);
         SqliteConnection.ClearAllPools();
-        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+        try { TestFolder.Delete(_dir); } catch (IOException) { }
     }
 
     private async Task<CaseSession> NewCaseAsync(string name)

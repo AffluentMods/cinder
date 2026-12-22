@@ -7,12 +7,19 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// VIRUSTOTAL — opt-in hash-only lookup.
+// VIRUSTOTAL: opt-in hash-only lookup.
 // =====================================================================================
 
 public sealed partial class VirusTotalTool
 {
-    private readonly HttpClient _http = new();
+    private readonly HttpClient _http;
+
+    public VirusTotalTool() : this(new HttpClient())
+    {
+    }
+
+    /// <summary>For tests, which must never reach the real service.</summary>
+    internal VirusTotalTool(HttpClient http) => _http = http;
 
     [ObservableProperty] private string? _apiKey;
     [ObservableProperty] private string _hash = "";
@@ -39,42 +46,62 @@ public sealed partial class VirusTotalTool
             return;
         }
         StatusLine = "Asking VirusTotal…";
+        // From here on the hash has left the machine, so whatever comes back the lookup is
+        // recorded: which hash was disclosed is the fact that matters, not whether it was known.
+        string outcome;
+        string? reason = null;
+        VirusTotalReport? report = null;
         try
         {
             var client = new VirusTotalClient(_http, () => ApiKey.Trim());
-            var report = await client.LookupAsync(hash, ct);
+            report = await client.LookupAsync(hash, ct);
             if (report is null)
             {
-                StatusLine = client.QuotaExceeded
-                    ? "VirusTotal refused the request: your API key has used up its quota. Try again later."
-                    : "VirusTotal has no record of this hash. That means nobody has submitted the file, not that it is safe.";
+                (outcome, StatusLine) = client.QuotaExceeded
+                    ? ("quota used up", "VirusTotal refused the request: your API key has used up its quota. Try again later.")
+                    : ("no record", "VirusTotal has no record of this hash. That means nobody has submitted the file, not that it is safe.");
             }
             else
             {
-                var total = report.Malicious + report.Suspicious + report.Harmless + report.Undetected;
                 ResultText = $"""
                     Hash            {report.Hash}
-                    Flagged by      {report.Malicious} of {total} engines as malicious, {report.Suspicious} as suspicious
+                    Flagged by      {report.Malicious} of {Engines(report)} engines as malicious, {report.Suspicious} as suspicious
                     Not flagged by  {report.Harmless + report.Undetected} engines
-                    First seen      {report.FirstSubmissionUtc:yyyy-MM-dd HH:mm:ss} UTC
-                    Last analysed   {report.LastAnalysisUtc:yyyy-MM-dd HH:mm:ss} UTC
+                    First seen      {report.FirstSubmissionUtc ?? "not given"}
+                    Last analysed   {report.LastAnalysisUtc ?? "not given"}
                     """;
-                StatusLine = "Lookup complete. The query is recorded in the custody log when a case is open.";
-                await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.Annotation,
-                    new { Kind = "virustotal-lookup", Hash = hash, report.Malicious, report.Suspicious, Engines = total }, ct);
+                (outcome, StatusLine) = ("found", "Lookup complete.");
             }
         }
         catch (OperationCanceledException)
         {
-            StatusLine = "Lookup cancelled.";
+            (outcome, StatusLine) = ("cancelled", "Lookup cancelled. The hash may already have been sent.");
         }
         catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
-            StatusLine = "VirusTotal rejected the API key. Check that it was pasted in full.";
+            (outcome, StatusLine) = ("key rejected", "VirusTotal rejected the API key. Check that it was pasted in full.");
         }
         catch (Exception ex)
         {
-            StatusLine = $"Could not reach VirusTotal: {ex.Message}";
+            (outcome, reason) = ("failed", ex.Message);
+            StatusLine = $"The lookup failed: {ex.Message}";
+        }
+        var recorded = await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.Annotation,
+            new
+            {
+                Kind = "virustotal-lookup",
+                Hash = hash,
+                Outcome = outcome,
+                Reason = reason,
+                report?.Malicious,
+                report?.Suspicious,
+                Engines = report is null ? (int?)null : Engines(report),
+            }, CancellationToken.None);
+        if (recorded)
+        {
+            StatusLine += " The lookup is recorded in the custody log.";
         }
     }
+
+    private static int Engines(VirusTotalReport r) => r.Malicious + r.Suspicious + r.Harmless + r.Undetected;
 }

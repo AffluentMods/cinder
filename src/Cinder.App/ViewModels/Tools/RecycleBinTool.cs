@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -30,43 +31,69 @@ public sealed partial class RecycleBinTool
             return new ParseResult(rows);
         }
 
-        // $Recycle.Bin holds one folder per user, named by SID. Anything else is treated as a
-        // folder that holds $I files directly.
-        var bins = Directory.EnumerateDirectories(path, "S-1-*", FolderScan.TopLevel)
-            .Select(d => (Owner: Path.GetFileName(d), Folder: d))
-            .ToList();
-        if (bins.Count == 0)
-        {
-            bins.Add((Owner: Path.GetFileName(path).StartsWith("S-1-", StringComparison.Ordinal) ? Path.GetFileName(path) : "", Folder: path));
-        }
-
         int files = 0, failed = 0;
-        foreach (var (owner, folder) in bins)
+        var coverage = new ScanCompleteness();
+        var isBin = NamesABin(path);
+        foreach (var f in EvidenceFolder.Files(path, coverage, ct))
         {
-            foreach (var f in Directory.EnumerateFiles(folder, "$I*", FolderScan.TopLevel))
+            var folder = Path.GetRelativePath(path, Path.GetDirectoryName(f) ?? path);
+            var parts = folder.Split(Path.DirectorySeparatorChar);
+            isBin |= parts.Any(p => p.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) || p.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase));
+            // A deleted folder keeps its content under $R; a file in there with such a name is
+            // something the user deleted, not a deletion record.
+            if (!Path.GetFileName(f).StartsWith("$I", StringComparison.OrdinalIgnoreCase) ||
+                parts.Any(p => p.StartsWith("$R", StringComparison.OrdinalIgnoreCase) && !p.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)))
             {
-                ct.ThrowIfCancellationRequested();
-                files++;
-                try
-                {
-                    rows.Add(ReadEntry(f, owner));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    failed++;
-                    rows.Add(Row(owner, "", null, "", "", Path.GetFileName(f), $"Could not read: {ex.Message}"));
-                }
+                continue;
+            }
+            files++;
+            // One folder per user, named by the user's security identifier.
+            var parent = Path.GetFileName(Path.GetDirectoryName(f)) ?? "";
+            var owner = parent.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) ? parent : "";
+            try
+            {
+                rows.Add(ReadEntry(f, owner));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                failed++;
+                coverage.Add(ScanGapKind.UnreadFile, f, ex.Message);
+                rows.Add(Row(owner, "", null, "", "", Path.GetFileName(f), $"Could not read: {ex.Message}"));
             }
         }
-        var note = files == 0
-            ? "No $I files in this folder: nothing is recorded as deleted here."
-            : FolderScan.Note(files, failed);
-        return new ParseResult(rows, false, null, note);
+        if (files == 0 && !isBin)
+        {
+            throw new InvalidOperationException(
+                "This is not a Recycle Bin folder: it holds no $I files and no user folders (S-1-...). That says nothing about what was deleted. " +
+                "Pick the hidden folder $Recycle.Bin at the top of a volume, or a user's folder inside it.");
+        }
+        return new ParseResult(rows, Completeness: coverage,
+            Note: files == 0 ? "No $I files in this Recycle Bin: nothing is recorded as deleted here." : FolderScan.Note(files, failed));
+    }
+
+    private static bool NamesABin(string path)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        return name.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) || name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>$I files are a few hundred bytes. Anything much larger with that name is something else.</summary>
+    private const long MaxIFileBytes = 64 * 1024;
+
+    /// <summary>Reads and decodes a $I file, refusing one too large to be a deletion record before loading it.</summary>
+    internal static (string OriginalPath, long OriginalSize, DateTimeOffset? DeletedUtc) ReadIFile(string path)
+    {
+        var length = new FileInfo(path).Length;
+        if (length > MaxIFileBytes)
+        {
+            throw new InvalidOperationException($"The file is {length:N0} bytes, which is too large to be a deletion record.");
+        }
+        return DecodeIFile(File.ReadAllBytes(path));
     }
 
     private static object ReadEntry(string iFile, string owner)
     {
-        var (originalPath, originalSize, deleted) = DecodeIFile(File.ReadAllBytes(iFile));
+        var (originalPath, originalSize, deleted) = ReadIFile(iFile);
 
         // The deleted content sits beside the $I file under the same name with $R.
         var rPath = Path.Combine(Path.GetDirectoryName(iFile) ?? "", "$R" + Path.GetFileName(iFile)[2..]);
@@ -114,18 +141,8 @@ public sealed partial class RecycleBinTool
             path = path[..nul];
         }
 
-        DateTimeOffset? deleted = null;
-        if (fileTime > 0)
-        {
-            try
-            {
-                deleted = DateTimeOffset.FromFileTime(fileTime).ToUniversalTime();
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                // Not a valid FILETIME: leave the time blank rather than fail the row.
-            }
-        }
+        // Not a valid FILETIME: the time is left blank rather than failing the row.
+        var deleted = Cinder.App.Services.TimelineIngester.FromFileTime(fileTime);
         return (path, size, deleted);
     }
 

@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Platform.Storage;
 using Cinder.App.Services;
-using Cinder.Core.Custody;
+using Cinder.Core.Evidence;
 using Cinder.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,16 +9,27 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 // =====================================================================================
-// MAP — list of geo points, manual add.
+// MAP: list of geo points, from photos or added by hand.
 // =====================================================================================
 
 public sealed partial class MapTool
 {
     /// <summary>Hard stop for one ingest, so a huge photo share cannot grow the list without bound.</summary>
-    private const int MaxPointsPerIngest = 25_000;
+    internal const int MaxPointsPerIngest = 25_000;
+
+    private readonly BulkCollection<MapRow> _points = new();
+
+    /// <summary>The photos already in the list, so adding the same folder again cannot count one twice.</summary>
+    private readonly HashSet<string> _photos = new(StringComparer.Ordinal);
+
+    /// <summary>Counts the times the list was cleared, so a read that began before does not fill the new one.</summary>
+    private int _generation;
+
+    /// <summary>The folders added so far: the evidence named on exports.</summary>
+    private readonly List<string> _folders = [];
 
     public GeoIndex Index { get; } = new();
-    public ObservableCollection<MapRow> Points { get; } = new();
+    public ObservableCollection<MapRow> Points => _points;
 
     [ObservableProperty] private double _latitude;
     [ObservableProperty] private double _longitude;
@@ -34,10 +45,16 @@ public sealed partial class MapTool
             StatusLine = "Not added: latitude must be between -90 and 90, longitude between -180 and 180.";
             return;
         }
+        if (RefuseToMixCases() is { } refused)
+        {
+            StatusLine = refused;
+            return;
+        }
         // A hand-entered point has no event time. Recording "now" would put the moment the
         // examiner typed it into a column that otherwise holds evidence timestamps.
-        Add(new MapRow(Latitude, Longitude, null, "", "not recorded",
-            Label.Trim(), string.IsNullOrWhiteSpace(Source) ? "manual" : Source.Trim()));
+        Add([new MapRow(Latitude, Longitude, null, "", "not recorded",
+            Label.Trim(), string.IsNullOrWhiteSpace(Source) ? "manual" : Source.Trim())]);
+        TieResultsTo(ActiveCaseContext.Current);
         Latitude = 0; Longitude = 0; Label = "";
         StatusLine = "Point added.";
     }
@@ -45,15 +62,28 @@ public sealed partial class MapTool
     [RelayCommand]
     private void Clear()
     {
-        Points.Clear();
+        _points.ReplaceAll([]);
         Index.Clear();
+        _photos.Clear();
+        _generation++;
+        _folders.Clear();
+        SetCoverage(null);
+        ReleaseResults();
         StatusLine = "List cleared.";
     }
 
-    private void Add(MapRow row)
+    private void Add(IReadOnlyList<MapRow> rows)
     {
-        Index.Add(new GeoPoint(row.Latitude, row.Longitude, row.Timestamp, row.Label, row.Source, null));
-        Points.Add(row);
+        foreach (var row in rows)
+        {
+            Index.Add(new GeoPoint(row.Latitude, row.Longitude, row.Timestamp, row.Label, row.Source, null));
+            if (row.File is not null)
+            {
+                _photos.Add(row.File);
+            }
+        }
+        List<MapRow> all = [.. _points, .. rows];
+        _points.ReplaceAll(all);
     }
 
     /// <summary>
@@ -73,69 +103,145 @@ public sealed partial class MapTool
         var root = folders.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrEmpty(root)) return;
 
+        await IngestPathAsync(root, ct);
+    }
+
+    /// <summary>Reads the photos under <paramref name="root"/> into the list, as the command does after the folder picker.</summary>
+    internal async Task IngestPathAsync(string root, CancellationToken ct, int maxPoints = MaxPointsPerIngest)
+    {
+        if (RefuseToMixCases() is { } refused)
+        {
+            StatusLine = refused;
+            return;
+        }
+        // The run belongs to the case it started under, even if the examiner switches case before it ends.
+        var custodyCase = ActiveCaseContext.Current;
         StatusLine = "Reading photos…";
+        var running = true;
+        var generation = _generation;
         var progress = new Progress<(int Scanned, int Found)>(p =>
-            StatusLine = $"Reading photos… {p.Scanned:N0} read, {p.Found:N0} with a GPS position");
+        {
+            if (running)
+            {
+                StatusLine = $"Reading photos… {p.Scanned:N0} read, {p.Found:N0} with a GPS position";
+            }
+        });
         try
         {
-            var (rows, scanned, capped) = await Task.Run(() => ScanFolderForExifGps(root, progress, ct), ct);
-            foreach (var row in rows)
+            var known = _photos.ToHashSet(StringComparer.Ordinal);
+            var scan = await Task.Run(() => ScanFolderForExifGps(root, known, maxPoints, progress, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            running = false;
+            if (generation != _generation)
             {
-                Add(row);
+                StatusLine = "Nothing added: the list was cleared while the folder was being read.";
+                await ActiveCaseContext.LogRunAsync(custodyCase, Id, root, "superseded", rows: 0);
+                return;
             }
-            StatusLine = rows.Count == 0
-                ? $"None of the {scanned:N0} photos under {root} carries a GPS position."
-                : $"Added {rows.Count:N0} of {scanned:N0} photos from {root}."
-                  + (capped ? $" Stopped at the {MaxPointsPerIngest:N0}-point limit; ingest subfolders separately for the rest." : "");
+            if (custodyCase is null ? ActiveCaseContext.Current is not null : !custodyCase.IsSameCase(ActiveCaseContext.Current))
+            {
+                StatusLine = "Nothing added: another case was opened while the photos were being read. Add the folder again in the case it belongs to.";
+                await ActiveCaseContext.LogRunAsync(custodyCase, Id, root, "superseded", rows: 0);
+                return;
+            }
+            Add(scan.Rows);
+            _folders.Add(root);
+            TieResultsTo(custodyCase);
+            var coverage = new ScanCompleteness();
+            coverage.Merge(Coverage);
+            coverage.Merge(scan.Completeness);
+            SetCoverage(coverage);
+            StatusLine = scan.Describe(root);
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, root, "completed", rows: scan.Rows.Count,
+                truncated: !scan.Completeness.IsComplete,
+                detail: new { PhotosRead = scan.Scanned, AlreadyListed = scan.Known, ZeroPositions = scan.Zero }, coverage: scan.Completeness);
         }
         catch (OperationCanceledException)
         {
+            running = false;
             StatusLine = "Stopped. Nothing from this folder was added.";
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, root, "stopped", rows: 0);
         }
         catch (Exception ex)
         {
+            running = false;
             StatusLine = $"Could not read {root}: {ex.Message}";
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, root, "failed", rows: 0, reason: ex.Message);
         }
     }
 
     private static readonly string[] PhotoExtensions = [".jpg", ".jpeg", ".heic", ".heif", ".tiff", ".tif", ".png", ".webp", ".dng"];
 
-    private static (List<MapRow> Rows, int Scanned, bool Capped) ScanFolderForExifGps(
-        string root, IProgress<(int, int)> progress, CancellationToken ct)
+    /// <summary>What one folder gave: the points, and how many photos they came from.</summary>
+    private sealed class PhotoScan
     {
-        var rows = new List<MapRow>();
-        var scanned = 0;
-        foreach (var path in Directory.EnumerateFiles(root, "*", new EnumerationOptions
+        public List<MapRow> Rows { get; } = [];
+        public ScanCompleteness Completeness { get; } = new();
+        public int Scanned { get; set; }
+        public int Known { get; set; }
+        public int Zero { get; set; }
+
+        public string Describe(string root)
         {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-        }))
+            var text = Rows.Count == 0
+                ? Scanned == 0 ? $"No new photos were found under {root}." : $"None of the {Scanned:N0} photos read under {root} carries a GPS position."
+                : $"Added {Rows.Count:N0} of {Scanned:N0} photos from {root}.";
+            if (Known > 0)
+            {
+                text += $" {Known:N0} {(Known == 1 ? "was" : "were")} already in the list and not added again.";
+            }
+            if (Zero > 0)
+            {
+                text += $" {Zero:N0} {(Zero == 1 ? "gives" : "give")} the position 0, 0, which a camera writes when it has none, and {(Zero == 1 ? "was" : "were")} not added.";
+            }
+            return text;
+        }
+    }
+
+    private static PhotoScan ScanFolderForExifGps(
+        string root, HashSet<string> known, int maxPoints, IProgress<(int, int)> progress, CancellationToken ct)
+    {
+        var scan = new PhotoScan();
+        foreach (var path in EvidenceFolder.Files(root, scan.Completeness, ct))
         {
             ct.ThrowIfCancellationRequested();
             if (!PhotoExtensions.Contains(System.IO.Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) continue;
-            if (rows.Count >= MaxPointsPerIngest)
+            if (known.Contains(path))
             {
-                return (rows, scanned, true);
+                scan.Known++;
+                continue;
             }
-            scanned++;
-            if (scanned % 50 == 0)
+            if (scan.Rows.Count >= maxPoints)
             {
-                progress.Report((scanned, rows.Count));
+                scan.Completeness.Add(ScanGapKind.LimitReached, root,
+                    $"stopped after {maxPoints:N0} points with photos still unread. Add the same folder again to continue from there");
+                break;
+            }
+            scan.Scanned++;
+            if (scan.Scanned % 50 == 0)
+            {
+                progress.Report((scan.Scanned, scan.Rows.Count));
             }
             try
             {
                 var dirs = MetadataExtractor.ImageMetadataReader.ReadMetadata(path);
                 var gps = dirs.OfType<MetadataExtractor.Formats.Exif.GpsDirectory>().FirstOrDefault();
-                if (gps?.GetGeoLocation() is not { IsZero: false } loc) continue;
+                if (gps?.GetGeoLocation() is not { } loc) continue;
+                if (loc.IsZero)
+                {
+                    scan.Zero++;
+                    continue;
+                }
                 var (ts, display, origin) = PhotoTime(path, dirs, gps);
-                rows.Add(new MapRow(loc.Latitude, loc.Longitude, ts, display, origin, System.IO.Path.GetFileName(path), "photo EXIF"));
+                scan.Rows.Add(new MapRow(loc.Latitude, loc.Longitude, ts, display, origin, System.IO.Path.GetFileName(path), "photo EXIF", path));
             }
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Unreadable or truncated image: it simply contributes no point.
+                // It may have held a position, so the examiner is told which photos these are.
+                scan.Completeness.Add(ScanGapKind.UnreadFile, path, ex.Message);
             }
         }
-        return (rows, scanned, false);
+        return scan;
     }
 
     /// <summary>
@@ -167,9 +273,10 @@ public sealed partial class MapTool
     [RelayCommand]
     private async Task ExportAsync(string format, CancellationToken ct)
     {
-        // Log to the case this work started under, even if the examiner switches case before it ends.
-        var custodyCase = ActiveCaseContext.Current;
         if (Points.Count == 0) return;
+        // Taken before the save dialog: the list, its gaps and its case belong together.
+        var custodyCase = ExportCase;
+        var source = ExportSource();
         if (!string.Equals(format, "kml", StringComparison.OrdinalIgnoreCase))
         {
             var rows = Points.Select(p => (object)new
@@ -180,19 +287,29 @@ public sealed partial class MapTool
                 p.TimeSource,
                 p.Source,
                 p.Label,
+                p.File,
             }).ToList();
-            if (await ToolExport.SaveRowsAsync(Id, "locations", format, rows, ct) is { } status) StatusLine = status;
+            if (await ToolExport.SaveRowsAsync(Id, "locations", format, rows, ct, source, custodyCase) is { } status) StatusLine = status;
             return;
         }
 
+        var snapshot = Points.ToList();
         var path = await ToolDialog.SaveFileAsync("Export as KML", "locations.kml", "kml");
         if (string.IsNullOrEmpty(path)) return;
-        var snapshot = Points.ToList();
+        await ExportKmlAsync(path, snapshot, source, custodyCase);
+    }
+
+    internal ToolExport.Source ExportSource() =>
+        new(Title, _folders.Count == 0 ? null : string.Join("; ", _folders), CoverageNotice, Coverage);
+
+    internal async Task ExportKmlAsync(string path, IReadOnlyList<MapRow> snapshot, ToolExport.Source source, CaseSession? custodyCase)
+    {
         try
         {
-            await Task.Run(() => WriteKml(path, snapshot), ct);
-            await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.DataExported, new { Tool = Id, Format = "kml", Path = path, Rows = snapshot.Count }, ct);
-            StatusLine = $"Exported {snapshot.Count:N0} point{(snapshot.Count == 1 ? "" : "s")} to {path}";
+            await Task.Run(() => WriteKml(path, snapshot));
+            var notes = await ToolExport.WriteCoverageNotesAsync(path, Title, source.Evidence, source.Notice, source.Completeness, CancellationToken.None);
+            await ToolExport.LogExportAsync(custodyCase, Id, "kml", path, snapshot.Count, source, notes);
+            StatusLine = $"Exported {snapshot.Count:N0} point{(snapshot.Count == 1 ? "" : "s")} to {path}" + ToolExport.Aftermath(notes, custodyCase);
         }
         catch (Exception ex)
         {
@@ -235,7 +352,8 @@ public sealed partial class MapTool
 /// <summary>
 /// One row of the location list. <see cref="Timestamp"/> is set only when the time is known in
 /// UTC; <see cref="TimeDisplay"/> is what the examiner reads and <see cref="TimeSource"/> says
-/// which clock it came from.
+/// which clock it came from. <see cref="File"/> is the photo's full path, for points read from one.
 /// </summary>
 public sealed record MapRow(
-    double Latitude, double Longitude, DateTimeOffset? Timestamp, string TimeDisplay, string TimeSource, string Label, string Source);
+    double Latitude, double Longitude, DateTimeOffset? Timestamp, string TimeDisplay, string TimeSource, string Label, string Source,
+    string? File = null);

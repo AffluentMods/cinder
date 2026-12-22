@@ -86,7 +86,7 @@ public sealed class WindowsArtifactSidecar
             yield return new UserAssistEntry(
                 Str(r["user"]),
                 Str(r["program"]),
-                SidecarJson.Int32(r["run_count"]) ?? 0,
+                SidecarJson.Int32(r["run_count"]),
                 Milliseconds(r["focus_ms"]),
                 Ts(r["last_executed"]));
         }
@@ -97,7 +97,7 @@ public sealed class WindowsArtifactSidecar
         var resp = await InvokeAsync("registry_shimcache", new JsonObject { ["system_hive"] = systemHive }, ct).ConfigureAwait(false);
         foreach (var r in SidecarJson.Objects(resp["entries"]))
         {
-            yield return new ShimCacheEntry(Str(r["path"]), Ts(r["modified"]), SidecarJson.Boolean(r["executed"]) ?? false);
+            yield return new ShimCacheEntry(Str(r["path"]), Ts(r["modified"]), SidecarJson.Boolean(r["executed"]));
         }
     }
 
@@ -160,7 +160,7 @@ public sealed class WindowsArtifactSidecar
             entries.Add(new PrefetchEntry(
                 Str(r["executable"]),
                 Str(r["hash"]),
-                SidecarJson.Int32(r["run_count"]) ?? 0,
+                SidecarJson.Int32(r["run_count"]),
                 Ts(r["last_run"]),
                 times,
                 SidecarJson.Strings(r["loaded_files"]),
@@ -203,7 +203,7 @@ public sealed class WindowsArtifactSidecar
                 Str(r["user"], user),
                 Str(r["path"]),
                 Ts(r["first_accessed"]), Ts(r["last_accessed"]),
-                SidecarJson.Int32(r["access_count"]) ?? 0);
+                SidecarJson.Int32(r["access_count"]));
         }
     }
 
@@ -252,8 +252,8 @@ public sealed class WindowsArtifactSidecar
             foreach (var r in rows.OfType<JsonObject>())
             {
                 yield return new EventLogRecord(
-                    SidecarJson.Int64(r["record_id"]) ?? 0,
-                    SidecarJson.Int32(r["event_id"]) ?? 0,
+                    SidecarJson.Int64(r["record_id"]),
+                    SidecarJson.Int32(r["event_id"]),
                     Str(r["provider"]),
                     Str(r["channel"]),
                     Str(r["computer"]),
@@ -324,9 +324,9 @@ public sealed class WindowsArtifactSidecar
                 Str(r["user"]),
                 Str(r["application"]),
                 Ts(r["timestamp"]),
-                SidecarJson.Int64(r["fg_cpu_ms"]) ?? 0,
-                SidecarJson.Int64(r["bytes_read"]) ?? 0,
-                SidecarJson.Int64(r["bytes_written"]) ?? 0);
+                SidecarJson.Int64(r["fg_cpu_ms"]),
+                SidecarJson.Int64(r["bytes_read"]),
+                SidecarJson.Int64(r["bytes_written"]));
         }
     }
 }

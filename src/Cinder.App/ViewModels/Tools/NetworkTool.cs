@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinder.Core.Evidence;
 using PacketDotNet;
 using SharpPcap;
 using SharpPcap.LibPcap;
@@ -65,6 +66,8 @@ public sealed partial class NetworkTool
     {
         var rows = new List<object>();
         string? brokenEnd = null;
+        var truncated = false;
+        var skips = new ScanCompleteness();
         try
         {
             using var reader = new CaptureFileReaderDevice(path);
@@ -80,8 +83,6 @@ public sealed partial class NetworkTool
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                if (rows.Count >= RowBudget) break;
-
                 var status = reader.GetNextPacket(out var capture);
                 if (status != GetPacketStatus.PacketRead)
                 {
@@ -91,11 +92,16 @@ public sealed partial class NetworkTool
                     brokenEnd = DescribeBrokenEnd(status == GetPacketStatus.NoRemainingPackets, packetIndex, status.ToString());
                     break;
                 }
+                if (rows.Count >= RowBudget)
+                {
+                    truncated = true;   // this packet is one more than fits, so there is more to see
+                    break;
+                }
                 packetIndex++;
 
+                var raw = capture.GetPacket();
                 try
                 {
-                    var raw = capture.GetPacket();
                     var parsed = Packet.ParsePacket(raw.LinkLayerType, raw.Data);
                     var ip = parsed.Extract<IPPacket>();
                     var tcp = parsed.Extract<TcpPacket>();
@@ -108,12 +114,12 @@ public sealed partial class NetworkTool
                     rows.Add(new
                     {
                         Packet = packetIndex,
-                        Time = raw.Timeval.Date.ToString("u", CultureInfo.InvariantCulture),
+                        Time = PacketTime(raw.Timeval.Date),
                         Protocol = proto,
                         Source = ip?.SourceAddress?.ToString() ?? "",
-                        SourcePort = (int)(tcp?.SourcePort ?? udp?.SourcePort ?? 0),
+                        SourcePort = (int?)(tcp?.SourcePort ?? udp?.SourcePort),
                         Destination = ip?.DestinationAddress?.ToString() ?? "",
-                        DestinationPort = (int)(tcp?.DestinationPort ?? udp?.DestinationPort ?? 0),
+                        DestinationPort = (int?)(tcp?.DestinationPort ?? udp?.DestinationPort),
                         Bytes = raw.Data.Length,
                         TcpFlags = tcp is not null
                             ? $"{(tcp.Synchronize ? "S" : "")}{(tcp.Acknowledgment ? "A" : "")}{(tcp.Finished ? "F" : "")}{(tcp.Reset ? "R" : "")}{(tcp.Push ? "P" : "")}"
@@ -122,7 +128,20 @@ public sealed partial class NetworkTool
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // A packet that cannot be decoded is skipped; the gap shows in the Packet column.
+                    // It was captured, so it is listed; what it says is not known.
+                    skips.Add(ScanGapKind.Damaged, $"{Path.GetFileName(path)}, packet {packetIndex:N0}", ex.Message);
+                    rows.Add(new
+                    {
+                        Packet = packetIndex,
+                        Time = PacketTime(raw.Timeval.Date),
+                        Protocol = "not decoded",
+                        Source = "",
+                        SourcePort = (int?)null,
+                        Destination = "",
+                        DestinationPort = (int?)null,
+                        Bytes = raw.Data.Length,
+                        TcpFlags = "",
+                    });
                 }
             }
             reader.Close();
@@ -137,10 +156,14 @@ public sealed partial class NetworkTool
             {
                 throw new InvalidOperationException(brokenEnd);
             }
-            return new ParseResult(rows, Truncated: true, TruncationReason: brokenEnd);
+            skips.Add(ScanGapKind.Damaged, Path.GetFileName(path), $"the capture breaks off after packet {rows.Count:N0}");
+            return new ParseResult(rows, Truncated: true, TruncationReason: brokenEnd, Completeness: skips);
         }
-        return ParseResult.WithBudget(rows, RowBudget);
+        return new ParseResult(rows, truncated, Completeness: skips);
     }
+
+    /// <summary>UTC to the microsecond. Packets of one exchange are milliseconds apart, so whole seconds hide their order.</summary>
+    private static string PacketTime(DateTime utc) => utc.ToString("yyyy-MM-dd HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
 }
 
 // ============================================================ LINUX ARTIFACTS =======

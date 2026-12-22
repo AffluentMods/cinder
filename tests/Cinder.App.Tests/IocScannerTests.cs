@@ -65,4 +65,79 @@ public class IocScannerTests : IDisposable
 
         rows.Should().ContainSingle(r => r.Where == "hash").Which.Location.Should().Be(file);
     }
+
+    private Task<(List<IocMatchRow> Rows, IocScanStats Stats)> ScanAsync(string iocs, IocScanner.Limits? limits = null) =>
+        IocScanner.ScanCoreAsync(IocList.Parse(iocs), _dir, null, 1000, Cinder.Imaging.EvidenceOpener.Open, CancellationToken.None, limits);
+
+    [Fact]
+    public async Task Files_over_a_size_or_count_limit_are_stated_not_passed_over()
+    {
+        File.WriteAllText(Path.Combine(_dir, "a.txt"), "evil-domain.example " + new string('x', 200));
+        File.WriteAllText(Path.Combine(_dir, "b.txt"), "small");
+        File.WriteAllText(Path.Combine(_dir, "c.txt"), "small");
+        const string Iocs = "evil-domain.example\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+        var (rows, stats) = await ScanAsync(Iocs, new IocScanner.Limits(HashBytes: 100, ContentBytes: 100, Files: 2));
+
+        rows.Should().BeEmpty();
+        stats.Completeness.IsComplete.Should().BeFalse();
+        var text = stats.Completeness.Describe();
+        text.Should().Contain("not hashed").And.Contain("not searched for text").And.Contain("more than 2 files");
+
+        (await ScanAsync(Iocs)).Stats.Completeness.IsComplete.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_path_of_the_folder_that_was_picked_is_not_a_match()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "C", "Users", "Public"));
+        File.WriteAllText(Path.Combine(_dir, "C", "Users", "Public", "tool.exe"), "x");
+        File.WriteAllText(Path.Combine(_dir, "other.txt"), "x");
+
+        // The scan folder's own name is not evidence.
+        (await ScanAsync(Path.GetFileName(_dir))).Rows.Should().BeEmpty();
+
+        // A full path in the list finds the file in a triage copy, whichever way the slashes lean.
+        foreach (var listed in new[] { "C:\\Users\\Public\\tool.exe", "Users/Public/tool.exe" })
+        {
+            (await ScanAsync(listed)).Rows.Where(r => r.Where == "path").Should().ContainSingle(listed)
+                .Which.Location.Should().EndWith("tool.exe");
+        }
+    }
+
+    [Fact]
+    public async Task What_the_timeline_part_could_not_read_reaches_the_result()
+    {
+        File.WriteAllText(Path.Combine(_dir, "Security.evtx"), "not an event log");
+        var tool = new Cinder.App.ViewModels.Tools.IocMatchTool();
+        var list = Path.Combine(Path.GetTempPath(), "cinder-ioc-list-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(list, "evil-domain.example");
+        try
+        {
+            tool.TargetFolder = _dir;
+            await tool.LoadEvidenceCommand.ExecuteAsync(list);
+        }
+        finally
+        {
+            File.Delete(list);
+        }
+
+        tool.ErrorMessage.Should().BeNull();
+        tool.Completeness!.Count(Cinder.Core.Evidence.ScanGapKind.UnreadFile).Should().Be(1);
+        tool.IsTruncated.Should().BeTrue();
+        tool.StatusLine.Should().Contain("does not show the indicators are absent");
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_opened_counts_once_however_many_ways_it_was_tried()
+    {
+        var path = Path.Combine(_dir, "locked.eml");
+        File.WriteAllText(path, "Subject: x");
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var (_, stats) = await ScanAsync("evil-domain.example\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+
+        stats.Errors.Should().Be(1);
+        stats.Completeness.Count(Cinder.Core.Evidence.ScanGapKind.UnreadFile).Should().Be(1);
+    }
 }
