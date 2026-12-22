@@ -1,5 +1,5 @@
 PackageIdentifier: AffluentLabs.Cinder
-PackageVersion: 0.2.1
+PackageVersion: @VERSION@
 PackageLocale: en-US
 Publisher: Affluent Labs
 PublisherUrl: https://github.com/AffluentMods
@@ -24,6 +24,6 @@ Tags:
   - incident-response
   - investigation
   - security
-ReleaseNotesUrl: https://github.com/AffluentMods/cinder/releases/tag/v0.2.1
+ReleaseNotesUrl: https://github.com/AffluentMods/cinder/releases/tag/v@VERSION@
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0
