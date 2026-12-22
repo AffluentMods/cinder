@@ -9,6 +9,7 @@ namespace Cinder.App.Tests;
 /// "python -c" searches the current folder first. Cinder's current folder can be the evidence
 /// folder, so a json.py planted there ran as the examiner.
 /// </summary>
+[Collection(nameof(CurrentFolderCollection))]
 public sealed class PythonLauncherTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("cinder-python").FullName;
@@ -66,3 +67,7 @@ public sealed class PythonLauncherTests : IDisposable
         File.Exists(marker).Should().BeFalse("nothing in the current folder may run");
     }
 }
+
+/// <summary>Changes the process's current folder, so it never runs beside other tests.</summary>
+[CollectionDefinition(nameof(CurrentFolderCollection), DisableParallelization = true)]
+public sealed class CurrentFolderCollection;
