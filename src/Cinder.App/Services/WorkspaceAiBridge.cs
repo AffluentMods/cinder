@@ -484,6 +484,7 @@ public sealed class WorkspaceAiBridge
                     Title = title,
                     Note = note,
                     Evidence = evidence,
+                    RowSha256 = BookmarkStore.RowSha256(payloadJson),
                 }, ct).ConfigureAwait(false);
 
                 return new CinderToolExecution(true, $"Saved bookmark #{bm.Id}: {title}", $"added bookmark #{bm.Id} \"{title}\"");

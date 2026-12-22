@@ -163,15 +163,17 @@ list shows the open case only.
             if (await store.DeleteAsync(b.CaseId, b.Id, ct))
             {
                 Bookmarks.Remove(b);
-                await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.Annotation, new
+                var recorded = await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.Annotation, new
                 {
                     Kind = "bookmark-deleted",
                     BookmarkId = b.Id,
                     b.Tool,
                     b.Title,
                     OriginalNote = b.Note,
+                    RowSha256 = BookmarkStore.RowSha256(b.RowJson),
                 }, ct);
-                StatusLine = $"Deleted bookmark #{b.Id}. The deletion is recorded in the custody log.";
+                StatusLine = $"Deleted bookmark #{b.Id}. "
+                    + (recorded ? "The deletion is recorded in the custody log." : "The deletion could NOT be recorded in the custody log.");
             }
             else
             {
