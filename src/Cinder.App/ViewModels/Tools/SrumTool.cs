@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Cinder.Core.Evidence;
 
 namespace Cinder.App.ViewModels.Tools;
 
@@ -38,15 +39,14 @@ public sealed partial class SrumTool
         var rows = new List<object>();
         var truncated = false;
         var problems = new List<string>();
-        // Work on a copy in a fresh folder so the database engine never writes beside the evidence.
-        var stagingDir = Path.Combine(Path.GetTempPath(), "cinder-srum-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(stagingDir);
-        var stagedDb = Path.Combine(stagingDir, Path.GetFileName(path));
+        var coverage = new ScanCompleteness();
+        StagedDatabase? staged = null;
         Microsoft.Database.Isam.IsamInstance? inst = null;
         try
         {
-            File.Copy(path, stagedDb, overwrite: true);
-            File.SetAttributes(stagedDb, FileAttributes.Normal);
+            // Work on a copy in a fresh folder so the database engine never writes beside the evidence.
+            staged = new StagedDatabase(path, coverage, fileName: Path.GetFileName(path));
+            var (stagingDir, stagedDb) = (staged.Folder, staged.Path);
             inst = new Microsoft.Database.Isam.IsamInstance(
                 checkpointFileDirectoryPath: stagingDir,
                 logfileDirectoryPath: stagingDir,
@@ -54,16 +54,16 @@ public sealed partial class SrumTool
                 baseName: "edb",
                 eventSource: "Cinder",
                 readOnly: true,
-                pageSize: 0);
+                pageSize: PageSize(stagedDb));
             using var session = inst.CreateSession();
             session.AttachDatabase(stagedDb);
             using var db = session.OpenDatabase(stagedDb);
 
             // The ID → name map first (SruDbIdMapTable: IdType, IdIndex, IdBlob). IdBlob is a
             // UTF-16 string for application ids and a binary SID for user ids.
-            var idMap = ReadSruDbIdMap(db, ct);
+            var idMap = ReadSruDbIdMap(db, path, coverage, ct);
 
-            truncated |= ReadTable(db, AppResourceTable, "application resource usage", rows, problems, ct, cur => new
+            truncated |= ReadTable(db, AppResourceTable, "application resource usage", path, rows, problems, coverage, ct, cur => new
             {
                 Time = TryGetFiletime(cur, "TimeStamp"),
                 Table = "app",
@@ -71,26 +71,26 @@ public sealed partial class SrumTool
                 App = ResolveId(cur, idMap, "AppId"),
                 // ForegroundCycleTime / BackgroundCycleTime are processor cycles, not a duration.
                 Value = string.Create(CultureInfo.InvariantCulture,
-                    $"foreground processor cycles {TryGetLong(cur, "ForegroundCycleTime") ?? TryGetLong(cur, "CpuForeground") ?? 0:N0} · " +
-                    $"background processor cycles {TryGetLong(cur, "BackgroundCycleTime") ?? TryGetLong(cur, "CpuBackground") ?? 0:N0} · " +
-                    $"bytes read {TryGetLong(cur, "ForegroundBytesRead") ?? 0:N0} · bytes written {TryGetLong(cur, "ForegroundBytesWritten") ?? 0:N0}"),
+                    $"foreground processor cycles {Amount(cur, "ForegroundCycleTime", "CpuForeground")} · " +
+                    $"background processor cycles {Amount(cur, "BackgroundCycleTime", "CpuBackground")} · " +
+                    $"bytes read {Amount(cur, "ForegroundBytesRead")} · bytes written {Amount(cur, "ForegroundBytesWritten")}"),
             });
-            truncated |= ReadTable(db, NetworkDataTable, "network data usage", rows, problems, ct, cur => new
+            truncated |= ReadTable(db, NetworkDataTable, "network data usage", path, rows, problems, coverage, ct, cur => new
             {
                 Time = TryGetFiletime(cur, "TimeStamp"),
                 Table = "net",
                 User = ResolveId(cur, idMap, "UserId"),
                 App = ResolveId(cur, idMap, "AppId"),
-                Value = string.Create(CultureInfo.InvariantCulture, $"sent {TryGetLong(cur, "BytesSent") ?? 0:N0} bytes · received {TryGetLong(cur, "BytesRecvd") ?? 0:N0} bytes"),
+                Value = string.Create(CultureInfo.InvariantCulture, $"bytes sent {Amount(cur, "BytesSent")} · bytes received {Amount(cur, "BytesRecvd")}"),
             });
-            truncated |= ReadTable(db, EnergyEstTable, "energy estimate", rows, problems, ct, cur => new
+            truncated |= ReadTable(db, EnergyEstTable, "energy estimate", path, rows, problems, coverage, ct, cur => new
             {
                 Time = TryGetFiletime(cur, "TimeStamp"),
                 Table = "energy",
                 User = ResolveId(cur, idMap, "UserId"),
                 App = ResolveId(cur, idMap, "AppId"),
                 Value = string.Create(CultureInfo.InvariantCulture,
-                    $"battery designed capacity {TryGetLong(cur, "DesignedCapacity") ?? 0:N0} · full charge capacity {TryGetLong(cur, "FullChargedCapacity") ?? 0:N0}"),
+                    $"battery designed capacity {Amount(cur, "DesignedCapacity")} · full charge capacity {Amount(cur, "FullChargedCapacity")}"),
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -102,14 +102,37 @@ public sealed partial class SrumTool
         }
         finally
         {
+            // The engine lets go of the copy first, so the copy can be removed.
             try { inst?.Dispose(); } catch { }
-            try { Directory.Delete(stagingDir, recursive: true); } catch { }
+            staged?.Dispose();
         }
 
         var note = problems.Count > 0
             ? $"Some tables could not be read completely: {string.Join("; ", problems)}"
             : rows.Count == 0 ? "This SRUM database has no rows in the application, network or energy tables." : null;
-        return new ParseResult(rows, truncated, null, note);
+        return new ParseResult(rows, truncated, null, note, Completeness: coverage);
+    }
+
+    /// <summary>
+    /// The page size written in the database's own header, which the engine has to be told
+    /// before it opens the file. A value of 0 in the header means the original 4 KB.
+    /// </summary>
+    internal static int PageSize(string path)
+    {
+        const uint Signature = 0x89ABCDEF;
+        using var fs = File.OpenRead(path);
+        var header = new byte[240];
+        if (fs.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) < header.Length
+            || BitConverter.ToUInt32(header, 4) != Signature)
+        {
+            throw new InvalidDataException("it is not a database of the kind Windows keeps SRUM in");
+        }
+        return BitConverter.ToInt32(header, 236) switch
+        {
+            0 => 4096,
+            var size and (2048 or 4096 or 8192 or 16384 or 32768) => size,
+            var size => throw new InvalidDataException($"its header gives a page size of {size:N0} bytes, which is not possible"),
+        };
     }
 
     /// <summary>
@@ -118,7 +141,7 @@ public sealed partial class SrumTool
     /// <paramref name="problems"/> rather than passed off as complete.
     /// </summary>
     private static bool ReadTable(Microsoft.Database.Isam.IsamDatabase db, string table, string label,
-        List<object> rows, List<string> problems, CancellationToken ct, Func<Microsoft.Database.Isam.Cursor, object> toRow)
+        string path, List<object> rows, List<string> problems, ScanCompleteness coverage, CancellationToken ct, Func<Microsoft.Database.Isam.Cursor, object> toRow)
     {
         if (!db.Exists(table))
         {
@@ -136,13 +159,16 @@ public sealed partial class SrumTool
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    return null; // one malformed record must not end the table
+                    // One malformed record must not end the table, and must not vanish either.
+                    coverage.Add(ScanGapKind.Damaged, path, $"a record of the {label} table: {ex.Message}");
+                    return null;
                 }
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             problems.Add($"{label}: {ex.Message}");
+            coverage.Add(ScanGapKind.Damaged, path, $"the {label} table could not be read to its end: {ex.Message}");
             return false;
         }
     }
@@ -157,7 +183,8 @@ public sealed partial class SrumTool
     }
 
     /// <summary>SruDbIdMapTable: maps small integer IDs to their string AppId or binary SID.</summary>
-    private static Dictionary<int, string> ReadSruDbIdMap(Microsoft.Database.Isam.IsamDatabase db, CancellationToken ct)
+    private static Dictionary<int, string> ReadSruDbIdMap(
+        Microsoft.Database.Isam.IsamDatabase db, string path, ScanCompleteness coverage, CancellationToken ct)
     {
         var map = new Dictionary<int, string>();
         if (!db.Exists("SruDbIdMapTable"))
@@ -180,63 +207,94 @@ public sealed partial class SrumTool
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // malformed row — skip
+                // The rows that point at this entry still show its number, as "id#…".
+                coverage.Add(ScanGapKind.Damaged, path, $"an entry of the table that names applications and users: {ex.Message}");
             }
         }
         return map;
     }
 
-    private static int? TryGetInt(Microsoft.Database.Isam.Cursor cur, string col)
+    /// <summary>A column's value, or null when this version of the table has no such column.</summary>
+    private static object? Value(Microsoft.Database.Isam.Cursor cur, string col)
     {
-        try
-        {
-            return cur.Record[col] switch
-            {
-                int i => i,
-                short s => s,
-                byte b => b,
-                _ => null,
-            };
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        if (!cur.TableDefinition.Columns.Contains(col))
         {
             return null;
         }
-    }
-
-    private static long? TryGetLong(Microsoft.Database.Isam.Cursor cur, string col)
-    {
         try
         {
-            return cur.Record[col] switch
-            {
-                long l => l,
-                int i => i,
-                _ => null,
-            };
+            return cur.Record[col];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return null;
+            return Unreadable;   // the rest of the row is still worth showing
         }
     }
 
-    private static string TryGetFiletime(Microsoft.Database.Isam.Cursor cur, string col)
+    /// <summary>Stands in for a value that is there and could not be read, which is not the same as one that is absent.</summary>
+    internal const string Unreadable = "unreadable";
+
+    private static int? TryGetInt(Microsoft.Database.Isam.Cursor cur, string col) =>
+        ToNumber(Value(cur, col)) is { } n and >= int.MinValue and <= int.MaxValue ? (int)n : null;
+
+    /// <summary>The first of <paramref name="columns"/> that has a value, or "not recorded": a missing amount is not zero.</summary>
+    private static string Amount(Microsoft.Database.Isam.Cursor cur, params string[] columns)
     {
-        try
+        foreach (var col in columns)
         {
-            var v = cur.Record[col];
-            if (v is DateTime dt) return dt.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture);
-            if (v is long ft && ft > 0)
+            var value = Value(cur, col);
+            if (ToNumber(value) is { } n)
             {
-                return DateTime.FromFileTimeUtc(ft).ToString("u", CultureInfo.InvariantCulture);
+                return n.ToString("N0", CultureInfo.InvariantCulture);
+            }
+            if (ReferenceEquals(value, Unreadable))
+            {
+                return Unreadable;
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        return NotRecorded;
+    }
+
+    /// <summary>What an amount reads when the database holds none.</summary>
+    internal const string NotRecorded = "not recorded";
+
+    /// <summary>
+    /// A database value as a number, whichever integer width the table uses for it. The widths
+    /// differ between Windows versions, and one that was not expected used to read as zero.
+    /// </summary>
+    internal static decimal? ToNumber(object? value) => value switch
+    {
+        long l => l,
+        int i => i,
+        uint ui => ui,
+        ulong ul => ul,
+        short s => s,
+        ushort us => us,
+        byte b => b,
+        sbyte sb => sb,
+        _ => null,
+    };
+
+    private static string TryGetFiletime(Microsoft.Database.Isam.Cursor cur, string col) => SrumTime(Value(cur, col));
+
+    /// <summary>
+    /// A SRUM time as text. The table stores UTC, and the database library hands it over with no
+    /// zone attached; converting that "to UTC" would shift it by this workstation's own offset.
+    /// </summary>
+    internal static string SrumTime(object? value)
+    {
+        if (ReferenceEquals(value, Unreadable))
         {
-            // unreadable or out-of-range value
+            return Unreadable;
         }
-        return "";
+        DateTime? utc = value switch
+        {
+            DateTime { Kind: DateTimeKind.Local } local => local.ToUniversalTime(),
+            DateTime dt => DateTime.SpecifyKind(dt, DateTimeKind.Utc),
+            long ft => Cinder.App.Services.TimelineIngester.FromFileTime(ft)?.UtcDateTime,
+            _ => null,
+        };
+        return utc?.ToString("u", CultureInfo.InvariantCulture) ?? "";
     }
 
     private static string ResolveId(Microsoft.Database.Isam.Cursor cur,

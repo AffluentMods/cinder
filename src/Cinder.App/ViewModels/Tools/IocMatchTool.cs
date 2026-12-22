@@ -156,14 +156,15 @@ public sealed partial class IocMatchTool : SidecarToolViewModel
             stats.TimelineEvents, stats.Errors, stats.DamagedChunks, stats.DamagedFilePaths);
         var capped = rows.Count >= RowBudget;
         // "Nothing matched" is only as strong as what could be read. When something could
-        // not be, the empty result says so instead of reading as a clean bill of health.
-        var incomplete = stats.Errors > 0 || stats.DamagedChunks > 0;
+        // not be, or was past a limit, the empty result says so instead of reading as a clean
+        // bill of health.
+        var incomplete = !stats.Completeness.IsComplete;
         return new ParseResult(
             [.. rows.Cast<object>()],
             Truncated: capped,
             Note: rows.Count == 0
                 ? incomplete
-                    ? $"No indicator matched in what could be read under {folder}. Part of it could not be read, so this does not show the indicators are absent."
+                    ? $"No indicator matched in what was checked under {folder}. Part of it was not read or searched, so this does not show the indicators are absent."
                     : $"No indicator matched anything under {folder}."
                 : capped ? null : $"Scanned {folder}.",
             CustodyDetail: new
@@ -180,7 +181,8 @@ public sealed partial class IocMatchTool : SidecarToolViewModel
             TruncationReason: capped
                 ? $"Showing the first {RowBudget:N0} matches. The scan stopped at that limit, so there are more matches than these. " +
                   "Use a shorter indicator list or scan one subfolder at a time. Export and bookmarks cover only the matches shown."
-                : null);
+                : null,
+            Completeness: stats.Completeness);
     }
 
     /// <summary>

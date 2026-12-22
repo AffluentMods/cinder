@@ -50,10 +50,20 @@ public static class TimelineIngester
         {
             return stats;
         }
+        await IngestFilesAsync(timeline, EvidenceFolder.Files(folder, stats.Completeness, ct), stats, progress, ct).ConfigureAwait(false);
+        return stats;
+    }
 
+    /// <summary>
+    /// The ingest itself, over files a caller has already listed, so a scan that also reads the
+    /// files in other ways walks the evidence once and counts an unread folder once.
+    /// </summary>
+    internal static async Task IngestFilesAsync(
+        SuperTimeline timeline, IEnumerable<string> files, IngestStats stats, IProgress<string>? progress, CancellationToken ct)
+    {
         await Task.Run(() =>
         {
-            foreach (var file in EvidenceFolder.Files(folder, stats.Completeness, ct))
+            foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
                 var lower = Path.GetFileName(file).ToLowerInvariant();
@@ -115,8 +125,7 @@ public static class TimelineIngester
                 }
             }
             timeline.Sort();
-        }, ct);
-        return stats;
+        }, ct).ConfigureAwait(false);
     }
 
     // ----- Per-source parsers --------------------------------------------------
@@ -142,7 +151,7 @@ public static class TimelineIngester
                 var summary = new StringBuilder($"[{rec.Channel}] {rec.Provider} EventID={rec.EventId}");
                 if (what.Length > 0)
                 {
-                    summary.Append(" — ").Append(what);
+                    summary.Append(": ").Append(what);
                 }
                 if (data.Length > 0)
                 {
@@ -613,6 +622,9 @@ public sealed class IngestStats
     /// <summary>Everything the ingest passed over: unread folders and files, damage, and limits.</summary>
     public ScanCompleteness Completeness { get; } = new();
 
+    /// <summary>Files the caller has already recorded as unread, so they are not counted a second time.</summary>
+    internal IReadOnlySet<string>? KnownUnread { get; init; }
+
     /// <summary>
     /// Records that were read but could not be put on the timeline — a message with no usable
     /// date, a visit with an impossible timestamp. They are not
@@ -640,7 +652,10 @@ public sealed class IngestStats
     {
         Errors++;
         LastError = $"{Path.GetFileName(path)}: {ex.Message}";
-        Completeness.Add(ScanGapKind.UnreadFile, path, ex.Message);
+        if (KnownUnread?.Contains(path) != true)
+        {
+            Completeness.Add(ScanGapKind.UnreadFile, path, ex.Message);
+        }
     }
 
     public override string ToString()
