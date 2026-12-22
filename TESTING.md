@@ -206,13 +206,13 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 
 | Tool | Setup | Pass criterion |
 |---|---|---|
-| **AI Copilot** | Install Ollama locally, set provider = ollama, model = llama3.2 | "Test connection" reports success; chat round-trips; API key (if used) round-trips DPAPI on Windows |
+| **Assistant** (dock) | Install Ollama locally, set provider = ollama, model = llama3.2 | "Test connection" reports success; chat round-trips; API key (if used) round-trips DPAPI on Windows |
 
 ### 3.8 Case management
 
 | Tool | Test evidence | Pass criterion |
 |---|---|---|
-| **Cases** | New + open + branch + close | All four flows work; multi-case tabs switch correctly; close-tab confirms unsaved work |
+| **Cases** | New + open + encrypted copy + close | All four flows work; multi-case tabs switch correctly; close-tab confirms unsaved work |
 | **Reports** | A case with mixed evidence | Generate PDF, DOCX, Markdown, HTML, JSON - each is structurally valid, opens in its native viewer, exhibit cards + index render |
 | **Workflows** | Any of the built-in JSON playbooks | Before the run, the table lists the paths each step reads and writes; steps run in dependency order; output goes only to the chosen folder and nothing is overwritten; the run is in the custody log |
 | **Plugins** | A signed test plugin + an unsigned one | Nothing loads until plugins are switched on; each file is listed with its SHA-256 and signer and loads only after that hash is approved; a file changed after approval, or a dependency that is not approved, is refused; `.cinder-trusted` and `.cinder-plugins.sha256` files in the folder have no effect |

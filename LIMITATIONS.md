@@ -50,7 +50,7 @@ can link to it.
 
 - **Where:** [`Cinder.Search`](src/Cinder.Search/)
 - **State:** Cinder uses Lucene.NET 4.8.0-beta instead of Tantivy. Per `docs/plan.md` §13.3,
-  the choice was open; this session locked it to Lucene.NET because Tantivy would have required:
+  the choice was open; it was settled on Lucene.NET because Tantivy would have required:
   - A separate Rust crate authored from scratch
   - cdylib builds for win-x64 and linux-x64 shipped as NuGet runtime assets
   - A `cbindgen`-generated C header and matching C# P/Invoke layer
@@ -167,7 +167,17 @@ fixture-vs-reference diff is in CI.
 Things the review found and did not fix, or fixed without being able to exercise them on the
 real thing:
 
-- **`$LogFile`.** The corrected restart-area layout is tested against a synthetic log built
+- **Limits you can meet.** The carver stops at 10,000 results and cannot continue a stopped run.
+  File slack is not carved, and neither is the free space of ext volumes that use `meta_bg` or
+  `bigalloc`. The `$LogFile` tool works out record numbers for MFT records of 1,024 bytes, the
+  usual size. A regular expression in the hex search matches at most 64 KiB. Timesketch exports carry
+  microseconds, not the full 100 ns.
+- **What the search index leaves out.** Archives are not unpacked. Files over 2 GB are indexed by
+  name only. From a document, the first 2,000,000 characters are indexed, and documents are read
+  up to 50 MB; from any other file, 32 million characters.
+- **Native libraries on Windows.** The single-file programs unpack their native libraries to the
+  user's temporary folder when they start. See [SECURITY.md](SECURITY.md).
+- **`$LogFile`.** Version 2.0 logs are tested on synthetic logs only. The corrected restart-area layout is tested against a synthetic log built
   from the documented format, not against a real `$LogFile`.
 - **Carver.** Format probes (including the GIF block walk and the PDF `%%EOF` chain) were
   written from specifications and tested on synthetic objects, not on a corpus of real files.

@@ -1,7 +1,6 @@
 # Transferring the Cinder dev environment to another PC
 
-**Everything the project needs is on GitHub** (main + all tags, all
-history rewritten to strip AI co-author trailers). This file catalogues
+**Everything the project needs is on GitHub** (main + all tags). This file catalogues
 the small handful of things that live **outside** the repo and need
 manual attention on the new machine.
 
@@ -37,11 +36,12 @@ git lfs version
 
 ## 2. Set your git identity (2 min)
 
-Same identity as this box, so commits attribute correctly:
+Same identity as the old machine, so commits attribute correctly. Read it there with
+`git config user.name` and `git config user.email`, then:
 
 ```powershell
-git config --global user.name  "affluent"
-git config --global user.email "affluentzombie@gmail.com"
+git config --global user.name  "<name from the old machine>"
+git config --global user.email "<address from the old machine>"
 git config --global init.defaultBranch main
 ```
 

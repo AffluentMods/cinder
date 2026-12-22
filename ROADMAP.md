@@ -41,7 +41,8 @@ Project skeleton, design system, custody log, hash service, plumbing.
 
 Shipped as **v0.1.0** (May 2026).
 
-- ✅ Memory-mapped `IHexBuffer`; opens 100 GB images instantly.
+- ✅ Paged `IHexBuffer`: reads only what is shown, so a 100 GB image opens
+  at once.
 - ✅ `HexViewer` Avalonia control implementing `ILogicalScrollable`, cached
   brushes, ArrayPool row buffers, pixel-precise scrolling, UTF-16 column
   filtered to printable glyphs.
@@ -66,9 +67,9 @@ Not in the original plan; landed alongside Phase 1.
   stored at `%LOCALAPPDATA%\Cinder\recents.json`.
 - ✅ **Friendly empty states** - Hex / Gallery / Strings / Documents all
   show a centered "what this is + pick file" widget when nothing's loaded.
-- ✅ **PythonBootstrap** - auto-creates a per-user venv at
-  `%LOCALAPPDATA%\Cinder\venv` and pip-installs forensic dependencies
-  on first run.
+- ✅ **Your own Python** - the two tools that need it (Memory, PST / OST
+  mail) use `%LOCALAPPDATA%\Cinder\venv` if you made one, otherwise the
+  `python` on PATH. Cinder installs nothing.
 - ✅ **Strings tool live-filter + container-format detection** - type to
   filter, "Hide gibberish" toggle suppresses compressed-byte coincidence,
   HEADS-UP banner explains when the file is a ZIP/gzip/PDF/etc.
@@ -84,8 +85,8 @@ Not in the original plan; landed alongside Phase 1.
 
 ## Phase 2: Imaging & verification 🟡
 
-UI surfaces exist for every tool. Image acquisition / mounting / shadow
-copies are placeholders until the platform-specific drivers ship.
+Everything here works without a driver except the write-blockers. None of it
+has been run against a real drive yet (see LIMITATIONS.md).
 
 - ✅ Disk imager (raw, E01, AFF4, VHD, VHDX) - `InProcessImager`: file /
   block device / E01 / AFF4 → any of the five, all in-process. E01 via
@@ -95,23 +96,24 @@ copies are placeholders until the platform-specific drivers ship.
   companion, custody entry. Needs Administrator / root for devices.
 - ✅ Image verify - in-process: E01 and AFF4 against recorded digests, raw
   against a companion digest or SHA256SUMS; verified / failed / unverifiable.
-- 🟡 Mount image - VHD/VHDX/ISO via PowerShell `Mount-DiskImage` on Windows
-  works; E01 mount requires Arsenal Image Mounter (free, external).
+- 🟡 Mount image - VHD/VHDX/ISO via PowerShell `Mount-DiskImage` on Windows,
+  raw images of one file system on Linux. E01 and AFF4 are not mounted.
 - ✅ Convert format - raw / E01 / AFF4 / VHD / VHDX in any direction; output
   re-read and checked after writing, container sources checked against
   their recorded hash.
 - 🟡 Write-blocker (Windows) - placeholder, real version blocked on a
   signed kernel driver in `drivers/cinder-wb-windows`.
-- 🟡 Write-blocker (Linux) - `blockdev --setro` wrapper, works.
+- 🟡 Write-blocker (Linux) - `blockdev --setro` wrapper; no screen or command
+  uses it yet.
 
 ## Phase 3: Filesystem & carving ✅
 
 - ✅ Filesystem browser - NTFS / FAT / ext2/3/4 / ISO9660 / VHD / VHDX
   in-process via DiscUtils. Whole-disk images route through VolumeManager
   to enumerate per-partition filesystems. APFS / HFS+ / Btrfs / XFS still
-  need pytsk3 sidecar (tracked).
+  are not read (tracked).
 - ✅ File carver - header+footer scan via `Cinder.Carving.FileCarver`
-  with 30+ default signatures.
+  with 30+ default signatures, over a whole image or its free space only.
 - ✅ Deleted-file recovery (NTFS) - $MFT walk of not-in-use records
   surfaces name, size, MAC/creation times, MFT index and sequence as
   `IsDeleted` rows. Names and timestamps only; contents via the carver.
@@ -227,13 +229,12 @@ libraries do the heavy lifting in-process.
   scans target files via a single Aho-Corasick automaton built across
   every rule. Per-rule hit summary + per-pattern offset list. Regex
   patterns and full libyara feature parity remain 🟡.
-- 🟡 VirusTotal hash-only lookup - UI shell.
+- ✅ VirusTotal hash-only lookup, with your own API key.
 
 ## Phase 7: Memory forensics 🟡
 
 - ✅ Volatility 3 wrapper - `Cinder.App.Services.Vol3Runner` shells to
-  `python -m volatility3 -f <image> -r json <plugin>` and parses the
-  JSON renderer output. Ships pstree, psscan, netscan, dlllist,
+  your Python's `volatility3.cli` and parses the JSON renderer output. Ships pstree, psscan, netscan, dlllist,
   malfind, hashdump, lsadump. MemoryTool routes `.dmp` / `.raw` /
   `.lime` through it; missing vol3 surfaces a clear install hint.
 - ⬜ RAM capture (signed driver Windows / LiME Linux) - needs signed kernel
@@ -253,18 +254,22 @@ libraries do the heavy lifting in-process.
   with digests and verdict, mounts, data and report exports, manual
   hashes. Tamper-evident, not tamper-proof - see SECURITY.md.
 - ✅ Export - CSV / JSON from every artifact grid and from Strings.
-- ✅ Case create / open / branch - working.
+- ✅ Case create / open, encrypted copies, and Cinder Reader to open them
+  read-only.
 - ✅ Workflows - JSON DAG loader + topological executor. Built-in
   handlers: `open-image`, `hash`, `registry`, `fs-enumerate`, `carve`,
   `report`, `index`. Outputs land in a results pane row-by-row;
   `ai-summary` step degrades gracefully when no AI provider is set.
-- 🟡 Plugins (C# SDK + Python scripting host) - UI shell with trust gate.
+- 🟡 Plugins (C# SDK) - load behind a per-file trust gate, in-process. The
+  Python scripting host has no screen yet.
 
-## Phase 9: AI copilot ⬜
+## Phase 9: AI assistant ✅
 
-- 🟡 BYOM provider selection (Ollama / LM Studio / OpenAI-compatible) -
-  UI shell.
-- ⬜ Structured artifact prompts.
+- ✅ Your own model - Ollama, LM Studio, Anthropic, OpenAI, OpenRouter,
+  Mistral or any OpenAI-compatible server. Off by default.
+- ✅ A dock beside the work that reads the case through named tools.
+- ✅ The same tools over MCP, from the app or `cinder-cli mcp`.
+- ✅ Timeline anomalies found by statistics, without a model.
 
 ## Phase 10: Network, mobile, cloud 🟡 (most)
 

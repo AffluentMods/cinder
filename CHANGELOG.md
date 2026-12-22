@@ -7,6 +7,126 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+The largest release so far. Nothing in it has been run against a real drive or a real
+suspect's computer yet: see [LIMITATIONS.md](LIMITATIONS.md) before you rely on it.
+
+### Before you update
+
+- **Search indexes have to be built again.** An index made by an older version is refused with a
+  message that says so.
+- **Case files are brought up to date when they are opened.** Do not go back to an older version
+  with them: it cannot check the new custody entries and would call the log broken.
+- **The Windows download is now `cinder-windows-x64.zip`**, with the app, `cinder-cli.exe` and
+  `CinderReader.exe` in it.
+- **Linux: if you ran the `setcap` command an earlier README gave, undo it.** It let every user
+  of the computer read and write its disks through Cinder:
+  `sudo setcap -r "$(readlink -f "$(command -v cinder)")"`. Use `sudo cinder` instead.
+- **The Linux app of earlier releases stopped at startup** on a mismatched graphics library. This
+  one starts, and the build now checks that it does.
+
+### Second full review: evidence and custody
+
+- Checking a custody log never changes the file it checks.
+- Missing signatures and logs with their end cut off are noticed: "Compare with a signature…" in
+  the Custody tool, `cinder-cli custody verify --attestation` on the command line.
+- New custody entries also cover the id of their case, so an entry cannot be moved to another.
+  A case file holds exactly one case.
+- Every run, export and VirusTotal lookup is in the custody log, and results stay with the case
+  they were made for when you switch cases.
+- Reports show evidence text exactly as it is, in PDF, Word, HTML and Markdown. They say what was
+  not covered and can include the chain of custody. The text is saved in the case.
+- An export fails if the case cannot be read, and the SHA-256 of each report is logged.
+- Fixed: two PDF reports written at the same moment could leave one of them without searchable
+  text for its bold words.
+- **Encrypted copies of a case**, protected by a passphrase, from the app or with
+  `cinder-cli case pack` and `unpack`.
+- **Cinder Reader** opens a case or an encrypted copy read-only and checks its custody log. It is
+  in every download.
+- `cinder-cli report build` writes the same report as the app; `custody verify` checks signatures.
+- Fixed: "database is locked" when bookmarking; "Copy of a case" writing to the original;
+  indicator lists with several values on a line keeping only the first.
+
+### Imaging
+
+- An image is never written over its source, or onto the drive being imaged.
+- A source that ends early is never called complete. Unfinished E01 and AFF4 images open.
+- E01 over 2 TiB and past segment `.EZZ`; every checksum is checked, and a damaged table is
+  replaced by its second copy. Unreadable areas in AFF4 are reported.
+- Ex01, L01, VMDK, QCOW and VDI are refused by name instead of being read as raw bytes. Split raw
+  images are joined.
+- Added: a list of drives with model and serial, a read-back of the finished image, an adjustable
+  limit for failing drives, continuing an unfinished raw image, and `cinder-cli image`,
+  `image verify`, `image convert` and `image list`.
+- Hashing and E01 compression use several cores.
+- Mounting detaches only what Cinder attached. Linux snapshots show their times.
+
+### Filesystem, carving, hex and search
+
+- The Filesystem tool lists hidden and system files, alternate data streams and deleted files with
+  the folder they were in, takes times from the file's own record, and names folders it could not
+  read. Name and path come first in the table.
+- Every tool that takes a disk image reads the disk in it, whatever the format.
+- Filesystem, USN journal and `$LogFile` show their results in pages instead of stopping at a
+  limit. `$LogFile` 2.0, wrapped and damaged logs are read; the USN journal is read on past damage.
+- The carver can search free space only, knows more formats, and no longer runs a damaged PNG or
+  ZIP into the file after it. A stopped run is recorded as stopped.
+- Hex search finds matches across block boundaries. A copy is whole or refused. A file that
+  disappears no longer closes the program.
+- Search finds words as you type them, needs every word, and shows the text around each hit.
+  Lucene syntax is an option. Hidden files, whole texts and UTF-16 are indexed.
+- Hash-set import finds columns by name and refuses a database that is not a hash set.
+
+### Artifacts
+
+- Registry: `.LOG1` and `.LOG2` are applied to a private copy, with a warning when missing.
+- Event Log: shows the event data and counts damaged records.
+- SRUM opens again, and its times are no longer shifted.
+- Email: sent and received times are apart; unreadable PST messages are counted.
+- Linux: rotated and `.gz` logs, and fish history.
+- Android `.ab` backups open when compressed, and a broken-off file says so.
+- Strings: the first character of UTF-16 text is kept, and "Hide gibberish" never hides something
+  you searched for.
+- Documents: text in the right order, cells kept apart.
+- Communication graph and Map: quoted names, and nothing counted twice.
+- YARA-lite: global and private rules, and a list of the includes it did not load.
+- Folder scans include hidden files, never follow links out of the folder, and name what they
+  could not read. A value that is not known is shown as unknown, not as 0.
+
+### Assistant and MCP
+
+- The assistant is a dock beside your work, for Ollama, LM Studio, Anthropic, OpenAI, OpenRouter,
+  Mistral or any OpenAI-compatible server. It is off until you choose one.
+- It reads the workspace through named tools, and asks before one changes anything.
+- The same tools are available to other programs over MCP: in Settings, or `cinder-cli mcp`.
+- `find_timeline_anomalies` points out unusual stretches of a timeline by statistics.
+
+### Workflows, plugins and command line
+
+- A workflow shows the paths it reads and writes before it runs, reads only the folder you chose,
+  never overwrites a file, and is in the custody log.
+- Native libraries of plugins are loaded from a private copy that was checked.
+- `cinder-cli` takes options in any order, and exits with 64 when the command line is wrong.
+
+### Interface
+
+- The rail is in smaller groups, and tools can be pinned. Tables have a button to choose columns.
+- Toolbars, contrast and names for screen readers were gone through on every screen.
+- Linux: text boxes, lists and menus use the same font as the rest of the window.
+
+### Security
+
+- Python started by Cinder no longer loads modules from the evidence folder.
+- Pictures over 210 million pixels are not decoded.
+- Every release file has signed build provenance (`gh attestation verify`), the licences of all
+  libraries are in the download (THIRD-PARTY-NOTICES.md), and dependencies were updated.
+
+### Removed
+
+- Code nothing used: the Zeek importer, the pytsk wrapper, the old YARA stub and the activity
+  rollup.
+
 ### Design pass: no more empty screens
 
 - **Task pages.** Disk imager, Convert format, Image verify, Mount image and
@@ -976,5 +1096,6 @@ open-source signing program is in flight; future releases will be signed under
 that program. Verify SHA-256 hashes against `SHA256SUMS.txt` in the release
 assets.
 
-[Unreleased]: https://github.com/AffluentMods/cinder/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/AffluentMods/cinder/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/AffluentMods/cinder/compare/v0.2.2...v0.3.0
 [0.1.0]: https://github.com/AffluentMods/cinder/releases/tag/v0.1.0
