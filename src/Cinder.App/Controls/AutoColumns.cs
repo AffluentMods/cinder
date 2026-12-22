@@ -9,7 +9,7 @@ using Avalonia.Data;
 namespace Cinder.App.Controls;
 
 /// <summary>
-/// <c>c:AutoColumns.FromFirstItem="True"</c> on a <see cref="DataGrid"/>: builds its columns from
+/// <c>c:AutoColumns.FromFirstItem="True"</c> on a <c>DataGrid</c>: builds its columns from
 /// the runtime type of the first row, and rebuilds them when that type changes.
 ///
 /// <para>Why this exists: the parser tools emit anonymous objects into an

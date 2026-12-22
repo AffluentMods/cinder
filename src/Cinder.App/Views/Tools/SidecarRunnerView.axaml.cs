@@ -16,7 +16,7 @@ public partial class SidecarRunnerView : UserControl
         {
             // No drop while a read is in progress: it would replace the run the examiner is waiting on.
             var busy = DataContext is SidecarToolViewModel { IsLoading: true };
-            e.DragEffects = !busy && e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.DragEffects = !busy && e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         });
         AddHandler(DragDrop.DropEvent, OnDrop);
@@ -75,7 +75,7 @@ public partial class SidecarRunnerView : UserControl
         if (DataContext is not SidecarToolViewModel vm) return;
         // A dropped folder arrives here the same way a file does; the view-model says so if this
         // tool cannot read the kind of thing that was dropped.
-        await LoadAsync(vm, e.Data.GetFiles()?.FirstOrDefault()?.TryGetLocalPath());
+        await LoadAsync(vm, e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath());
     }
 #pragma warning restore IDE1006
 }
