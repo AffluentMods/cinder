@@ -16,8 +16,6 @@ from hive_builder import DEFAULT_TIME, Key, build, filetime
 
 from windows import win_worker as ww
 
-pytest.importorskip("regipy")
-
 WHEN = DEFAULT_TIME.isoformat()
 
 
@@ -57,7 +55,7 @@ def test_a_hive_without_the_key_is_empty_and_a_broken_hive_is_an_error(hive, tmp
     assert ww.registry_usb({"system_hive": hive(Key({"ControlSet001": Key()}))})["entries"] == []
     broken = tmp_path / "broken"
     broken.write_bytes(b"not a hive" * 1000)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="not a readable registry hive"):
         ww.registry_usb({"system_hive": str(broken)})
 
 

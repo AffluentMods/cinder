@@ -138,7 +138,7 @@ def _windows_device_length(fd: int) -> int | None:
         import ctypes
         import msvcrt
 
-        handle = msvcrt.get_osfhandle(fd)
+        handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined, unused-ignore]
         length = ctypes.c_longlong(0)
         returned = ctypes.c_ulong(0)
         ioctl_disk_get_length_info = 0x0007405C

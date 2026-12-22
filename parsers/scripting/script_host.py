@@ -118,7 +118,7 @@ def eval_script(params: Any) -> dict[str, Any]:
 def invoke(params: Any) -> dict[str, Any]:
     name = (params or {}).get("name")
     args = (params or {}).get("args", [])
-    fn = _globals.get(name)
+    fn = _globals.get(str(name))
     if not callable(fn):
         return {"error": f"No callable named '{name}' in scripting context"}
     try:

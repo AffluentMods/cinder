@@ -197,7 +197,7 @@ def _row_from_node(columns: Any, values: Any) -> dict[str, Any]:
 # -------------------- shaping --------------------
 
 def _shape_pstree(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out = []
+    out: list[dict[str, Any]] = []
     for r in rows:
         out.append({
             "pid": _int(r.get("PID")),

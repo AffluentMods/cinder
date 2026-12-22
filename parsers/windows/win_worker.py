@@ -58,12 +58,23 @@ def _utc_iso(ts) -> str | None:
 
 # -------------------- Registry (regipy) --------------------
 
-def _open_hive(path: str):
+def _open_hive(path: str) -> Any:
     try:
         from regipy.registry import RegistryHive  # type: ignore[import-not-found]
     except Exception as ex:
         raise RuntimeError("regipy is not installed (pip install regipy)") from ex
-    return RegistryHive(path)
+    try:
+        return RegistryHive(path)
+    except OSError:
+        raise
+    except Exception as ex:
+        # regipy lets the failure of its binary parser through, often with an empty message.
+        raise ValueError(f"not a readable registry hive: {path} ({type(ex).__name__})") from ex
+
+
+def _rows(plugin: Any) -> list[dict[str, Any]]:
+    """What a regipy plugin found. Some also put a bare key object in the list: not a row."""
+    return [r for r in plugin.entries or [] if isinstance(r, dict)]
 
 
 @sidecar.method("registry_userassist")
@@ -73,7 +84,7 @@ def registry_userassist(params: Any) -> dict[str, Any]:
     plugin = UserAssistPlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
+    for r in _rows(plugin):
         # regipy's own field names. A field it does not give is null, never 0. An entry that
         # was never run has a zero FILETIME, which regipy turns into the year 1601.
         last = r.get("timestamp")
@@ -94,7 +105,7 @@ def registry_shimcache(params: Any) -> dict[str, Any]:
     plugin = ShimCachePlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
+    for r in _rows(plugin):
         out.append({
             "path": r.get("path", ""),
             "modified": _utc_iso(r.get("last_mod_date") or r.get("last_mod_time")),
@@ -112,9 +123,7 @@ def registry_amcache(params: Any) -> dict[str, Any]:
     plugin = AmCachePlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
-        if not isinstance(r, dict):
-            continue  # regipy also lists the parent key object itself
+    for r in _rows(plugin):
         out.append({
             "path": r.get("full_path") or r.get("lower_case_long_path") or "",
             "sha1": r.get("sha1"),
@@ -420,6 +429,13 @@ def lnk(params: Any) -> dict[str, Any]:
 _evtx_cache: tuple[str, list[dict[str, Any]], int] | None = None
 
 
+def _attribute(parent: Any, tag: str, name: str) -> str:
+    """An attribute of a child element, or "" when either is missing: a record without a
+    provider is still a record."""
+    child = parent.find(tag) if parent is not None else None
+    return child.get(name, "") if child is not None else ""
+
+
 def _load_evtx(path: str) -> tuple[list[dict[str, Any]], int]:
     global _evtx_cache
     if _evtx_cache is not None and _evtx_cache[0] == path:
@@ -443,10 +459,10 @@ def _load_evtx(path: str) -> tuple[list[dict[str, Any]], int]:
                 root = ET.fromstring(xml)
                 sys_el = root.find(f"{ns}System")
                 event_id = int((sys_el.findtext(f"{ns}EventID") or 0) if sys_el is not None else 0)
-                provider = sys_el.find(f"{ns}Provider").get("Name", "") if sys_el is not None else ""
+                provider = _attribute(sys_el, f"{ns}Provider", "Name")
                 channel = sys_el.findtext(f"{ns}Channel", "") if sys_el is not None else ""
                 computer = sys_el.findtext(f"{ns}Computer", "") if sys_el is not None else ""
-                ts_str = sys_el.find(f"{ns}TimeCreated").get("SystemTime", "") if sys_el is not None else ""
+                ts_str = _attribute(sys_el, f"{ns}TimeCreated", "SystemTime")
                 level = sys_el.findtext(f"{ns}Level", "") if sys_el is not None else ""
                 summary_parts = []
                 edata = root.find(f"{ns}EventData")

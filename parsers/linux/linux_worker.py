@@ -487,7 +487,7 @@ def auth_log(params: Any) -> dict[str, Any]:
     if any(s is not None for s in stamps):
         reference = _reference_time(params, resolved)
         years = _infer_years(stamps, reference)
-        for row, stamp, year in zip(rows, stamps, years):
+        for row, stamp, year in zip(rows, stamps, years, strict=True):
             if stamp is None or year is None:
                 continue
             moment = _stamp_in_year(year, stamp)
