@@ -41,8 +41,10 @@ suspicious files — no code is executed.
    Ctrl+Shift+B shows or hides the Inspector.
 4. Press Ctrl+F to search for text, UTF-16 text, a byte pattern (`50 4B 03 04`) or a
    regular expression. Enter runs the search; F3 and Shift+F3 step through the hits.
+   A regular expression sees each byte as one character; matches longer than 64 KiB may
+   be cut short.
 5. Press Ctrl+G to jump to an offset (hex with 0x, or decimal).
-6. Click and drag to select a range. Ctrl+C copies the selection as hex.
+6. Click and drag to select a range. Ctrl+C copies the selection as hex, up to 8 MiB.
 7. Ctrl+D bookmarks the caret position so you can jump back to it.
 
 ## Tip

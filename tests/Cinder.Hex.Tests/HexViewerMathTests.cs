@@ -233,7 +233,7 @@ public sealed class HexViewerMathTests
         File.WriteAllBytes(path, bytes);
         try
         {
-            using var mapped = new MmapHexBuffer(path);
+            using var mapped = new FileHexBuffer(path);
             mapped.Read(-1, dest).Should().Be(0);
             mapped.Read(long.MinValue, dest).Should().Be(0);
             mapped.Read(2, dest).Should().Be(2);
@@ -244,4 +244,51 @@ public sealed class HexViewerMathTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void A_file_cut_short_after_it_was_opened_gives_fewer_bytes_and_no_crash()
+    {
+        // Windows does not let anybody shorten a file that is open for reading here; Linux and
+        // macOS do. Memory-mapped, as it used to be, this read ended the process.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var path = Path.Combine(Path.GetTempPath(), "cinder-hex-" + Guid.NewGuid().ToString("N") + ".bin");
+        File.WriteAllBytes(path, new byte[1 << 20]);
+        try
+        {
+            using var buffer = new FileHexBuffer(path);
+            using (var other = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            {
+                other.SetLength(4096);
+            }
+            buffer.Read(500_000, new byte[100]).Should().Be(0);
+            ((Action)(() => buffer.ReadExactly(4000, new byte[200]))).Should().Throw<IOException>().WithMessage("*0x1000*");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData('A', true)]
+    [InlineData(' ', true)]
+    [InlineData('\u0416', true)]      // Cyrillic
+    [InlineData('\u03A9', true)]      // Greek
+    [InlineData('\u0634', true)]      // Arabic
+    [InlineData('\u05D0', true)]      // Hebrew
+    [InlineData('\u4E2D', true)]      // Chinese
+    [InlineData('\u3042', true)]      // Japanese
+    [InlineData('\uD55C', true)]      // Korean
+    [InlineData('\u20AC', true)]      // euro sign
+    [InlineData('\u0000', false)]
+    [InlineData('\u0009', false)]
+    [InlineData('\u0301', false)]     // combining accent
+    [InlineData('\uD83D', false)]     // half a surrogate pair
+    [InlineData('\uE000', false)]     // private use
+    [InlineData('\uFFFF', false)]
+    public void Utf16_text_of_every_script_is_shown(char c, bool shown) =>
+        HexViewer.IsUsefulUtf16Char(c).Should().Be(shown);
 }
