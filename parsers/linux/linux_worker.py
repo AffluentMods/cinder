@@ -909,7 +909,7 @@ def systemd_units(params: Any) -> dict[str, Any]:
         target: str | None = None
         try:
             if path.is_symlink():
-                target = str(path.readlink())
+                target = path.readlink().as_posix()  # a Linux path, whatever this computer runs
         except OSError:
             pass
         wanted = links.get(name, [])
