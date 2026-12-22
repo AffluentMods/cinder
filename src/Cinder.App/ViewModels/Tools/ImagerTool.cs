@@ -138,6 +138,7 @@ public sealed partial class ImagerTool
         // The fields can be edited while the job runs; the result and the custody entry are about these.
         var (source, output, fmt) = (Source, Output, ToolImaging.FormatOf(Format));
         var resume = mode == Continue;
+        var started = DateTime.UtcNow;
         (ProgressText, ProgressPercent, ProgressUnknown) = (null, 0, true);
         try
         {
@@ -190,10 +191,10 @@ public sealed partial class ImagerTool
                 ElapsedSeconds = result.Elapsed.TotalSeconds,
             }, CancellationToken.None);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             StatusLine = ImagingText.Stopped(output, HowToContinue);
-            if (File.Exists(output + InProcessImager.PartialSuffix))
+            if (ImagingText.LeftUnfinishedImage(ex, output, started))
             {
                 await LogUnfinishedAsync("Stopped by the examiner.");
             }
@@ -201,7 +202,7 @@ public sealed partial class ImagerTool
         catch (Exception ex)
         {
             StatusLine = ImagingText.Failure(ex, output, "tick \"Replace an existing image\"", HowToContinue);
-            if (ImagingText.LeftUnfinishedImage(ex, output))
+            if (ImagingText.LeftUnfinishedImage(ex, output, started))
             {
                 await LogUnfinishedAsync(ex.Message);
             }

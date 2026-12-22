@@ -172,6 +172,21 @@ public sealed class AcquireToolTests : IDisposable
             .Which.DetailsJson.Should().Contain("\"Continued\":true");
     }
 
+    [Fact]
+    public async Task The_remains_of_an_earlier_run_are_not_logged_as_the_work_of_this_one()
+    {
+        var c = await CaseAsync("remains");
+        ActiveCaseContext.Set(c.Session);
+        File.WriteAllText(At("image.dd.partial"), "from last week");
+        File.SetLastWriteTimeUtc(At("image.dd.partial"), DateTime.UtcNow.AddDays(-7));
+
+        var tool = new ImagerTool { Source = At("missing.dd"), Output = At("image.dd") };
+        await tool.StartCommand.ExecuteAsync(null);
+
+        tool.StatusLine.Should().StartWith("Failed:").And.Contain("There is an unfinished image");
+        (await EntriesAsync(c)).Should().NotContain(e => e.Action == CustodyAction.EvidenceImaged);
+    }
+
     // ---- verify ------------------------------------------------------------------------------------
 
     [Fact]

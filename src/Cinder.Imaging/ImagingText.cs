@@ -180,18 +180,29 @@ public static class ImagingText
                 return $"Access denied: {ex.Message} Imaging a disk needs Cinder to be started as Administrator (Windows) or root (Linux).";
             default:
                 return $"Failed: {ex.Message}{Environment.NewLine}" + (File.Exists(output + InProcessImager.PartialSuffix)
-                    ? $"What was written so far is at {output}{InProcessImager.PartialSuffix} and is not a complete image." + Continue(output, howToContinue)
+                    ? $"There is an unfinished image at {output}{InProcessImager.PartialSuffix}. Do not treat it as a full image." + Continue(output, howToContinue)
                     : "No image was made.");
         }
     }
 
     /// <summary>
     /// True when this failure left a new or longer unfinished image behind, which belongs in the
-    /// custody log. A job that was refused left nothing.
+    /// custody log. A job that never got as far as writing did not, even when the remains of an
+    /// earlier one are at the same place.
     /// </summary>
-    public static bool LeftUnfinishedImage(Exception ex, string output) =>
-        ex is not (OutputExistsException or OutputIsSourceException or CannotResumeException or ArgumentException or NotSupportedException)
-        && File.Exists(output + InProcessImager.PartialSuffix);
+    /// <param name="ex">How the job ended.</param>
+    /// <param name="output">Where the image was to go.</param>
+    /// <param name="startedUtc">When this job started.</param>
+    public static bool LeftUnfinishedImage(Exception ex, string output, DateTime startedUtc)
+    {
+        if (ex is OutputExistsException or OutputIsSourceException or CannotResumeException or ArgumentException or NotSupportedException)
+        {
+            return false;   // refused before anything was written
+        }
+        var partial = new FileInfo(output + InProcessImager.PartialSuffix);
+        // Some file systems keep times to two seconds only.
+        return partial.Exists && partial.LastWriteTimeUtc >= startedUtc.AddSeconds(-2);
+    }
 
     /// <summary>What a cancelled job left behind.</summary>
     public static string Stopped(string output, string howToContinue) =>

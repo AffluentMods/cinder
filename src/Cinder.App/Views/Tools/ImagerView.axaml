@@ -56,12 +56,14 @@
                                AutomationProperties.Name="Unreadable megabytes in a row before giving up"
                                ToolTip.Tip="A drive that stopped answering is not filled up with zeros. Raise this for a drive with a large dead area. 0 never gives up." />
             </StackPanel>
-            <CheckBox IsChecked="{Binding VerifyAfter}" Content="Read the image back afterwards and check it"
-                      ToolTip.Tip="Takes about as long again as imaging. Without it, use Image verify later." />
-            <CheckBox IsChecked="{Binding KeepWhenStopped}" Content="Keep what was read when I stop"
-                      ToolTip.Tip="The unfinished image keeps the ending .partial. A raw image can be continued later; the other formats cannot." />
-            <CheckBox IsChecked="{Binding Overwrite}" Content="Replace an existing image at this path"
-                      ToolTip.Tip="Off by default. Without it, imaging refuses to start if a file is already there, including what is left of an earlier failed run." />
+            <StackPanel Spacing="2">
+                <CheckBox IsChecked="{Binding VerifyAfter}" Content="Read the image back afterwards and check it"
+                          ToolTip.Tip="Takes about as long again as imaging. Without it, use Image verify later." />
+                <CheckBox IsChecked="{Binding KeepWhenStopped}" Content="Keep what was read when I stop"
+                          ToolTip.Tip="The unfinished image keeps the ending .partial. A raw image can be continued later; the other formats cannot." />
+                <CheckBox IsChecked="{Binding Overwrite}" Content="Replace an existing image at this path"
+                          ToolTip.Tip="Off by default. Without it, imaging refuses to start if a file is already there, including what is left of an earlier failed run." />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                 <Button Classes="accent" Height="30" Padding="14,0" Command="{Binding StartCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
