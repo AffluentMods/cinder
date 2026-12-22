@@ -18,7 +18,7 @@
                                 ToolTip.Tip="Replace the editor contents with a .yar file" />
                     </Grid>
                 </Border>
-                <TextBox Text="{Binding Rules}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap"
+                <TextBox AutomationProperties.Name="YARA rules" Text="{Binding Rules}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap"
                          FontFamily="{DynamicResource CinderFontFamilyMono}" FontSize="12.5"
                          VerticalContentAlignment="Top" Padding="14,10" BorderThickness="0" CornerRadius="0"
                          Background="{DynamicResource CinderBackground0Brush}"

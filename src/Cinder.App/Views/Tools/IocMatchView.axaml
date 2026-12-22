@@ -43,9 +43,8 @@
                             ToolTip.Tip="Stop the scan. Matches found so far are not shown, because the scan did not finish." />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                            IsVisible="{Binding Rows.Count}">
-                    <Border Classes="field" Width="220" Height="28" Padding="9,0,8,0">
+                    <Border Grid.Column="1" Classes="field" MaxWidth="220" Height="28" Padding="9,0,8,0" Margin="8,0,6,0"
+                            VerticalAlignment="Center" IsVisible="{Binding Rows.Count}">
                         <Grid ColumnDefinitions="Auto,*">
                             <c:CinderIcon Data="{x:Static c:Icons.Filter}" Width="14" Height="14"
                                           Foreground="{DynamicResource CinderForegroundDisabledBrush}" />
@@ -54,6 +53,8 @@
                                      ToolTip.Tip="Shows matches with this text in any column. Export writes the matches the filter shows." />
                         </Grid>
                     </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                            IsVisible="{Binding Rows.Count}">
                     <Button Classes="tb" ToolTip.Tip="Keep the selected match as a finding in the open case. Reports turns bookmarks into exhibits.">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <c:CinderIcon Data="{x:Static c:Icons.Bookmark}" Width="14" Height="14" />

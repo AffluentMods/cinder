@@ -22,14 +22,19 @@
                             <c:CinderIcon Data="{x:Static c:Icons.Doc}" Width="13" Height="13"
                                           Foreground="{DynamicResource CinderForegroundMutedBrush}" />
                             <TextBlock Text="{Binding EvidenceName}" Classes="mono" FontSize="12" VerticalAlignment="Center"
-                                       MaxWidth="280" TextTrimming="CharacterEllipsis" />
+                                       TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Border>
                     <!-- A tool that reads only files gets one "Change…"; one that also reads folders gets both. -->
-                    <Button Classes="tb" Content="Change…" Click="OnPickFileClick"
+                    <Button Classes="tb" Click="OnPickFileClick"
                             IsEnabled="{Binding !IsLoading}" IsVisible="{Binding !AcceptsFolder}"
-                            ToolTip.Tip="Read a different file" />
-                    <Button Classes="tb" Content="Pick file…" Click="OnPickFileClick"
+                            ToolTip.Tip="Read a different file">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <c:CinderIcon Data="{x:Static c:Icons.Doc}" Width="14" Height="14" />
+                            <TextBlock Text="Change…" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tb" Click="OnPickFileClick"
                             IsEnabled="{Binding !IsLoading}"
                             ToolTip.Tip="Read a single file">
                         <Button.IsVisible>
@@ -38,10 +43,19 @@
                                 <Binding Path="AcceptsFile" />
                             </MultiBinding>
                         </Button.IsVisible>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <c:CinderIcon Data="{x:Static c:Icons.Doc}" Width="14" Height="14" />
+                            <TextBlock Text="Pick file…" VerticalAlignment="Center" />
+                        </StackPanel>
                     </Button>
-                    <Button Classes="tb" Content="Pick folder…" Click="OnPickFolderClick"
+                    <Button Classes="tb" Click="OnPickFolderClick"
                             IsEnabled="{Binding !IsLoading}" IsVisible="{Binding AcceptsFolder}"
-                            ToolTip.Tip="Read every matching file in a folder" />
+                            ToolTip.Tip="Read every matching file in a folder">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <c:CinderIcon Data="{x:Static c:Icons.Folder}" Width="14" Height="14" />
+                            <TextBlock Text="Pick folder…" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button Classes="tb icon" ToolTip.Tip="Read it again"
                             Command="{Binding LoadEvidenceCommand}" CommandParameter="{Binding EvidencePath}"
                             IsVisible="{Binding !IsLoading}">
@@ -51,9 +65,9 @@
                             IsVisible="{Binding IsLoading}" ToolTip.Tip="Stop reading. Nothing is loaded." />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                            IsVisible="{Binding Rows.Count}">
-                    <Border Classes="field" Width="260" Height="28" Padding="9,0,8,0">
+                <!-- Takes the room between the two groups, so it gives way before any button does. -->
+                    <Border Grid.Column="1" Classes="field" MaxWidth="260" Height="28" Padding="9,0,8,0" Margin="8,0,6,0"
+                            VerticalAlignment="Center" IsVisible="{Binding Rows.Count}">
                         <Grid ColumnDefinitions="Auto,*">
                             <c:CinderIcon Data="{x:Static c:Icons.Filter}" Width="14" Height="14"
                                           Foreground="{DynamicResource CinderForegroundDisabledBrush}" />
@@ -64,6 +78,8 @@
                         </Grid>
                     </Border>
 
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                            IsVisible="{Binding Rows.Count}">
                     <!-- Bookmark: the note is part of the finding, so it lives with the action. -->
                     <Button Classes="tb" ToolTip.Tip="Keep the selected row as a finding in the open case. Reports turns bookmarks into exhibits.">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -83,6 +99,7 @@
                         </Button.Flyout>
                     </Button>
 
+                    <c:ColumnsButton Target="{Binding #RowsGrid}" />
                     <c:ExportButton ExportCommand="{Binding ExportCommand}" />
                 </StackPanel>
             </Grid>
@@ -168,7 +185,7 @@
         <!-- ============================ Grid ============================ -->
         <Panel Grid.Row="3" IsVisible="{Binding EvidencePath, Converter={x:Static ObjectConverters.IsNotNull}}">
             <!-- Columns come from the row type the parser produced (see Controls/AutoColumns). -->
-            <DataGrid ItemsSource="{Binding VisibleRows}" SelectedItem="{Binding SelectedRow}"
+            <DataGrid x:Name="RowsGrid" ItemsSource="{Binding VisibleRows}" SelectedItem="{Binding SelectedRow}"
                       c:AutoColumns.FromFirstItem="True" IsReadOnly="True" />
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
                         IsVisible="{Binding IsLoading}">

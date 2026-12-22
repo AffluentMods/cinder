@@ -8,14 +8,13 @@
     <Grid RowDefinitions="Auto,*">
 
         <!-- ============================ Toolbar ============================ -->
-        <Border Grid.Row="0" Height="44" Padding="14,0,10,0"
-                BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1"
+        <Border Grid.Row="0" Classes="toolbar"
                 IsVisible="{Binding Buffer, Converter={x:Static ObjectConverters.IsNotNull}}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <!-- The find field never drops below a width you can type a query in. -->
-                    <ColumnDefinition Width="*" MinWidth="300" />
+                    <ColumnDefinition Width="*" MinWidth="284" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -133,7 +132,7 @@
                         <c:CinderIcon Data="{x:Static c:Icons.Goto}" Width="14" Height="14" />
                     </Button>
 
-                    <Border Width="1" Height="18" Background="{DynamicResource CinderBorderStrongBrush}" Margin="4,0" />
+                    <Border Classes="sep" Width="1" Height="18" Background="{DynamicResource CinderBorderStrongBrush}" Margin="4,0" />
 
                     <Border Classes="seg" ToolTip.Tip="How the right-hand text pane decodes bytes">
                         <StackPanel Orientation="Horizontal">

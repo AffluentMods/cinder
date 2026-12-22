@@ -18,6 +18,32 @@
         FontFamily="{DynamicResource CinderFontFamily}"
         FontSize="{DynamicResource CinderFontSizeBase}">
 
+    <Window.Resources>
+        <!-- One tool in the rail. Shared by the pinned list and the groups. -->
+        <DataTemplate x:Key="RailToolTemplate" DataType="tools:ToolViewModel">
+            <Button Classes="rail" Classes.selected="{Binding IsSelected}"
+                    ToolTip.Tip="{Binding Subtitle}"
+                    ToolTip.ShowDelay="600"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Workspace.SelectCommand}"
+                    CommandParameter="{Binding}">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{Binding PinLabel}" Click="OnTogglePinClick" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <c:CinderIcon Data="{Binding IconGeometry}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="10,0,6,0"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Border Grid.Column="2" Classes="badge" IsVisible="{Binding HasMaturity}"
+                            ToolTip.Tip="{Binding MaturityTip}">
+                        <TextBlock Text="{Binding Maturity}" />
+                    </Border>
+                </Grid>
+            </Button>
+        </DataTemplate>
+    </Window.Resources>
+
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+K" Command="{Binding OpenPaletteCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+P" Command="{Binding OpenPaletteCommand}" />
@@ -241,6 +267,13 @@
                                 </StackPanel>
                             </Button>
 
+                            <!-- Right-click a tool (or press the menu key) to pin it here. -->
+                            <StackPanel IsVisible="{Binding Workspace.ShowPinned}">
+                                <TextBlock Text="Pinned" Classes="section" Margin="26,16,0,6" />
+                                <ItemsControl ItemsSource="{Binding Workspace.PinnedTools}"
+                                              ItemTemplate="{StaticResource RailToolTemplate}" />
+                            </StackPanel>
+
                             <ItemsControl ItemsSource="{Binding Workspace.RailSections}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="tools:ToolSection">
@@ -261,27 +294,8 @@
                                                                FontSize="10.5" VerticalAlignment="Center" />
                                                 </Grid>
                                             </Button>
-                                            <ItemsControl ItemsSource="{Binding VisibleTools}" IsVisible="{Binding IsExpanded}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="tools:ToolViewModel">
-                                                        <Button Classes="rail" Classes.selected="{Binding IsSelected}"
-                                                                ToolTip.Tip="{Binding Subtitle}"
-                                                                ToolTip.ShowDelay="600"
-                                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Workspace.SelectCommand}"
-                                                                CommandParameter="{Binding}">
-                                                            <Grid ColumnDefinitions="Auto,*,Auto">
-                                                                <c:CinderIcon Data="{Binding IconGeometry}" />
-                                                                <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="10,0,6,0"
-                                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                                <Border Grid.Column="2" Classes="badge" IsVisible="{Binding HasMaturity}"
-                                                                        ToolTip.Tip="{Binding MaturityTip}">
-                                                                    <TextBlock Text="{Binding Maturity}" />
-                                                                </Border>
-                                                            </Grid>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                            <ItemsControl ItemsSource="{Binding VisibleTools}" IsVisible="{Binding IsExpanded}"
+                                                          ItemTemplate="{StaticResource RailToolTemplate}" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

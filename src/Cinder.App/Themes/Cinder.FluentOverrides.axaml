@@ -15,10 +15,10 @@
         <ResourceDictionary x:Key="Dark">
             <!-- Watermarks: clearly a hint, not a value. The stock brush is the secondary text colour,
                  which in a monospace field reads as something already typed in. -->
-            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#6E7684" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#6E7684" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#6E7684" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#6E7684" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#858D9A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#858D9A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#858D9A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#858D9A" />
             <Color x:Key="ControlFillColorDefault">#171A21</Color>
             <Color x:Key="ControlFillColorSecondary">#1F232B</Color>
             <Color x:Key="ControlFillColorTertiary">#14171D</Color>
@@ -32,8 +32,8 @@
             <Color x:Key="SolidBackgroundFillColorBase">#111318</Color>
             <Color x:Key="LayerFillColorDefault">#111318</Color>
             <Color x:Key="TextFillColorPrimary">#E7E9EE</Color>
-            <Color x:Key="TextFillColorSecondary">#9AA2AE</Color>
-            <Color x:Key="TextFillColorTertiary">#5F6672</Color>
+            <Color x:Key="TextFillColorSecondary">#A7AEB9</Color>
+            <Color x:Key="TextFillColorTertiary">#858D9A</Color>
             <Color x:Key="TextFillColorDisabled">#5F6672</Color>
             <Color x:Key="TextOnAccentFillColorPrimary">#1C0E03</Color>
 
@@ -54,13 +54,23 @@
             <SolidColorBrush x:Key="SolidBackgroundFillColorBaseBrush" Color="#111318" />
             <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#111318" />
             <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#E7E9EE" />
-            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#9AA2AE" />
-            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#5F6672" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#A7AEB9" />
+            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#858D9A" />
             <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#5F6672" />
             <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#1C0E03" />
             <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#3A1F08" />
             <SolidColorBrush x:Key="AccentButtonForeground" Color="#1C0E03" />
             <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#1C0E03" />
+            <!-- The stock theme derives these from a lightened accent, which drew the primary
+                 button in peach instead of the brand orange. -->
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF7A1B" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#FF7A1B" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF8A35" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#FF8A35" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#E56A12" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#E56A12" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#1F232B" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#1F232B" />
             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#1C0E03" />
 
             <!-- Flyouts / menus / tooltips -->
@@ -76,14 +86,24 @@
         <ResourceDictionary x:Key="Light">
             <!-- Watermarks: clearly a hint, not a value. The stock brush is the secondary text colour,
                  which in a monospace field reads as something already typed in. -->
-            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#8A8F9A" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#8A8F9A" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#8A8F9A" />
-            <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#8A8F9A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#5C616D" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#5C616D" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#5C616D" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#5C616D" />
             <Color x:Key="TextOnAccentFillColorPrimary">#FFFFFF</Color>
             <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+            <!-- The stock theme derives these from a lightened accent, which drew the primary
+                 button in peach instead of the brand orange. -->
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#B34B00" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#B34B00" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#9E4300" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#9E4300" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#8A3A00" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#8A3A00" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#E7E9ED" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#E7E9ED" />
             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>

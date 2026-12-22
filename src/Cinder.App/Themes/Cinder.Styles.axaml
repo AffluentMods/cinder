@@ -276,10 +276,11 @@
         <Setter Property="Width" Value="7" />
         <Setter Property="Height" Value="7" />
     </Style>
+    <!-- Muted first: it is the resting state, and a state class set beside it has to win. -->
+    <Style Selector="Ellipse.status-dot.muted">  <Setter Property="Fill" Value="{DynamicResource CinderForegroundDisabledBrush}" /></Style>
     <Style Selector="Ellipse.status-dot.ok">     <Setter Property="Fill" Value="{DynamicResource CinderOkBrush}" />    </Style>
     <Style Selector="Ellipse.status-dot.warn">   <Setter Property="Fill" Value="{DynamicResource CinderWarnBrush}" />  </Style>
     <Style Selector="Ellipse.status-dot.danger"> <Setter Property="Fill" Value="{DynamicResource CinderDangerBrush}" /></Style>
-    <Style Selector="Ellipse.status-dot.muted">  <Setter Property="Fill" Value="{DynamicResource CinderForegroundDisabledBrush}" /></Style>
     <Style Selector="Ellipse.status-dot.accent"> <Setter Property="Fill" Value="{DynamicResource CinderAccentBrush}" /></Style>
 
     <!-- ===================== Text inputs ===================== -->
@@ -401,6 +402,21 @@
         <Setter Property="Padding" Value="14,0,12,0" />
         <Setter Property="BorderBrush" Value="{DynamicResource CinderBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="c:CompactToolbar.Below" Value="720" />
+    </Style>
+    <!-- Narrow: a button with an icon keeps the icon and drops the words (its tooltip and accessible
+         name still carry them), so nothing runs off the edge. Every labelled StackPanel here has an icon. -->
+    <Style Selector="Border.toolbar.compact Button.tb > StackPanel > TextBlock">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.toolbar.compact Border.sep">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.toolbar Border.chip TextBlock">
+        <Setter Property="MaxWidth" Value="280" />
+    </Style>
+    <Style Selector="Border.toolbar.compact Border.chip TextBlock">
+        <Setter Property="MaxWidth" Value="120" />
     </Style>
     <Style Selector="Border.subbar">
         <Setter Property="Padding" Value="14,8,12,8" />
@@ -482,7 +498,15 @@
     </Style>
     <Style Selector="DataGridCell">
         <Setter Property="Padding" Value="10,0" />
+        <Setter Property="FontSize" Value="12.5" />
         <Setter Property="Foreground" Value="{DynamicResource CinderForegroundBrush}" />
+    </Style>
+    <!-- The stock text column adds its own 12 px on top of the cell padding, which pushed every
+         value to the right of its header. Long values end in an ellipsis (see Controls/CellTips). -->
+    <Style Selector="DataGridCell TextBlock">
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <Style Selector="DataGridRow:pointerover /template/ Rectangle#BackgroundRectangle">
         <Setter Property="Fill" Value="{DynamicResource CinderSurface2Brush}" />

@@ -169,6 +169,10 @@ public static class DevScreenshot
                 {
                     await custody.VerifyOpenCaseCommand.ExecuteAsync(null);
                 }
+                if (args.Contains("--assistant"))
+                {
+                    vm.ShowAiDockCommand.Execute(null);
+                }
                 if (args.Contains("--palette"))
                 {
                     vm.Palette.IsOpen = true;

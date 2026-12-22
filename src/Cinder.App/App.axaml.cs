@@ -9,7 +9,12 @@ namespace Cinder.App;
 
 public partial class App : Avalonia.Application
 {
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        Controls.AccessibleNames.Register();
+        Controls.CellTips.Register();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

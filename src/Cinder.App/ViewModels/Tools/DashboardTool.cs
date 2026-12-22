@@ -49,7 +49,7 @@ custody log: without one, nothing you do is recorded.
             "folder it reads: a disk image, a registry hive, an event log, a folder of " +
             "exported files. \"Open file\" shows any file in the Hex Viewer."),
         new("3", "Pick the tool for the evidence",
-            "The left rail is grouped by what you want to do: Examine (look at one piece of " +
+            "The left rail is grouped by what you want to do: Files, Windows and Other sources (look at one piece of " +
             "evidence), Analyze (look across evidence), Acquire (make or check an image), " +
             "Case (bookmarks, reports and the custody log)."),
         new("4", "Bookmark what matters and build a timeline",

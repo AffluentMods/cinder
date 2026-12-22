@@ -13,8 +13,7 @@
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
 
         <!-- ===== Toolbar ===== -->
-        <Border Grid.Row="0" Height="44" Padding="14,0,12,0"
-                BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Classes="toolbar">
             <Grid ColumnDefinitions="Auto,*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Button Classes="accent" Height="26" Padding="10,0" Command="{Binding IngestFolderCommand}"

@@ -46,7 +46,8 @@
                         ToolTip.Tip="Saves the signature and your public key to a file. Send it somewhere you cannot edit afterwards." />
                 <TextBlock Grid.Column="2" Margin="14,0" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12.5"
                            Text="{Binding AttestationVerdict}" />
-                <TextBlock Grid.Column="3" Classes="mono dim" FontSize="11.5" VerticalAlignment="Center"
+                <TextBlock Grid.Column="3" Classes="mono dim" FontSize="11.5" VerticalAlignment="Center" MaxWidth="220"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding KeyFingerprint}"
                            Text="{Binding KeyFingerprint, StringFormat='your key {0}'}"
                            IsVisible="{Binding KeyFingerprint, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </Grid>
@@ -55,15 +56,15 @@
         <Panel Grid.Row="3">
             <DataGrid ItemsSource="{Binding Entries}" AutoGenerateColumns="False" IsReadOnly="True" IsVisible="{Binding Entries.Count}">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="64"
+                    <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="56"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                     <DataGridTextColumn Header="Time (UTC)" Binding="{Binding TimestampUtc, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}'}" Width="170"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
-                    <DataGridTextColumn Header="Examiner" Binding="{Binding Examiner}" Width="130" />
-                    <DataGridTextColumn Header="Action" Binding="{Binding Action, Converter={x:Static svc:CustodyText.ActionConverter}}" Width="150" />
+                    <DataGridTextColumn Header="Examiner" Binding="{Binding Examiner}" Width="110" />
+                    <DataGridTextColumn Header="Action" Binding="{Binding Action, Converter={x:Static svc:CustodyText.ActionConverter}}" Width="130" />
                     <!-- Shown in words; the stored JSON is what is hashed and what Export writes. -->
-                    <DataGridTextColumn Header="Details" Binding="{Binding DetailsJson, Converter={x:Static svc:CustodyText.DetailsConverter}}" Width="*" />
-                    <DataGridTextColumn Header="Entry hash" Binding="{Binding EntryHash}" Width="180"
+                    <DataGridTextColumn Header="Details" Binding="{Binding DetailsJson, Converter={x:Static svc:CustodyText.DetailsConverter}}" Width="*" MinWidth="220" />
+                    <DataGridTextColumn Header="Entry hash" Binding="{Binding EntryHash}" Width="140"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                 </DataGrid.Columns>
             </DataGrid>

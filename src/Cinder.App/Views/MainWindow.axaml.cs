@@ -278,6 +278,7 @@ public partial class MainWindow : Window
         _vm.IsRailOpen = l.RailOpen;
         _vm.IsInspectorOpen = l.InspectorOpen;
         _vm.Workspace.RestoreExpandedSections(l.ExpandedSections);
+        _vm.Workspace.RestorePins(l.PinnedTools);
         ApplyPaneLayout();
     }
 
@@ -298,7 +299,16 @@ public partial class MainWindow : Window
             maximized ? Math.Max(Width, 1080) : Width,
             maximized ? Math.Max(Height, 640) : Height,
             maximized, _railWidth, _inspectorWidth, _vm.IsRailOpen, _vm.IsInspectorOpen,
-            _vm.Workspace.ExpandedSections.ToArray()));
+            _vm.Workspace.ExpandedSections.ToArray(),
+            _vm.Workspace.PinnedTools.Select(t => t.Kind).ToArray()));
+    }
+
+    private void OnTogglePinClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is ViewModels.Tools.ToolViewModel tool)
+        {
+            _vm?.Workspace.TogglePinCommand.Execute(tool);
+        }
     }
 
     private void OnTitlePointerPressed(object? sender, PointerPressedEventArgs e)

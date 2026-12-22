@@ -52,13 +52,13 @@ public class ShellRoundTwoTests
         var ws = new WorkspaceViewModel();
         string[] Open() => ws.RailSections.Where(s => s.IsExpanded).Select(s => s.Title).ToArray();
 
-        Open().Should().Equal("Examine");
+        Open().Should().Equal("Files");
 
         ws.RailFilter = "a";
         ws.RailSections.Should().OnlyContain(s => s.IsExpanded, "every group shows its matches while filtering");
 
         ws.RailFilter = null;
-        Open().Should().Equal(["Examine"], "the filter must not leave every group open behind it");
+        Open().Should().Equal(["Files"], "the filter must not leave every group open behind it");
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public class ShellRoundTwoTests
         var ws = new WorkspaceViewModel();
         var acquire = ws.RailSections.Single(s => s.Title == "Acquire");
         ws.ToggleSectionCommand.Execute(acquire);
-        ws.ExpandedSections.Should().BeEquivalentTo("Examine", "Acquire");
+        ws.ExpandedSections.Should().BeEquivalentTo("Files", "Acquire");
 
         var restored = new WorkspaceViewModel();
         restored.SelectedTool = restored.FindByKind("custody");
@@ -75,6 +75,39 @@ public class ShellRoundTwoTests
 
         restored.RailSections.Where(s => s.IsExpanded).Select(s => s.Title)
             .Should().BeEquivalentTo("Acquire", "Case");
+    }
+
+    [Fact]
+    public void A_layout_saved_with_the_old_Examine_group_opens_Files()
+    {
+        var ws = new WorkspaceViewModel();
+        ws.RestoreExpandedSections(["Examine", "Case"]);
+        ws.ExpandedSections.Should().BeEquivalentTo("Files", "Case");
+    }
+
+    [Fact]
+    public void No_rail_group_is_longer_than_a_screen()
+    {
+        new WorkspaceViewModel().RailSections.Should().OnlyContain(s => s.VisibleCount <= 12);
+    }
+
+    [Fact]
+    public void Pinned_tools_come_back_in_order_and_hide_while_filtering()
+    {
+        var ws = new WorkspaceViewModel();
+        ws.TogglePinCommand.Execute(ws.FindByKind("timeline"));
+        ws.TogglePinCommand.Execute(ws.FindByKind("hex"));
+        ws.ShowPinned.Should().BeTrue();
+
+        ws.RailFilter = "reg";
+        ws.ShowPinned.Should().BeFalse("the matches are already listed in their groups");
+
+        var restored = new WorkspaceViewModel();
+        restored.RestorePins([.. ws.PinnedTools.Select(t => t.Kind), "no-such-tool", "hex"]);
+        restored.PinnedTools.Select(t => t.Kind).Should().Equal("timeline", "hex");
+
+        restored.TogglePinCommand.Execute(restored.FindByKind("timeline"));
+        restored.PinnedTools.Select(t => t.Kind).Should().Equal("hex");
     }
 
     [Fact]
@@ -93,8 +126,8 @@ public class ShellRoundTwoTests
             layout.Should().NotBeNull();
             layout!.ExpandedSections.Should().BeNull("an older file simply has no saved arrangement");
 
-            new WindowLayoutStore(path).Save(layout with { ExpandedSections = ["Examine", "Case"] });
-            new WindowLayoutStore(path).Load()!.ExpandedSections.Should().Equal("Examine", "Case");
+            new WindowLayoutStore(path).Save(layout with { ExpandedSections = ["Files", "Case"] });
+            new WindowLayoutStore(path).Load()!.ExpandedSections.Should().Equal("Files", "Case");
         }
         finally
         {

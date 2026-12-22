@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Cinder.App.ViewModels.Tools;
 
-/// <summary>One section in the left activity rail (e.g. "Examine", "Analyze").</summary>
+/// <summary>One section in the left activity rail (e.g. "Files", "Analyze").</summary>
 public sealed partial class ToolSection : ObservableObject
 {
     public string Title { get; init; } = "";
@@ -126,6 +126,13 @@ public abstract partial class ToolViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _isSelected;
+
+    /// <summary>Kept at the top of the rail by the examiner.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinLabel))]
+    private bool _isPinned;
+
+    public string PinLabel => IsPinned ? "Unpin" : "Pin to the top";
 
     /// <summary>
     /// Raised when a tool becomes the one on screen. View-models that are not tools themselves

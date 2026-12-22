@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Cinder.App.ViewModels.Tools;
 
 /// <summary>
-/// Owns the four sections (Examine / Analyze / Acquire / Case) of the activity rail and the
+/// Owns the sections (Files / Windows / Other sources / Analyze / Acquire / Case) of the activity rail and the
 /// currently-selected tool. The MainWindowViewModel composes one of these.
 /// </summary>
 public sealed partial class WorkspaceViewModel : ViewModelBase
@@ -35,7 +35,8 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
             },
             new()
             {
-                Title = "Examine",
+                // One "Examine" group held 25 tools and ran off the bottom of every screen.
+                Title = "Files",
                 Tools =
                 [
                     new HexTool(),
@@ -45,19 +46,33 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
                     new FilesystemTool(),
                     new UsnJournalTool(),
                     new LogFileTool(),
+                    new RecycleBinTool(),
+                ],
+            },
+            new()
+            {
+                Title = "Windows",
+                Tools =
+                [
                     new RegistryTool(),
                     new EventLogTool(),
                     new PrefetchTool(),
                     new ShellbagsTool(),
                     new JumplistsTool(),
                     new LnkTool(),
-                    new BrowserHistoryTool(),
                     new UsbHistoryTool(),
                     new WifiHistoryTool(),
                     new SrumTool(),
                     new AmcacheTool(),
                     new ShimcacheTool(),
-                    new RecycleBinTool(),
+                ],
+            },
+            new()
+            {
+                Title = "Other sources",
+                Tools =
+                [
+                    new BrowserHistoryTool(),
                     new EmailTool(),
                     new LinuxArtifactsTool(),
                     new MemoryTool(),
@@ -113,14 +128,14 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
 
         // Group each section by Phase (ascending). Tools with no phase fall to the bottom,
         // preserving their original declaration order within each phase bucket. Hex stays at the
-        // top of Examine because it's Phase 1.
+        // top of Files because it's Phase 1.
         foreach (var section in Sections)
         {
             SortByPhase(section.Tools);
         }
 
         // Rail: Home is a lone item at the top and Settings is pinned at the foot, so neither
-        // gets a group header. Examine (where almost every session starts) opens by default.
+        // gets a group header. Files (where almost every session starts) opens by default.
         RailSections = new ObservableCollection<ToolSection>(Sections.Where(s => s.Title != "Home"));
         SettingsEntry = Sections.SelectMany(s => s.Tools).First(t => t.Kind == "settings");
         ApplyRailFilter();
@@ -190,16 +205,16 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
 
     // ============================ Rail ============================
 
-    /// <summary>The collapsible groups (Examine / Analyze / Acquire / Case).</summary>
+    /// <summary>The collapsible groups (Files / Windows / Other sources / Analyze / Acquire / Case).</summary>
     public ObservableCollection<ToolSection> RailSections { get; }
 
     /// <summary>
     /// The groups the examiner has open, by title. Kept apart from <see cref="ToolSection.IsExpanded"/>
     /// because filtering opens every group to show its matches: without a separate record,
     /// clearing the filter left everything open and the examiner's own arrangement was lost.
-    /// Examine (where almost every session starts) is open by default.
+    /// Files (where almost every session starts) is open by default.
     /// </summary>
-    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal) { "Examine" };
+    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal) { "Files" };
 
     /// <summary>Titles of the open groups, for saving with the window layout.</summary>
     public IReadOnlyCollection<string> ExpandedSections => _expanded;
@@ -214,9 +229,11 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
         _expanded.Clear();
         foreach (var t in titles)
         {
-            if (RailSections.Any(s => s.Title == t))
+            // Layouts saved before "Examine" was split name a group that is gone.
+            var title = t == "Examine" ? "Files" : t;
+            if (RailSections.Any(s => s.Title == title))
             {
-                _expanded.Add(t);
+                _expanded.Add(title);
             }
         }
         if (SelectedTool is { } selected && RailSections.FirstOrDefault(s => s.Tools.Contains(selected)) is { } home)
@@ -224,6 +241,43 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
             _expanded.Add(home.Title);
         }
         ApplyRailFilter();
+    }
+
+    /// <summary>The tools the examiner pinned, in the order they were pinned, above the groups.</summary>
+    public ObservableCollection<ToolViewModel> PinnedTools { get; } = [];
+
+    /// <summary>Pins show above the groups, but not while filtering: every match is already listed below.</summary>
+    public bool ShowPinned => PinnedTools.Count > 0 && string.IsNullOrWhiteSpace(RailFilter);
+
+    [RelayCommand]
+    private void TogglePin(ToolViewModel? tool)
+    {
+        if (tool is null)
+        {
+            return;
+        }
+        tool.IsPinned = !tool.IsPinned;
+        if (tool.IsPinned)
+        {
+            PinnedTools.Add(tool);
+        }
+        else
+        {
+            PinnedTools.Remove(tool);
+        }
+        OnPropertyChanged(nameof(ShowPinned));
+    }
+
+    /// <summary>Restores saved pins by tool kind; one that no longer exists is skipped.</summary>
+    public void RestorePins(IEnumerable<string>? kinds)
+    {
+        foreach (var kind in kinds ?? [])
+        {
+            if (FindByKind(kind) is { IsPinned: false } tool && RailSections.Any(s => s.Tools.Contains(tool)))
+            {
+                TogglePin(tool);
+            }
+        }
     }
 
     /// <summary>Settings, pinned at the foot of the rail.</summary>
@@ -236,7 +290,11 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
     [ObservableProperty]
     private bool _hasRailMatches = true;
 
-    partial void OnRailFilterChanged(string? value) => ApplyRailFilter();
+    partial void OnRailFilterChanged(string? value)
+    {
+        ApplyRailFilter();
+        OnPropertyChanged(nameof(ShowPinned));
+    }
 
     private void ApplyRailFilter()
     {
