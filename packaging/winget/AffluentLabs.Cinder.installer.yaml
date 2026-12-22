@@ -7,9 +7,12 @@ NestedInstallerFiles:
     PortableCommandAlias: cinder
   - RelativeFilePath: cinder-cli.exe
     PortableCommandAlias: cinder-cli
+  - RelativeFilePath: CinderReader.exe
+    PortableCommandAlias: cinder-reader
 Commands:
   - cinder
   - cinder-cli
+  - cinder-reader
 ReleaseDate: @RELEASE_DATE@
 Installers:
   - Architecture: x64

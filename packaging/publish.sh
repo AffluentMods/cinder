@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds everything a release contains for one platform: the app and the command line tool, side
-# by side (the app looks for cinder-cli next to itself), with the licences.
+# Builds everything a release contains for one platform: the app, the command line tool and
+# Cinder Reader, side by side (the app looks for cinder-cli next to itself), with the licences.
 #
 #   packaging/publish.sh win-x64|linux-x64 OUTPUT_DIR [VERSION]
 #
@@ -28,7 +28,7 @@ if [[ -d "$out" && -n "$(ls -A "$out")" ]]; then
     exit 2
 fi
 
-for project in Cinder.App Cinder.Cli; do
+for project in Cinder.App Cinder.Cli Cinder.Reader; do
     # No debug symbols and no documentation XML: they are not part of a release.
     dotnet publish "$root/src/$project" \
         --configuration Release \
@@ -43,10 +43,13 @@ for project in Cinder.App Cinder.Cli; do
         -o "$out"
 done
 
+# Some native packages bring their own symbols along.
+rm -f "$out"/*.pdb
+
 cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$out/"
 "$python" "$root/packaging/third_party.py" collect "$out/licenses"
 
-for program in Cinder cinder-cli; do
+for program in Cinder cinder-cli CinderReader; do
     [[ -f "$out/$program$suffix" ]] || { echo "$program was not built" >&2; exit 1; }
 done
 if [[ "$rid" == linux-* ]]; then

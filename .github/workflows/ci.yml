@@ -187,15 +187,17 @@ jobs:
           packaging/linux/check-packages.sh publish
       # Installs the package and starts the app. A native library of the wrong version stops it
       # at startup, and no other test notices.
-      - name: The installed app starts
+      - name: The installed programs start
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y ./publish/cinder_*_amd64.deb
           cinder-cli --version
-          code=0
-          xvfb-run -a timeout 20 cinder || code=$?
-          # 124: it was still running when the time was up.
-          [[ $code == 124 ]] || { echo "::error::Cinder stopped by itself (exit code $code)"; exit 1; }
+          for program in cinder cinder-reader; do
+            code=0
+            xvfb-run -a timeout 20 "$program" || code=$?
+            # 124: it was still running when the time was up.
+            [[ $code == 124 ]] || { echo "::error::$program stopped by itself (exit code $code)"; exit 1; }
+          done
       - name: SBOM
         if: runner.os == 'Linux'
         run: packaging/sbom.sh sbom

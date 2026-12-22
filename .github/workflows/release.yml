@@ -104,7 +104,7 @@ jobs:
           fi
 
   # =========================================================================
-  # WINDOWS: Cinder.exe and cinder-cli.exe, each self-contained in one file.
+  # WINDOWS: Cinder.exe, cinder-cli.exe and CinderReader.exe, one file each.
   # SignPath signing engages once the repo variable SIGNPATH_ENABLED is "true"
   # and SIGNPATH_API_TOKEN is in secrets, and only for a tag. Until then the
   # unsigned build is shipped, and the release notes say so.
@@ -162,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   # =========================================================================
-  # LINUX: the app and cinder-cli in one archive. The scripts for a .deb, an
+  # LINUX: the app, cinder-cli and the Reader in one archive. The scripts for a .deb, an
   # .rpm and an AppImage are in packaging/linux; CI builds the first two.
   # =========================================================================
   build-linux:

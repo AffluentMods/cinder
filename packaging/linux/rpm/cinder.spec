@@ -40,6 +40,7 @@ and raw images in-process. cinder-cli does the scriptable parts from a terminal.
 /opt/cinder
 /usr/bin/cinder
 /usr/bin/cinder-cli
+/usr/bin/cinder-reader
 /usr/share/applications/cinder.desktop
 /usr/share/icons/hicolor/*/apps/cinder.png
 /usr/share/icons/hicolor/scalable/apps/cinder.svg

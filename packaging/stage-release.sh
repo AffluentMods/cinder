@@ -21,15 +21,15 @@ else
 fi
 
 mkdir -p "$out"
-for file in Cinder.exe cinder-cli.exe LICENSE THIRD-PARTY-NOTICES.md licenses; do
+for file in Cinder.exe cinder-cli.exe CinderReader.exe LICENSE THIRD-PARTY-NOTICES.md licenses; do
     [[ -e "$windows/$file" ]] || { echo "::error::$windows/$file is missing"; exit 1; }
 done
-cp "$windows/Cinder.exe" "$windows/cinder-cli.exe" "$out/"
+cp "$windows/Cinder.exe" "$windows/cinder-cli.exe" "$windows/CinderReader.exe" "$out/"
 "$(command -v python3 || command -v python)" - "$windows" "$out/cinder-windows-x64.zip" <<'PY'
 import sys, zipfile
 from pathlib import Path
 source = Path(sys.argv[1])
-names = ["Cinder.exe", "cinder-cli.exe", "LICENSE", "THIRD-PARTY-NOTICES.md"]
+names = ["Cinder.exe", "cinder-cli.exe", "CinderReader.exe", "LICENSE", "THIRD-PARTY-NOTICES.md"]
 names += sorted(p.relative_to(source).as_posix() for p in (source / "licenses").rglob("*") if p.is_file())
 with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as archive:
     for name in names:
@@ -38,7 +38,7 @@ PY
 
 linux="$artifacts/cinder-linux/cinder-linux-x64.tar.gz"
 listing="$(tar tzf "$linux")"
-for program in ./Cinder ./cinder-cli; do
+for program in ./Cinder ./cinder-cli ./CinderReader; do
     grep -qx "$program" <<< "$listing" || { echo "::error::$program is not in $linux"; exit 1; }
 done
 cp "$linux" "$out/"
@@ -54,11 +54,13 @@ Open-source forensics toolkit by Affluent Labs.
 
 ### Downloads
 
-- **Windows**: \`cinder-windows-x64.zip\`, the app and the \`cinder-cli\` command line tool. Keep the
-  two together: the app hands \`cinder-cli\` to AI clients that connect to it. \`Cinder.exe\` and
-  \`cinder-cli.exe\` are also here on their own. $signature
-- **Linux**: \`cinder-linux-x64.tar.gz\`, the app, \`cinder-cli\` and their libraries. Unpack it into
+- **Windows**: \`cinder-windows-x64.zip\`, the app, the \`cinder-cli\` command line tool and Cinder
+  Reader. Keep the first two together: the app hands \`cinder-cli\` to AI clients that connect to it.
+  Each program is also here on its own. $signature
+- **Linux**: \`cinder-linux-x64.tar.gz\`, the same three programs and their libraries. Unpack it into
   a folder of its own and run \`./Cinder\`.
+- **Cinder Reader** (\`CinderReader\`) only looks: give it to someone who has to read a case, or an
+  encrypted copy of one, and check its custody log.
 
 No .NET installation is needed.
 

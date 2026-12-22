@@ -25,7 +25,7 @@ signing_policies:
   - name: release-signing
     description: |
       Applied only for a tag matching v*.*.*. Signs the released
-      Cinder.exe and cinder-cli.exe with the SignPath Foundation's OSS certificate under
+      Cinder.exe, cinder-cli.exe and CinderReader.exe with the SignPath Foundation's OSS certificate under
       the Cinder subject. Approvers: repository maintainer(s).
     approval_required: true
     max_artifact_size_mb: 300

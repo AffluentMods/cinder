@@ -4,15 +4,15 @@
 #
 #   packaging/linux/appimage/build.sh [VERSION] [PUBLISH_DIR]
 #
-# The command line tool is inside as well: name a link to the AppImage "cinder-cli" and run that,
-# or run the AppImage with "cinder-cli" as its first argument.
+# The command line tool and Cinder Reader are inside as well: name a link to the AppImage
+# "cinder-cli" or "cinder-reader" and run that, or give that name as the first argument.
 
 set -euo pipefail
 
 VERSION="${1:-$(packaging/version.sh)}"
 PUBLISH_DIR="${2:-publish/linux-x64}"
 
-for program in Cinder cinder-cli; do
+for program in Cinder cinder-cli CinderReader; do
     if [[ ! -x "$PUBLISH_DIR/$program" ]]; then
         echo "Expected $PUBLISH_DIR/$program; run packaging/publish.sh linux-x64 $PUBLISH_DIR first." >&2
         exit 2
@@ -42,14 +42,13 @@ cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 HERE="$(dirname "$(readlink -f "${0}")")"
 export PATH="${HERE}/usr/bin:${PATH}"
-if [[ "$(basename "${ARGV0:-}")" == "cinder-cli" ]]; then
-    exec "${HERE}/usr/bin/cinder-cli" "$@"
-fi
-if [[ "${1:-}" == "cinder-cli" ]]; then
-    shift
-    exec "${HERE}/usr/bin/cinder-cli" "$@"
-fi
-exec "${HERE}/usr/bin/Cinder" "$@"
+name="$(basename "${ARGV0:-}")"
+case "${1:-}" in cinder-cli | cinder-reader) name="$1"; shift ;; esac
+case "$name" in
+    cinder-cli) exec "${HERE}/usr/bin/cinder-cli" "$@" ;;
+    cinder-reader) exec "${HERE}/usr/bin/CinderReader" "$@" ;;
+    *) exec "${HERE}/usr/bin/Cinder" "$@" ;;
+esac
 EOF
 chmod +x "$APPDIR/AppRun"
 

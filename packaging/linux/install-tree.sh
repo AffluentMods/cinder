@@ -9,7 +9,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 publish="${1:?}"
 dest="${2:?}"
 
-for program in Cinder cinder-cli; do
+for program in Cinder cinder-cli CinderReader; do
     [[ -x "$publish/$program" ]] || { echo "$publish/$program is missing; run packaging/publish.sh linux-x64 first." >&2; exit 2; }
 done
 
@@ -17,6 +17,7 @@ install -d "$dest/opt/cinder" "$dest/usr/bin"
 cp -R "$publish"/. "$dest/opt/cinder/"
 ln -s /opt/cinder/Cinder "$dest/usr/bin/cinder"
 ln -s /opt/cinder/cinder-cli "$dest/usr/bin/cinder-cli"
+ln -s /opt/cinder/CinderReader "$dest/usr/bin/cinder-reader"
 
 install -Dm644 "$root/packaging/linux/cinder.desktop" "$dest/usr/share/applications/cinder.desktop"
 for size in 16 32 48 64 128 256 512; do
