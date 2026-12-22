@@ -8,7 +8,9 @@
 // subset cannot do exactly is reported as *skipped, with the reason* — never approximated.
 //
 // Supported:
-//   rule NAME [: tag …] { meta: … strings: … condition: … }   (also `private` / `global`)
+//   rule NAME [: tag …] { meta: … strings: … condition: … }
+//   global rule    no other rule reports unless every global rule matches
+//   private rule   evaluated, never reported
 //   text strings   $a = "literal" [nocase] [ascii] [wide] [private]   (\" \\ \n \r \t \xHH)
 //   hex strings    $b = { 4D 5A 90 00 }
 //   conditions     $a · any of them · all of them · N of them · N of ($a, $b*) ·
@@ -17,6 +19,7 @@
 // Skipped with a reason: regex strings (/…/), hex wildcards / jumps / alternatives,
 // fullword / xor / base64 modifiers, and any condition using something outside the list
 // above (not, none, filesize, uint16(0), #a, @a, at, in, for, modules, …).
+// An `include` is reported the same way: the file it names is not loaded, so its rules are not run.
 //
 // Matching is a byte-level Aho-Corasick automaton whose state is carried from one read to
 // the next, so a pattern of any length that straddles a read boundary is still found.
@@ -48,6 +51,17 @@ public sealed class YaraLiteRule
 
     /// <summary>Why the rule is not being run, or null when it is.</summary>
     public string? SkipReason { get; init; }
+
+    /// <summary>Declared <c>global</c>: nothing else reports unless this rule matches too.</summary>
+    public bool IsGlobal { get; init; }
+
+    /// <summary>Declared <c>private</c>: evaluated, but its own matches are never reported.</summary>
+    public bool IsPrivate { get; init; }
+
+    internal YaraLiteRule Skipped(string reason) => new()
+    {
+        Name = Name, Meta = Meta, Strings = Strings, Condition = Condition, IsGlobal = IsGlobal, IsPrivate = IsPrivate, SkipReason = reason,
+    };
 }
 
 /// <summary>One pattern inside a rule's <c>strings:</c> block.</summary>
@@ -90,6 +104,12 @@ public sealed class YaraLiteScanInfo
     /// <see cref="DamagedChunks"/> covers only the part that was read.
     /// </summary>
     public bool ReachedEnd { get; internal set; }
+
+    /// <summary>
+    /// The <c>global</c> rules that have not matched so far. While there is one, no rule
+    /// reports, so an empty result means "a global rule did not match" and not "nothing matched".
+    /// </summary>
+    public IReadOnlyList<string> UnmetGlobalRules { get; internal set; } = [];
 }
 
 /// <summary>The compiled rule set: one automaton for exact patterns, one for case-insensitive ones.</summary>
@@ -133,6 +153,10 @@ public sealed class YaraLiteRuleset
     {
         ArgumentNullException.ThrowIfNull(rules);
 
+        // A global rule decides whether any other rule may report. When it cannot be run, that
+        // decision cannot be made, and reporting the others anyway would be a guess.
+        var brokenGlobal = rules.FirstOrDefault(r => r.IsGlobal && Problem(r, out _) is not null);
+
         var compiled = new List<YaraLiteRule>(rules.Count);
         var conditions = new YaraCondition?[rules.Count];
         var exact = new List<(byte[], PatternRef)>();
@@ -147,28 +171,16 @@ public sealed class YaraLiteRuleset
                 continue;
             }
 
-            string? reason = null;
-            if (rule.Strings.Any(s => s.Pattern.Length == 0))
+            var reason = Problem(rule, out conditions[i]);
+            if (reason is null && brokenGlobal is not null)
             {
-                reason = "a string in this rule is empty";
-            }
-            var identifiers = rule.Strings.Select(s => s.Identifier).Distinct(StringComparer.Ordinal).ToList();
-            if (reason is null && !YaraCondition.TryParse(rule.Condition, identifiers, out conditions[i], out var error))
-            {
-                reason = error;
+                reason = $"the global rule {brokenGlobal.Name} decides whether this one may report, and it could not be run";
             }
             if (reason is not null)
             {
                 // Never run a rule we cannot evaluate exactly: say so instead.
                 conditions[i] = null;
-                compiled.Add(new YaraLiteRule
-                {
-                    Name = rule.Name,
-                    Meta = rule.Meta,
-                    Strings = rule.Strings,
-                    Condition = rule.Condition,
-                    SkipReason = reason,
-                });
+                compiled.Add(rule.Skipped(reason));
                 continue;
             }
 
@@ -190,6 +202,22 @@ public sealed class YaraLiteRuleset
         }
 
         return new YaraLiteRuleset(compiled, conditions, exact, folded);
+    }
+
+    /// <summary>Why a rule cannot be run exactly, or null (with its condition) when it can.</summary>
+    private static string? Problem(YaraLiteRule rule, out YaraCondition? condition)
+    {
+        condition = null;
+        if (rule.SkipReason is not null)
+        {
+            return rule.SkipReason;
+        }
+        if (rule.Strings.Any(s => s.Pattern.Length == 0))
+        {
+            return "a string in this rule is empty";
+        }
+        var identifiers = rule.Strings.Select(s => s.Identifier).Distinct(StringComparer.Ordinal).ToList();
+        return YaraCondition.TryParse(rule.Condition, identifiers, out condition, out var error) ? null : error;
     }
 
     /// <summary>
@@ -275,6 +303,7 @@ public sealed class YaraLiteRuleset
                 // Updated before anything is yielded, so a caller that stops at the first
                 // match still sees the damage met on the way to it.
                 info.DamagedChunks = damage?.DamagedChunks.Count ?? 0;
+                info.UnmetGlobalRules = session.UnmetGlobalRules;
                 return n;
             }, ct).ConfigureAwait(false);
 
@@ -305,6 +334,12 @@ public sealed class YaraLiteRuleset
         private int _unseen;
         private long _position;
 
+        /// <summary>The global rules still to match, and the matches that wait for them.</summary>
+        private readonly HashSet<int> _unmetGlobals = [];
+        private readonly List<YaraLiteMatch> _waiting = [];
+
+        public IReadOnlyList<string> UnmetGlobalRules => [.. _unmetGlobals.Order().Select(i => _set.Rules[i].Name)];
+
         public ScanSession(YaraLiteRuleset set, string filePath)
         {
             _set = set;
@@ -318,6 +353,10 @@ public sealed class YaraLiteRuleset
                 if (set._conditions[i] is { } condition)
                 {
                     _rules[i] = new RuleState(condition);
+                    if (set.Rules[i].IsGlobal)
+                    {
+                        _unmetGlobals.Add(i);
+                    }
                 }
             }
         }
@@ -375,7 +414,7 @@ public sealed class YaraLiteRuleset
 
             if (state.Satisfied)
             {
-                fresh.Add(match);
+                Report(reference.RuleIndex, [match], fresh);
                 return;
             }
 
@@ -386,8 +425,23 @@ public sealed class YaraLiteRuleset
             if (state.Condition.Evaluate(state.Hit))
             {
                 state.Satisfied = true;
-                fresh.AddRange(state.Pending);
+                if (_unmetGlobals.Remove(reference.RuleIndex) && _unmetGlobals.Count == 0)
+                {
+                    // The last global rule matched. Like any condition it stays true, so the
+                    // matches that were waiting for it can go out now.
+                    fresh.AddRange(_waiting);
+                    _waiting.Clear();
+                }
+                Report(reference.RuleIndex, state.Pending, fresh);
                 state.Pending.Clear();
+            }
+        }
+
+        private void Report(int rule, List<YaraLiteMatch> matches, List<YaraLiteMatch> fresh)
+        {
+            if (!_set.Rules[rule].IsPrivate)
+            {
+                (_unmetGlobals.Count == 0 ? fresh : _waiting).AddRange(matches);
             }
         }
 
@@ -917,20 +971,37 @@ public static partial class YaraLiteParser
         var text = StripComments(source ?? "");
         var rules = new List<YaraLiteRule>();
         var i = 0;
+        var (isGlobal, isPrivate, isInclude) = (false, false, false);
         while (i < text.Length)
         {
             var c = text[i];
             if (c == '"')
             {
-                i = SkipQuoted(text, i);   // import "pe" / include "x.yar"
+                // import "pe" needs no note: a rule that uses the module is skipped by name.
+                // include "x.yar" does, because the rules in that file are not here at all.
+                var end = SkipQuoted(text, i);
+                if (isInclude)
+                {
+                    rules.Add(new YaraLiteRule
+                    {
+                        Name = "include " + text[i..end],
+                        SkipReason = "the file it names is not loaded, so none of its rules were run; load that file and scan with it as well",
+                    });
+                    isInclude = false;
+                }
+                i = end;
             }
             else if (IsWordStart(c))
             {
                 var word = ReadWord(text, i);
                 i += word.Length;
+                isInclude = word == "include";
+                isGlobal |= word == "global";
+                isPrivate |= word == "private";
                 if (word == "rule")
                 {
-                    rules.Add(ParseRuleAt(text, ref i));
+                    rules.Add(ParseRuleAt(text, ref i, isGlobal, isPrivate));
+                    (isGlobal, isPrivate) = (false, false);
                 }
             }
             else
@@ -942,14 +1013,14 @@ public static partial class YaraLiteParser
     }
 
     /// <summary>Parses one rule; <paramref name="i"/> is just past the <c>rule</c> keyword on entry and past the rule on exit.</summary>
-    private static YaraLiteRule ParseRuleAt(string text, ref int i)
+    private static YaraLiteRule ParseRuleAt(string text, ref int i, bool isGlobal, bool isPrivate)
     {
         SkipWhitespace(text, ref i);
         var name = i < text.Length && IsWordStart(text[i]) ? ReadWord(text, i) : "";
         i += name.Length;
         if (name.Length == 0)
         {
-            return new YaraLiteRule { Name = "(unnamed)", SkipReason = "malformed rule header: no rule name" };
+            return new YaraLiteRule { Name = "(unnamed)", IsGlobal = isGlobal, SkipReason = "malformed rule header: no rule name" };
         }
 
         SkipWhitespace(text, ref i);
@@ -964,7 +1035,7 @@ public static partial class YaraLiteParser
         }
         if (i >= text.Length || text[i] != '{')
         {
-            return new YaraLiteRule { Name = name, SkipReason = "malformed rule header: expected '{' after the rule name" };
+            return new YaraLiteRule { Name = name, IsGlobal = isGlobal, SkipReason = "malformed rule header: expected '{' after the rule name" };
         }
 
         var bodyStart = ++i;
@@ -988,21 +1059,21 @@ public static partial class YaraLiteParser
         }
         if (depth != 0)
         {
-            return new YaraLiteRule { Name = name, SkipReason = "unterminated rule: no closing '}'" };
+            return new YaraLiteRule { Name = name, IsGlobal = isGlobal, SkipReason = "unterminated rule: no closing '}'" };
         }
 
         var body = text[bodyStart..(i - 1)];
         try
         {
-            return ParseBody(name, body);
+            return ParseBody(name, body, isGlobal, isPrivate);
         }
         catch (Exception ex) when (ex is FormatException or RegexMatchTimeoutException)
         {
-            return new YaraLiteRule { Name = name, SkipReason = "parse error: " + ex.Message };
+            return new YaraLiteRule { Name = name, IsGlobal = isGlobal, SkipReason = "parse error: " + ex.Message };
         }
     }
 
-    private static YaraLiteRule ParseBody(string name, string body)
+    private static YaraLiteRule ParseBody(string name, string body, bool isGlobal, bool isPrivate)
     {
         var sections = FindSections(body);
 
@@ -1055,6 +1126,8 @@ public static partial class YaraLiteParser
             Meta = meta,
             Strings = strings,
             Condition = condition,
+            IsGlobal = isGlobal,
+            IsPrivate = isPrivate,
             SkipReason = skip,
         };
     }
