@@ -73,6 +73,17 @@ public sealed class TimelineExporterTests
     }
 
     [Fact]
+    public void A_logfile_event_is_a_creation_time_and_goes_in_crtime()
+    {
+        using var w = new StringWriter();
+        TimelineExporter.WriteBodyfile([Ev("ntfs.logfile", "directory entry added: a.txt")], w);
+
+        var fields = w.ToString().TrimEnd().Split('|');
+        fields[10].Should().Be(T0.ToUnixTimeSeconds().ToString());
+        fields[8].Should().Be("0", "it used to be written as a modification");
+    }
+
+    [Fact]
     public void Bodyfile_replaces_pipes_in_the_message_so_the_record_stays_well_formed()
     {
         using var w = new StringWriter();
@@ -84,6 +95,7 @@ public sealed class TimelineExporterTests
     [InlineData("evtx.security", "Event Time")]
     [InlineData("EVTX.System", "Event Time")]
     [InlineData("lnk.modified", "Content Modification Time")]
+    [InlineData("ntfs.logfile", "Creation Time")]
     [InlineData("something.new", "Event Time")]
     public void Timestamp_description_is_derived_from_source(string source, string expected)
         => TimelineExporter.DescribeTimestamp(source).Should().Be(expected);

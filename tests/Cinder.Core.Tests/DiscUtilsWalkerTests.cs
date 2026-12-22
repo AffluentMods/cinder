@@ -74,8 +74,9 @@ public sealed class DiscUtilsWalkerTests
         deleted.Should().ContainSingle(e => e.Name == "secret-plans.docx",
             "$FILE_NAME survives in the not-in-use record, and the long name is preferred over SECRET~1.DOC");
         var d = deleted.Single(e => e.Name == "secret-plans.docx");
-        d.Path.Should().Contain("[deleted]/");
+        d.Path.Should().Be(@"[deleted]\secret-plans.docx", "it was in the root folder");
         d.Size.Should().Be(4096);
+        d.Inode.Should().Be(66, "that is where the record is in the $MFT, and the number written inside it");
         d.CreatedUtc.Should().NotBeNull();
         d.Extras.Should().ContainKey("mft_index").And.ContainKey("mft_sequence");
     }
@@ -184,10 +185,10 @@ public sealed class DiscUtilsWalkerTests
         var r = DiscUtilsWalker.Walk(image, new WalkOptions(HashFiles: true, HashSizeLimitBytes: 20_000));
 
         var big = r.Entries.First(e => e.Name == "big.bin");
-        big.Size.Should().Be(10, "the listing shows what the directory entry says");
+        big.Size.Should().Be(100_000, "the file record says how long the data is; the copy in the folder index can be stale or forged");
         big.Extras.Should().ContainKey("hash_skipped").And.NotContainKey("sha1").And.NotContainKey("md5");
         big.Extras!["hash_skipped"].Should().Contain("over size limit");
-        r.HashedBytes.Should().BeLessThan(100_000, "reading stopped at the limit instead of running to the end of the data");
+        r.HashedBytes.Should().BeLessThan(100_000, "nothing past the limit was read");
     }
 
     [Fact]

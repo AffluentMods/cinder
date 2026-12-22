@@ -16,6 +16,7 @@
     <!-- NTFS image for DiscUtilsWalkerTests. Built on Windows by tools/ntfs-fixture-gen (DiscUtils
          can only format NTFS where SecurityIdentifier exists); the tests only read it. -->
     <None Include="..\fixtures\ntfs-walker-fixture.img.gz" Link="fixtures\ntfs-walker-fixture.img.gz" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\ntfs-walker-fixture-2.img.gz" Link="fixtures\ntfs-walker-fixture-2.img.gz" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Cinder.Core\Cinder.Core.csproj" />

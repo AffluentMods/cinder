@@ -162,14 +162,16 @@ This is usually the first thing you do with a disk image: list it and look aroun
 
 ## How to use it in Cinder
 1. Pick a disk image (.dd, .raw, .E01, .aff4, .vhd, .vhdx, .iso).
-2. Cinder detects the filesystem — or, for a whole-disk image, walks each partition —
-   and lists every file and folder. The Kind column says which each row is; files
-   have a size and every entry has its timestamps.
+2. Cinder detects the filesystem (or, for a whole-disk image, goes through each
+   partition) and lists every file and folder, hidden and system ones included. The
+   Kind column says which each row is; files have a size and every entry has its
+   timestamps. On NTFS an alternate data stream is a row of its own, named
+   `file.txt:stream`, with Stream in the Kind column.
 3. On NTFS volumes it then reads the $MFT for records that are no longer in use and
-   appends them under a `[deleted]/` path with "deleted" in the Deleted column and
-   their MFT record number in the Inode column. Windows deletes a file by clearing
-   one bit; the name, size and timestamps stay in the record until it is reused.
-   Type `deleted` in the filter box to see only these.
+   appends them under `[deleted]`, in the folder they were in, with "deleted" in the
+   Deleted column. Windows deletes a file by clearing one bit; the name, folder, size
+   and timestamps stay in the record until it is reused. Type `deleted` in the filter
+   box to see only these.
 4. The filter box narrows by any column. The Export menu writes the rows shown.
 5. Known-file filtering: turn on "Hash files during filesystem enumeration" in
    Settings and choose the hash-set database from the Hash sets tool. Every file
@@ -180,15 +182,22 @@ This is usually the first thing you do with a disk image: list it and look aroun
    bookmarks into exhibits.
 
 ## Limits
-- The listing stops at a fixed number of entries on large volumes. A banner says so
-  when it does, and the export then holds only the rows shown.
+- The grid shows 100,000 entries and 50,000 deleted ones at a time. When there are more,
+  a banner says so and its Next rows button goes on. Export writes the page on screen.
+- The same banner counts what could not be read: folders, damaged file records, and
+  partitions that are encrypted or hold a filesystem Cinder does not support.
+- NTFS's own metafiles ($MFT, $LogFile, $Extend and the like) are not listed.
+- NTFS times are read from the file's own record, to the 100 nanoseconds. FnCreated and
+  FnModified are a second set that Windows keeps with the file's name. Programs that
+  forge a file's times do not normally reach those, so a Created time well before
+  FnCreated deserves a closer look (copying or unpacking a file also causes it).
 - A few rows are notes rather than files, with "Note" in the Kind column:
   `[image details]`, `[deleted entries]` and `[hashing]` rows carry information
   about the image or the run.
-- A column appears only when it has something to show. Inode is listed when the
-  filesystem gives entries a record number Cinder can read: today that is deleted
-  NTFS entries only, so live files have an empty Inode cell. Verdict and Sha1
-  appear only when file hashing is switched on in Settings.
+- A column appears only when it has something to show. Inode is the MFT record number on
+  NTFS and the inode on ext; FAT and ISO 9660 have none. Changed, FnCreated and
+  FnModified are for NTFS. Verdict and Sha1 appear only when file hashing is switched on
+  in Settings.
 - An empty cell means "not known" or "does not apply" (a folder has no size). It
   never means zero.
 - On FAT volumes, times are the device's local clock with no time zone. They are
