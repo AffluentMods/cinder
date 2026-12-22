@@ -57,6 +57,14 @@ def _utc_iso(ts) -> str | None:
 
 # -------------------- Registry (regipy) --------------------
 
+def _int_or_none(value: Any) -> int | None:
+    """A whole number, or None when there is none. Never 0: zero is a finding of its own."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _open_hive(path: str):
     try:
         from regipy.registry import RegistryHive  # type: ignore[import-not-found]
@@ -76,7 +84,7 @@ def registry_userassist(params: Any) -> dict[str, Any]:
         out.append({
             "user": r.get("user", ""),
             "program": r.get("name", ""),
-            "run_count": int(r.get("run_count", 0) or 0),
+            "run_count": _int_or_none(r.get("run_count")),
             "focus_ms": r.get("focus_time", None),
             "last_executed": _utc_iso(r.get("last_execution", None)),
         })
@@ -94,7 +102,7 @@ def registry_shimcache(params: Any) -> dict[str, Any]:
         out.append({
             "path": r.get("path", ""),
             "modified": _utc_iso(r.get("last_mod_date", None)),
-            "executed": bool(r.get("exec_flag", False)),
+            "executed": None if r.get("exec_flag") is None else bool(r["exec_flag"]),
         })
     return {"entries": out}
 
@@ -295,7 +303,7 @@ def shellbags(params: Any) -> dict[str, Any]:
             out.append({
                 "user": user, "path": k.name,
                 "first_accessed": None, "last_accessed": _utc_iso(k.last_modified),
-                "access_count": 1,
+                "access_count": None,  # a BagMRU key holds no counter
             })
     except Exception:
         pass
@@ -369,7 +377,7 @@ def _load_evtx(path: str) -> list[dict[str, Any]]:
                 xml = evtx_record_xml_view(r)
                 root = ET.fromstring(xml)
                 sys_el = root.find(f"{ns}System")
-                event_id = int((sys_el.findtext(f"{ns}EventID") or 0) if sys_el is not None else 0)
+                event_id = _int_or_none(sys_el.findtext(f"{ns}EventID")) if sys_el is not None else None
                 provider = sys_el.find(f"{ns}Provider").get("Name", "") if sys_el is not None else ""
                 channel = sys_el.findtext(f"{ns}Channel", "") if sys_el is not None else ""
                 computer = sys_el.findtext(f"{ns}Computer", "") if sys_el is not None else ""
@@ -382,11 +390,11 @@ def _load_evtx(path: str) -> list[dict[str, Any]]:
                         if d.text:
                             summary_parts.append(f"{d.get('Name', '?')}={d.text}")
                 rows.append({
-                    "record_id": int(sys_el.findtext(f"{ns}EventRecordID", "0")) if sys_el is not None else 0,
+                    "record_id": _int_or_none(sys_el.findtext(f"{ns}EventRecordID")) if sys_el is not None else None,
                     "event_id": event_id, "provider": provider, "channel": channel,
                     "computer": computer, "user": None, "timestamp": ts_str,
                     "level": level,
-                    "summary": " | ".join(summary_parts[:6]) or f"EventID {event_id}",
+                    "summary": " | ".join(summary_parts[:6]) or f"EventID {'not recorded' if event_id is None else event_id}",
                 })
             except Exception as ex:
                 sys.stderr.write(f"[evtx] record skipped: {ex}\n")
@@ -562,7 +570,7 @@ def srum_applications(params: Any) -> dict[str, Any]:
                 # we just surface row count so the UI shows progress.
                 _ = row
                 out.append({"user": "?", "application": "?", "timestamp": None,
-                            "fg_cpu_ms": 0, "bytes_read": 0, "bytes_written": 0})
+                            "fg_cpu_ms": None, "bytes_read": None, "bytes_written": None})
             break
     finally:
         db.close()

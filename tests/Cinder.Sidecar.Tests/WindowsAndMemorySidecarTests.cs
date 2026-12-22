@@ -193,6 +193,27 @@ public sealed class WindowsArtifactSidecarTests
 
         (await Collect(sidecar.ReadSrumApplicationsAsync("SRUDB.dat"))).Single().Timestamp.Should().BeNull();
     }
+
+    [Fact]
+    public async Task A_number_the_evidence_does_not_hold_is_unknown_not_zero()
+    {
+        var sidecar = new WindowsArtifactSidecar(new FakeChannelFactory(() => new FakeSidecarChannel(_ => JsonNode.Parse(
+            """{"entries": [{"program": "a.exe", "executable": "A.EXE", "path": "p", "application": "a", "run_count": null, "fg_cpu_ms": null}]}"""))).Open);
+
+        var assist = (await Collect(sidecar.ReadUserAssistAsync("NTUSER.DAT"))).Single();
+        assist.RunCount.Should().BeNull();
+        assist.Summary.Should().Be("a.exe (run count not recorded)");
+        (await Collect(sidecar.ReadPrefetchAsync("p"))).Single().RunCount.Should().BeNull();
+        (await Collect(sidecar.ReadShimCacheAsync("SYSTEM"))).Single().Executed.Should().BeNull("not known to have run is not the same as did not run");
+        (await Collect(sidecar.ReadShellbagsAsync("NTUSER.DAT", "ann"))).Single().AccessCount.Should().BeNull();
+        var srum = (await Collect(sidecar.ReadSrumApplicationsAsync("SRUDB.dat"))).Single();
+        srum.ForegroundCpuMs.Should().BeNull();
+        srum.BytesRead.Should().BeNull();
+        srum.BytesWritten.Should().BeNull();
+        var record = (await Collect(sidecar.ReadEvtxAsync("x.evtx"))).Single();
+        record.EventId.Should().BeNull();
+        record.EventRecordId.Should().BeNull();
+    }
 }
 
 /// <summary>VolatilitySidecar against canned replies shaped like <c>parsers/memory/vol_worker.py</c>'s.</summary>
