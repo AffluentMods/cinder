@@ -243,7 +243,7 @@ public sealed class ReportFidelityTests : IDisposable
         await log.AppendAsync(id, "alice", CustodyAction.EvidenceImaged, """{"Source":"E:","Complete":false,"Error":"device gone"}""");
 
         var markdown = Build(await CaseReport.ReadAsync(store, key));
-        markdown.Should().Contain("These 3 did not cover all of it");
+        markdown.Should().Contain("4 runs against evidence. 3 did not cover all of it");
         markdown.Should().Contain("2 folders could not be opened").And.Contain("access denied").And.NotContain("E:\\\\loop: link");
         markdown.Should().Contain("cut short at 50,000 rows").And.Contain("The image was not finished: device gone");
     }

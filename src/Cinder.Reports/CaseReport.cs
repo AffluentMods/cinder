@@ -135,7 +135,7 @@ public sealed class CaseReport
             ? "The custody log records no tool runs, so this report cannot say what was examined."
             : rows.Count == 0
                 ? $"The custody log records {Count(runs, "run")} against evidence, and none of them recorded leaving anything out. Runs made with earlier versions of Cinder did not always record it."
-                : $"The custody log records {Count(runs, "run")} against evidence. {(rows.Count == 1 ? "This one" : $"These {rows.Count}")} did not cover all of it, so something missing from this report may still be in the evidence.";
+                : $"The custody log records {Count(runs, "run")} against evidence. {ReportText.Number(rows.Count)} did not cover all of it, so something missing from this report may still be in the evidence.";
         report.AddSection("What was not covered", body,
             tables: rows.Count == 0 ? null : [new ReportTable("Incomplete runs", ["Entry", "Tool", "Evidence", "What was left out"], rows)]);
     }

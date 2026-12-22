@@ -193,7 +193,8 @@ internal sealed partial class QuestPdfDocument : IDocument
             RenderMarkdown(col, section.MarkdownBody);
             foreach (var table in section.Tables ?? [])
             {
-                col.Item().PaddingTop(6).Text(V(table.Title)).FontSize(12).SemiBold();
+                // Keep the title with the start of its table.
+                col.Item().EnsureSpace(80).PaddingTop(6).Text(V(table.Title)).FontSize(12).SemiBold();
                 col.Item().Element(c => RenderTable(c, table.Headers, table.Rows));
             }
             foreach (var e in section.Exhibits)
@@ -293,7 +294,7 @@ internal sealed partial class QuestPdfDocument : IDocument
                 {
                     // Give the columns with more to say more room, within reason.
                     var widest = rows.Take(200).Select(r => i < r.Count ? r[i].Length : 0).Append(i < headers.Count ? headers[i].Length : 0).Max();
-                    c.RelativeColumn(Math.Clamp(widest, 6, 48));
+                    c.RelativeColumn(Math.Clamp(widest, 10, 48));
                 }
             });
             table.Header(h =>
