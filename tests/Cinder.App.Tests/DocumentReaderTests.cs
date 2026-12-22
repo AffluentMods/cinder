@@ -295,4 +295,85 @@ public class DocumentReaderTests : IDisposable
         var broken = Write("broken.docx", "this is not a zip archive");
         (await DocumentReader.ReadAsync(broken)).Status.Should().StartWith("Failed to extract");
     }
+
+    private const string Rel = "xmlns:r=\"urn:rel\"";
+
+    private static string Rels(params (string Id, string Target)[] items) =>
+        "<Relationships xmlns=\"urn:x\">" + string.Concat(items.Select(i => $"<Relationship Id=\"{i.Id}\" Target=\"{i.Target}\"/>")) + "</Relationships>";
+
+    [Fact]
+    public async Task Slides_come_in_the_order_they_are_shown_not_the_order_of_their_file_names()
+    {
+        static string Slide(string text) => $"<sld xmlns=\"urn:x\"><t>{text}</t></sld>";
+        var path = WriteZip("deck.pptx",
+            ("ppt/presentation.xml", $"<presentation xmlns=\"urn:x\" {Rel}><sldIdLst><sldId id=\"256\" r:id=\"b\"/><sldId id=\"257\" r:id=\"a\"/><sldId id=\"258\" r:id=\"c\"/></sldIdLst></presentation>"),
+            ("ppt/_rels/presentation.xml.rels", Rels(("a", "slides/slide2.xml"), ("b", "/ppt/slides/slide10.xml"), ("c", "slides/slide1.xml"))),
+            ("ppt/slides/slide1.xml", Slide("third")), ("ppt/slides/slide10.xml", Slide("first")),
+            ("ppt/slides/slide2.xml", Slide("second")), ("ppt/slides/slide3.xml", Slide("orphan")));
+
+        var text = (await DocumentReader.ReadAsync(path)).Text.ReplaceLineEndings("\n");
+        text.Should().Contain("=== Slide 1 ===\nfirst").And.Contain("=== Slide 2 ===\nsecond").And.Contain("=== Slide 3 ===\nthird");
+        text.Should().Contain("slide3 (not listed in the presentation) ===\norphan");
+    }
+
+    [Fact]
+    public async Task Without_an_index_slides_come_by_number()
+    {
+        var path = WriteZip("bare.pptx",
+            ("ppt/slides/slide10.xml", "<s xmlns=\"urn:x\"><t>ten</t></s>"), ("ppt/slides/slide2.xml", "<s xmlns=\"urn:x\"><t>two</t></s>"));
+        var text = (await DocumentReader.ReadAsync(path)).Text;
+        text.IndexOf("two", StringComparison.Ordinal).Should().BeLessThan(text.IndexOf("ten", StringComparison.Ordinal));
+        text.Should().NotContain("not listed");
+    }
+
+    [Fact]
+    public async Task Empty_cells_keep_their_place_and_sheets_have_their_own_names()
+    {
+        var path = WriteZip("gaps.xlsx",
+            ("xl/workbook.xml", $"<workbook xmlns=\"urn:x\" {Rel}><sheets><sheet name=\"Ledger\" r:id=\"a\"/><sheet name=\"Off books\" state=\"hidden\" r:id=\"b\"/></sheets></workbook>"),
+            ("xl/_rels/workbook.xml.rels", Rels(("a", "worksheets/sheet2.xml"), ("b", "worksheets/sheet1.xml"))),
+            ("xl/worksheets/sheet1.xml", "<w xmlns=\"urn:x\"><row><c><v>9</v></c></row></w>"),
+            ("xl/worksheets/sheet2.xml",
+                "<w xmlns=\"urn:x\"><row><c r=\"A1\"><v>1</v></c><c r=\"B1\"/><c r=\"D1\"><v>4</v></c></row><row><c r=\"C2\"><v>3</v></c></row></w>"));
+
+        var text = (await DocumentReader.ReadAsync(path)).Text.ReplaceLineEndings("\n");
+        text.Should().Contain("=== Sheet 1 (Ledger) ===\n1\t\t\t4\n\t\t3\n");
+        text.Should().Contain("=== Sheet 2 (Off books, hidden) ===\n9\n");
+    }
+
+    [Theory]
+    [InlineData("A1", 0)]
+    [InlineData("Z9", 25)]
+    [InlineData("AA1", 26)]
+    [InlineData("XFD1048576", 16383)]
+    [InlineData("XFE1", null)]
+    [InlineData("ZZZZZZZZZZZZZZZZ1", null)]
+    [InlineData("12", null)]
+    [InlineData(null, null)]
+    public void A_cell_reference_gives_its_column_or_nothing(string? reference, int? expected) =>
+        DocumentReader.ColumnOf(reference).Should().Be(expected);
+
+    [Fact]
+    public async Task A_stopped_read_is_not_reported_as_a_damaged_document()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var act = () => DocumentReader.ReadAsync(Write("note.txt", "text"), cts.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task Text_cut_at_the_limit_is_flagged_and_the_tool_warns_about_it()
+    {
+        var path = Write("long.txt", new string('a', DocumentReader.MaxOutputChars + 5));
+        (await DocumentReader.ReadAsync(path)).Truncated.Should().BeTrue();
+
+        var tool = new Cinder.App.ViewModels.Tools.DocumentsTool();
+        await tool.OpenPathAsync(path, CancellationToken.None);
+        tool.CoverageNotice.Should().Contain("holds more text than is shown");
+
+        await tool.OpenPathAsync(Write("short.txt", "all of it"), CancellationToken.None);
+        tool.CoverageNotice.Should().BeNull();
+        tool.Content.Should().Be("all of it");
+    }
 }

@@ -77,6 +77,7 @@ public class MemoryAndTruncationTests : IDisposable
         evil["Depth"].Should().Be("1");
         evil["Name"].Should().Be("  evil.exe", "the name is indented by its depth");
         TabularExporter.ToDictionary(rows[0])["Name"].Should().Be("System");
+        evil["Handles"].Should().BeNullOrEmpty("Volatility gave no handle count, which is not a count of 0");
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Cinder.App.Services;
 using Cinder.Core.Evidence;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -75,15 +76,25 @@ public sealed partial class GalleryTool : ToolViewModel
         SelectedItem = null;
     }
 
-    private async Task LoadAsync(string folder, CancellationToken ct)
+    internal async Task LoadAsync(string folder, CancellationToken ct)
     {
+        // The run belongs to the case it started under, even if the examiner switches case before it ends.
+        var custodyCase = ActiveCaseContext.Current;
         IsLoading = true;
         StatusLine = "Looking for images…";
+        var previous = Items.ToList();
         Items.Clear();
         SelectedItem = null;
+        foreach (var item in previous)
+        {
+            // Pixels live outside the garbage collector's view, so 500 of them are let go now.
+            item.Thumbnail?.Dispose();
+        }
+        ReleaseResults();
+        SetCoverage(null);
+        var skips = new ScanCompleteness();
         try
         {
-            var skips = new ScanCompleteness();
             var (paths, more) = await Task.Run(() => FindImages(folder, MaxImages, ct, skips), ct);
 
             // Decoding is the slow part and runs on the thread pool, a few images at a time, so
@@ -100,15 +111,26 @@ public sealed partial class GalleryTool : ToolViewModel
                 }
                 StatusLine = $"Loading thumbnails… {Items.Count:N0} of {paths.Count:N0}";
             }
-            StatusLine = DescribeLoad(Items.Count, more, (int)skips.Count(ScanGapKind.UnreadFolder));
+            if (more)
+            {
+                skips.Add(ScanGapKind.LimitReached, folder, $"only the first {MaxImages:N0} images are shown. Pick a subfolder to see the others");
+            }
+            TieResultsTo(custodyCase);
+            SetCoverage(skips);
+            StatusLine = DescribeLoad(Items.Count, more);
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, folder, "completed", rows: Items.Count,
+                truncated: !skips.IsComplete, coverage: skips);
         }
         catch (OperationCanceledException)
         {
+            TieResultsTo(custodyCase);
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, folder, "stopped", rows: Items.Count, truncated: true, coverage: skips);
             StatusLine = $"Stopped. {Items.Count:N0} image{(Items.Count == 1 ? "" : "s")} loaded before stopping.";
         }
         catch (Exception ex)
         {
             StatusLine = $"Could not read {folder}: {ex.Message}";
+            await ActiveCaseContext.LogRunAsync(custodyCase, Id, folder, "failed", rows: 0, reason: ex.Message);
         }
         finally
         {
@@ -152,12 +174,34 @@ public sealed partial class GalleryTool : ToolViewModel
         return FolderScan.SkippedNote(skippedFolders) is { } skipped ? $"{text} {skipped}" : text;
     }
 
+    /// <summary>
+    /// The most pixels Cinder decodes. Drawn, a pixel takes four bytes whatever the file's own
+    /// size: a 60 KB PNG can declare 30,000 by 30,000 and ask for 3.6 GB. This is above the
+    /// largest phone cameras (200 megapixels).
+    /// </summary>
+    internal const long MaxPixels = 210_000_000;
+
+    /// <summary>Reads the picture's declared size from its header, decoding nothing, and refuses one that is too large.</summary>
+    internal static void ThrowIfTooLargeToDraw(Stream image)
+    {
+        // Through a wrapper, because the codec closes the stream it is given.
+        using var data = new SkiaSharp.SKManagedStream(image, disposeManagedStream: false);
+        using var codec = SkiaSharp.SKCodec.Create(data);
+        image.Position = 0;
+        if (codec is not null && (long)codec.Info.Width * codec.Info.Height > MaxPixels)
+        {
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                $"The picture is {codec.Info.Width:N0} by {codec.Info.Height:N0} pixels, too large to draw. Its file is not affected."));
+        }
+    }
+
     private static GalleryItem MakeItem(string path)
     {
         Bitmap? thumb = null;
         try
         {
             using var fs = File.OpenRead(path);
+            ThrowIfTooLargeToDraw(fs);
             thumb = Bitmap.DecodeToWidth(fs, 160);
         }
         catch
@@ -219,14 +263,19 @@ public sealed partial class GalleryTool : ToolViewModel
     private static (Bitmap? bmp, List<ExifRow> exif, string dims, string? gps) LoadFullSize(string path)
     {
         Bitmap? bmp = null;
+        var exif = new List<ExifRow>();
         try
         {
             using var fs = File.OpenRead(path);
+            ThrowIfTooLargeToDraw(fs);
             bmp = new Bitmap(fs);
         }
-        catch { /* keep bmp null — UI shows "preview unavailable" */ }
+        catch (Exception ex)
+        {
+            // The panel says there is no preview; the list below it says why.
+            exif.Add(new ExifRow("Preview", ex.Message));
+        }
 
-        var exif = new List<ExifRow>();
         string dims = bmp is null ? "" : $"{bmp.PixelSize.Width} × {bmp.PixelSize.Height}";
         string? gps = null;
 

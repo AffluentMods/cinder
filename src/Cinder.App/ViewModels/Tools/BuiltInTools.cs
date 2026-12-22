@@ -242,7 +242,7 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         var rows = new List<object>(records.Count);
         foreach (var r in records)
         {
-            var depth = (int)TryInt(r, Cinder.App.Services.Vol3Runner.DepthKey);
+            var depth = (int)(TryInt(r, Cinder.App.Services.Vol3Runner.DepthKey) ?? 0);
             rows.Add(new
             {
                 Pid = TryInt(r, "PID"),
@@ -260,8 +260,9 @@ public sealed partial class MemoryTool : SidecarToolViewModel
         return rows;
     }
 
-    private static long TryInt(IDictionary<string, object?> d, string k) =>
-        d.TryGetValue(k, out var v) ? v switch { long l => l, int i => i, _ => 0 } : 0;
+    /// <summary>A number, or null when Volatility gave none: a process with no handle count is not one with 0 handles.</summary>
+    private static long? TryInt(IDictionary<string, object?> d, string k) =>
+        d.TryGetValue(k, out var v) ? v switch { long l => l, int i => i, _ => null } : null;
 
     private static string TryStr(IDictionary<string, object?> d, string k)
         => d.TryGetValue(k, out var v) ? v?.ToString() ?? "" : "";
