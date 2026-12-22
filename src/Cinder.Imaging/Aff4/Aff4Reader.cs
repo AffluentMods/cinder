@@ -39,7 +39,7 @@ public sealed partial class Aff4Reader : IDisposable
     private readonly int _minor;
     private readonly string _tool;
 
-    private Aff4Reader(FileStream file, ZipArchive zip)
+    internal Aff4Reader(FileStream file, ZipArchive zip)
     {
         _file = file;
         _zip = zip;

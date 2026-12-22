@@ -282,6 +282,56 @@ public sealed class ContainerIntegrityTests : IDisposable
     }
 
     [Fact]
+    public async Task Aff4_data_that_could_not_be_read_once_is_read_again()
+    {
+        var dir = Directory.CreateTempSubdirectory("cinder-aff4-once");
+        try
+        {
+            var data = new byte[1 << 20];
+            new Random(9).NextBytes(data);
+            var source = Path.Combine(dir.FullName, "source.bin");
+            var path = Path.Combine(dir.FullName, "image.aff4");
+            File.WriteAllBytes(source, data);
+            await new InProcessImager().ImageAsync(new ImageJob(source, path, ImageFormat.Aff4));
+
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var flaky = new FailsOnce(File.ReadAllBytes(path));
+            using var zip = new System.IO.Compression.ZipArchive(flaky, System.IO.Compression.ZipArchiveMode.Read);
+            using var reader = new Cinder.Imaging.Aff4.Aff4Reader(file, zip);
+            await using var stream = reader.OpenStream();
+            var buffer = new byte[4096];
+
+            flaky.Armed = true;
+            var first = () => stream.Read(buffer, 0, buffer.Length);
+            first.Should().Throw<IOException>("the failure is not hidden");
+
+            stream.Position = 0;
+            stream.ReadExactly(buffer);
+            buffer.Should().Equal(data[..4096], "one failed read must not turn 64 MiB into zeros");
+            reader.DamagedChunks.Should().BeEmpty();
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    private sealed class FailsOnce(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public bool Armed { get; set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Armed)
+            {
+                Armed = false;
+                throw new IOException("a read error that goes away");
+            }
+            return base.Read(buffer, offset, count);
+        }
+    }
+
+    [Fact]
     public void Aff4_that_announces_an_impossible_size_is_refused()
     {
         Aff4Fixture.Write(At("liar.aff4"), 32768, long.MaxValue / 2, [EwfBuilder.Deflate(new byte[32768])]);
