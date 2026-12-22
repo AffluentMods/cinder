@@ -163,6 +163,22 @@ public abstract partial class ToolViewModel : ViewModelBase
     internal bool ResultsAreFromAnotherCase =>
         _hasTiedResults && ResultCase is not null && !ResultCase.IsSameCase(Services.ActiveCaseContext.Current);
 
+    /// <summary>
+    /// For the tools whose list grows with every folder added: the sentence that refuses to add
+    /// to a list started under another case (or under none), or null when it belongs here. One
+    /// list cannot be the record of two cases.
+    /// </summary>
+    protected string? RefuseToMixCases()
+    {
+        var open = Services.ActiveCaseContext.Current;
+        if (!_hasTiedResults || (ResultCase is null ? open is null : ResultCase.IsSameCase(open)))
+        {
+            return null;
+        }
+        var from = ResultCase is null ? "was started with no case open" : $"belongs to the case \"{ResultCase.Name}\"";
+        return $"Nothing added: this list {from}. Clear it first, then add to it.";
+    }
+
     /// <summary>Where an export of the results is recorded: the case they came from, else the open one.</summary>
     protected CaseSession? ExportCase => (_hasTiedResults ? ResultCase : null) ?? Services.ActiveCaseContext.Current;
 
