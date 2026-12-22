@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -50,6 +51,12 @@ public sealed class Workflow
             {
                 throw new WorkflowDefinitionException($"Workflow '{Name}' has a node with no id (kind '{node.Kind}').");
             }
+            // Ids are shown to the examiner and written into the report. A line break in one could
+            // add a made-up result line there, and a direction mark can reverse what is read.
+            if (HasHiddenCharacters(node.Id) || HasHiddenCharacters(node.Kind))
+            {
+                throw new WorkflowDefinitionException($"Workflow '{Name}' has a node whose id or kind contains a line break or other hidden character.");
+            }
             if (!byId.TryAdd(node.Id, node))
             {
                 throw new WorkflowDefinitionException($"Workflow '{Name}' defines node id '{node.Id}' more than once.");
@@ -101,6 +108,10 @@ public sealed class Workflow
         }
         return ordered;
     }
+
+    private static bool HasHiddenCharacters(string? text) =>
+        text is not null && text.Any(c => char.IsControl(c)
+            || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 }
 
 /// <summary>The workflow definition itself is invalid — nothing was run.</summary>

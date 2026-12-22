@@ -37,7 +37,7 @@ public sealed partial class EmailTool
                 }
             case ".pst":
             case ".ost":
-                return ReadPst(ResolvePython(), path, RowBudget, ct);
+                return ReadPst(Cinder.App.Services.PythonLauncher.ResolvePython(), path, RowBudget, ct);
             default:
                 throw new InvalidOperationException(
                     $"Email reads .msg, .eml, .mbox, .pst and .ost files. {Path.GetFileName(path)} is none of these.");
@@ -179,18 +179,7 @@ pff.close()
     {
         var rows = new List<object>();
         var skips = new ScanCompleteness();
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = python,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = Path.GetDirectoryName(python) ?? "",
-        };
-        // "-c" puts the current folder first on the import path, where a json.py planted in an
-        // evidence folder would be run. Python 3.11 and later leave it out when this is set.
-        psi.Environment["PYTHONSAFEPATH"] = "1";
+        var psi = Cinder.App.Services.PythonLauncher.NewStartInfo(python);
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add(PstScript);
         psi.ArgumentList.Add(Path.GetFullPath(path));
@@ -307,18 +296,4 @@ pff.close()
     /// <summary>The last non-empty line of a traceback: the part that names the actual error.</summary>
     internal static string LastLine(string? text) =>
         (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
-
-    private static string ResolvePython()
-    {
-        var venv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinder", "venv");
-        var local = OperatingSystem.IsWindows()
-            ? Path.Combine(venv, "Scripts", "python.exe")
-            : Path.Combine(venv, "bin", "python");
-        if (File.Exists(local)) return local;
-
-        // Absolute path, not a bare name — see ExecutableResolver for why that matters here.
-        return ExecutableResolver.ResolveRequired(
-            OperatingSystem.IsWindows() ? "python.exe" : "python3",
-            "Install Python 3.12+ and make sure it is on PATH.");
-    }
 }

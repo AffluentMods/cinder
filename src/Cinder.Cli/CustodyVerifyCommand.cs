@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace Cinder.Cli;
 
 /// <summary>
-/// <c>cinder custody verify &lt;case-path&gt;</c> — walks the chain-of-custody log of every case
+/// <c>cinder-cli custody verify &lt;case-path&gt;</c> — walks the chain-of-custody log of every case
 /// in a case file and reports, per case, whether the hash chain is intact.
 ///
 /// <para>The exit code is the contract, because this verb is what a script or a CI job gates
@@ -26,38 +26,23 @@ public static class CustodyVerifyCommand
     public const int ExitBroken = 1;
     public const int ExitUnreadable = 2;
 
-    private const string Usage = """
-        usage: cinder custody verify <case-path> [--attestation <file>]... [--trust <key>]... [--require-signature]
-          --attestation        a signature exported earlier, which the log must still match
-          --trust              a colleague's .pub file or SHA256: fingerprint to accept
-          --require-signature  fail unless a trusted signature covers each case
-        exit 0 = nothing wrong found, 1 = broken, 2 = could not be checked
-        """;
-
-    /// <summary>The whole verb, from the arguments after <c>custody</c>.</summary>
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string? keyPath = null, CancellationToken ct = default)
+    public static CliCommand Command { get; } = new("custody verify",
+        "<case-path> [--attestation <file>]... [--trust <key>]... [--require-signature]",
+        "check the custody log: exit 0 = nothing wrong found, 1 = broken, 2 = could not be checked. "
+            + "--attestation: a signature exported earlier, which the log must still match. "
+            + "--trust: a colleague's .pub file or SHA256: fingerprint. "
+            + "--require-signature: fail unless a trusted signature covers each case",
+        RunAsync)
     {
-        ArgumentNullException.ThrowIfNull(output);
-        ArgumentNullException.ThrowIfNull(error);
-        CommandArgs a;
-        string path;
-        try
-        {
-            if (args.FirstOrDefault() != "verify")
-            {
-                throw new UsageException("expected 'custody verify'");
-            }
-            a = new CommandArgs(args[1..], ["--attestation", "--trust"], ["--require-signature"]);
-            path = a.ExactPaths(1, "one case path")[0];
-        }
-        catch (UsageException ex)
-        {
-            // Not 1: a script must not mistake a typing error for a broken log.
-            error.WriteLine($"cinder: {ex.Message}");
-            error.WriteLine(Usage);
-            return ExitUnreadable;
-        }
+        Positionals = 1,
+        Options = ["--attestation", "--trust"],
+        Repeatable = ["--attestation", "--trust"],
+        Flags = ["--require-signature"],
+    };
 
+    private static async Task<int> RunAsync(CliArguments a, CliContext context)
+    {
+        var (_, output, error, ct) = context;
         var supplied = new List<CustodyAttestation>();
         var trusted = new List<string>();
         try
@@ -76,7 +61,7 @@ public static class CustodyVerifyCommand
             error.WriteLine($"cinder: {ex.Message}");
             return ExitUnreadable;
         }
-        return await RunAsync(path, output, error, keyPath, trusted, supplied, a.Has("--require-signature"), ct).ConfigureAwait(false);
+        return await RunAsync(a[0], output, error, context.KeyPath, trusted, supplied, a.Has("--require-signature"), ct).ConfigureAwait(false);
     }
 
     public static Task<int> RunAsync(string casePath, TextWriter output, TextWriter error, CancellationToken ct = default) =>

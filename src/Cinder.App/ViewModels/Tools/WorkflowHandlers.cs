@@ -151,7 +151,21 @@ internal static class WorkflowHandlers
                 sb.AppendLine("```");
                 sb.AppendLine();
             }
-            await File.WriteAllTextAsync(dest, sb.ToString(), ct);
+            // CreateNew: a workflow file must never be able to replace something that is already there.
+            try
+            {
+                if (Path.GetDirectoryName(dest) is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                }
+                await using var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                await using var writer = new StreamWriter(file);
+                await writer.WriteAsync(sb.ToString().AsMemory(), ct);
+            }
+            catch (IOException ex) when (File.Exists(dest))
+            {
+                throw Fail(node, $"{dest} already exists or could not be written ({ex.Message.TrimEnd('.')})");
+            }
             Ok(node, $"Wrote the summary to {dest}.");
             return dest;
         });
@@ -160,6 +174,10 @@ internal static class WorkflowHandlers
         runner.Register("index", async (node, priorOutputs, ct) =>
         {
             var indexDir = GetParam(node, "path") ?? Path.Combine(Path.GetTempPath(), "cinder-index-" + Guid.NewGuid().ToString("N"));
+            if (File.Exists(indexDir) || (Directory.Exists(indexDir) && Directory.EnumerateFileSystemEntries(indexDir).Any()))
+            {
+                throw Fail(node, $"{indexDir} already has something in it, and an index is only written to a new folder");
+            }
             Directory.CreateDirectory(indexDir);
             await Task.Yield();
             ct.ThrowIfCancellationRequested();

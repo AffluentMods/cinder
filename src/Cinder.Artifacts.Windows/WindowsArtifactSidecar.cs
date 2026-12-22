@@ -53,7 +53,15 @@ public sealed class WindowsArtifactSidecar
     {
         await using var sc = _open();
         var resp = await sc.InvokeAsync(method, args, null, null, ct).ConfigureAwait(false);
-        return (resp as JsonObject) ?? new JsonObject();
+        var result = (resp as JsonObject) ?? new JsonObject();
+        // Prefetch reports its own skipped files in its result; for the others this is the only
+        // place the caller hears that part of a hive could not be read.
+        if (method != "prefetch" && SidecarJson.Objects(result["skipped"]).ToList() is { Count: > 0 } skipped)
+        {
+            _logger.LogWarning("{Method}: {Count} part(s) could not be read; first: {Key}: {Reason}",
+                method, skipped.Count, SidecarJson.String(skipped[0]["key"]), SidecarJson.String(skipped[0]["reason"]));
+        }
+        return result;
     }
 
     // The worker derives every timestamp below from a FILETIME, an epoch or a registry key
@@ -129,10 +137,12 @@ public sealed class WindowsArtifactSidecar
         var resp = await InvokeAsync("registry_wifi", new JsonObject { ["software_hive"] = softwareHive }, ct).ConfigureAwait(false);
         foreach (var r in SidecarJson.Objects(resp["entries"]))
         {
+            // Windows writes these two as local time and no zone, so they are not instants.
             yield return new WifiNetworkArtifact(
                 Str(r["ssid"]),
                 Ts(r["first_seen"]), Ts(r["last_seen"]),
-                SidecarJson.String(r["auth"]));
+                SidecarJson.String(r["auth"]),
+                new Dictionary<string, string> { [SidecarJson.TimeBasisKey] = SidecarJson.TimeBasisLocalUnknownZone });
         }
     }
 
@@ -215,8 +225,9 @@ public sealed class WindowsArtifactSidecar
             yield return new JumplistEntry(
                 Str(r["user"], user),
                 Str(r["app_id"]),
-                Str(r["target_path"]),
-                Ts(r["access_time"]));
+                SidecarJson.String(r["target_path"]),
+                Ts(r["access_time"]),
+                SidecarJson.String(r["source_file"]));
         }
     }
 

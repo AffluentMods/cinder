@@ -253,6 +253,8 @@ def test_corrupt_database_returns_an_error_field_not_an_exception(tmp_path) -> N
 
 
 def test_missing_database_and_unknown_browser() -> None:
+    # Both used to answer {"entries": []}, the same as a profile with no history.
     with tempfile.TemporaryDirectory() as d:
-        assert ww.browser_history({"profile_path": d, "browser": "chrome"}) == {"entries": []}
-        assert ww.browser_history({"profile_path": d, "browser": "netscape"}) == {"entries": []}
+        assert ww.browser_history({"profile_path": d, "browser": "chrome"})["read_error"]
+        with pytest.raises(ValueError):
+            ww.browser_history({"profile_path": d, "browser": "netscape"})

@@ -6,47 +6,27 @@ using Cinder.Core.Custody;
 
 namespace Cinder.Cli;
 
-/// <summary><c>cinder case create | migrate | pack | unpack</c>.</summary>
+/// <summary><c>cinder-cli case create | migrate | pack | unpack</c>.</summary>
 public static class CaseCommand
 {
     /// <summary>A bundle travels by mail and cloud drive, where anyone may try passphrases for as long as they like.</summary>
     public const int MinPassphraseLength = 12;
 
-    private const string Usage = """
-        usage: cinder case create <case-path> --name <name> [--examiner <name>]
-               cinder case migrate <case-path>
-               cinder case pack <case-path> --out <bundle> [--force]
-               cinder case unpack <bundle> --out <folder>
-        The passphrase is asked for, or read from standard input. It is never an argument.
-        """;
+    private const string AboutPassphrase = "The passphrase is asked for, or read from standard input. It is never an argument.";
 
-    public static async Task<int> RunAsync(string[] args, Func<string, string?> readPassphrase, TextWriter output, TextWriter error, CancellationToken ct = default)
-    {
-        try
-        {
-            return args.FirstOrDefault() switch
-            {
-                "create" => await CreateAsync(args[1..], output, ct).ConfigureAwait(false),
-                "migrate" => Migrate(args[1..], output),
-                "pack" => await PackAsync(args[1..], readPassphrase, output, ct).ConfigureAwait(false),
-                "unpack" => await UnpackAsync(args[1..], readPassphrase, output, ct).ConfigureAwait(false),
-                null => throw new UsageException("expected create, migrate, pack or unpack"),
-                var verb => throw new UsageException($"unknown verb 'case {verb}'"),
-            };
-        }
-        catch (UsageException ex)
-        {
-            error.WriteLine($"cinder: {ex.Message}");
-            error.WriteLine(Usage);
-            return 1;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException
-            or CaseFileException or InvalidDataException or CryptographicException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            error.WriteLine($"cinder: {ex.Message}");
-            return 2;
-        }
-    }
+    public static IReadOnlyList<CliCommand> Commands { get; } =
+    [
+        new("case create", "<case-path> --name <name> [--examiner <name>]", "create a new case file", CreateAsync)
+            { Positionals = 1, Options = ["--name", "--examiner"], Required = ["--name"] },
+        new("case migrate", "<case-path>", "bring a case file made by an older Cinder up to date", MigrateAsync)
+            { Positionals = 1 },
+        new("case pack", "<case-path> --out <bundle> [--force]", "make an encrypted copy of a case. " + AboutPassphrase,
+            PackAsync)
+            { Positionals = 1, Options = ["--out"], Flags = ["--force"], Required = ["--out"] },
+        new("case unpack", "<bundle> --out <folder>", "open an encrypted copy. " + AboutPassphrase,
+            UnpackAsync)
+            { Positionals = 1, Options = ["--out"], Required = ["--out"] },
+    ];
 
     /// <summary>Asks at the console without showing what is typed, or takes one line from a pipe.</summary>
     public static string? ReadPassphrase(string prompt)
@@ -72,44 +52,45 @@ public static class CaseCommand
         return typed.ToString();
     }
 
-    private static async Task<int> CreateAsync(string[] args, TextWriter output, CancellationToken ct)
+    private static async Task<int> CreateAsync(CliArguments a, CliContext context)
     {
-        var a = new CommandArgs(args, ["--name", "--examiner"], []);
-        var path = a.ExactPaths(1, "one case path")[0];
-        var name = a.Value("--name") ?? throw new UsageException("--name is needed");
+        var path = a[0];
+        if (File.Exists(path))
+        {
+            throw new IOException($"{path} already exists. A new case needs a new file.");
+        }
         var store = new CaseStore(path);
-        var c = await new CaseService(store, new CustodyLog(store)).CreateAsync(name, a.Value("--examiner") ?? Environment.UserName, null, ct).ConfigureAwait(false);
-        output.WriteLine($"Created case {c.Id:D} at {path}");
+        var c = await new CaseService(store, new CustodyLog(store)).CreateAsync(a.Value("--name")!, a.Value("--examiner") ?? Environment.UserName, null, context.Cancel).ConfigureAwait(false);
+        context.Out.WriteLine($"Created case {c.Id:D} at {path}");
         return 0;
     }
 
-    private static int Migrate(string[] args, TextWriter output)
+    private static Task<int> MigrateAsync(CliArguments a, CliContext context)
     {
-        var path = new CommandArgs(args, [], []).ExactPaths(1, "one case path")[0];
         // A mistyped path would otherwise be created as an empty case file.
-        var store = new CaseStore(path);
+        var store = new CaseStore(a[0]);
         store.EnsureIsCase();
-        output.WriteLine($"Schema version: {store.Migrate()}");
-        return 0;
+        context.Out.WriteLine($"Schema version: {store.Migrate()}");
+        return Task.FromResult(0);
     }
 
-    private static async Task<int> PackAsync(string[] args, Func<string, string?> readPassphrase, TextWriter output, CancellationToken ct)
+    private static async Task<int> PackAsync(CliArguments a, CliContext context)
     {
-        var a = new CommandArgs(args, ["--out"], ["--force"]);
-        var path = a.ExactPaths(1, "one case path")[0];
-        var bundle = Path.GetFullPath(a.Value("--out") ?? throw new UsageException("--out is needed"));
+        var ct = context.Cancel;
+        var path = a[0];
+        var bundle = Path.GetFullPath(a.Value("--out")!);
         CaseStore.OpenReadOnly(path).EnsureIsCase();
         if (File.Exists(bundle) && !a.Has("--force"))
         {
             throw new IOException($"{bundle} already exists. Use --force to replace it.");
         }
 
-        var passphrase = readPassphrase("Passphrase: ");
+        var passphrase = context.ReadPassphrase("Passphrase: ");
         if (passphrase is null || passphrase.Length < MinPassphraseLength)
         {
             throw new InvalidOperationException($"The passphrase must have at least {MinPassphraseLength} characters.");
         }
-        if (!Console.IsInputRedirected && readPassphrase("Again: ") != passphrase)
+        if (!Console.IsInputRedirected && context.ReadPassphrase("Again: ") != passphrase)
         {
             throw new InvalidOperationException("The two passphrases are not the same.");
         }
@@ -127,26 +108,25 @@ public static class CaseCommand
             await log.AppendAsync(c.Id, Environment.UserName, CustodyAction.CasePacked,
                 JsonSerializer.Serialize(new { Path = bundle, Sha256 = sha256 }), ct).ConfigureAwait(false);
         }
-        output.WriteLine($"Wrote {bundle}");
-        output.WriteLine($"sha256    {sha256}");
+        context.Out.WriteLine($"Wrote {bundle}");
+        context.Out.WriteLine($"sha256    {sha256}");
         return 0;
     }
 
-    private static async Task<int> UnpackAsync(string[] args, Func<string, string?> readPassphrase, TextWriter output, CancellationToken ct)
+    private static async Task<int> UnpackAsync(CliArguments a, CliContext context)
     {
-        var a = new CommandArgs(args, ["--out"], []);
-        var bundle = a.ExactPaths(1, "one bundle")[0];
-        var folder = Path.GetFullPath(a.Value("--out") ?? throw new UsageException("--out is needed"));
+        var bundle = a[0];
+        var folder = Path.GetFullPath(a.Value("--out")!);
         if (!File.Exists(bundle))
         {
             throw new FileNotFoundException($"{bundle} was not found.");
         }
-        if (readPassphrase("Passphrase: ") is not { Length: > 0 } passphrase)
+        if (context.ReadPassphrase("Passphrase: ") is not { Length: > 0 } passphrase)
         {
             throw new InvalidOperationException("No passphrase was given.");
         }
-        await EncryptedBundle.UnpackAsync(bundle, folder, passphrase, ct).ConfigureAwait(false);
-        output.WriteLine($"Unpacked to {folder}");
+        await EncryptedBundle.UnpackAsync(bundle, folder, passphrase, context.Cancel).ConfigureAwait(false);
+        context.Out.WriteLine($"Unpacked to {folder}");
         return 0;
     }
 }

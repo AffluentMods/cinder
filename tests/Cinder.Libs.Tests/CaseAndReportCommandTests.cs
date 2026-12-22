@@ -24,9 +24,11 @@ public sealed class CaseAndReportCommandTests : IDisposable
     private string At(string name) => Path.Combine(_dir, name);
     private string Key => At("examiner.key");
 
-    private Task<int> CaseAsync(params string[] args) => CaseCommand.RunAsync(args, _ => Passphrase, _out, _err);
-    private Task<int> ReportAsync(params string[] args) => ReportCommand.RunAsync(args, _out, _err, Key);
-    private Task<int> CustodyAsync(params string[] args) => CustodyVerifyCommand.RunAsync(args, _out, _err, Key);
+    private Task<int> RunAsync(string[] args, string passphrase = Passphrase, string? key = null) =>
+        Program.RunAsync(args, new CliContext(TextReader.Null, _out, _err, default) { ReadPassphrase = _ => passphrase, KeyPath = key ?? Key });
+    private Task<int> CaseAsync(params string[] args) => RunAsync(["case", .. args]);
+    private Task<int> ReportAsync(params string[] args) => RunAsync(["report", .. args]);
+    private Task<int> CustodyAsync(params string[] args) => RunAsync(["custody", .. args]);
 
     private async Task<(string Path, Case Case, CaseStore Store)> NewCaseAsync()
     {
@@ -73,10 +75,10 @@ public sealed class CaseAndReportCommandTests : IDisposable
     public async Task Report_build_fails_loudly()
     {
         var (path, c, store) = await NewCaseAsync();
-        (await ReportAsync("build", path, "--out", At("r.txt"))).Should().Be(1);
-        (await ReportAsync("build", path, "--out", At("r.md"), "--template", "nope")).Should().Be(1);
-        (await ReportAsync("build", path, "--out", At("r.md"), "--tilte", "x")).Should().Be(1);
-        (await ReportAsync("build", path, "--out", path)).Should().Be(1);
+        (await ReportAsync("build", path, "--out", At("r.txt"))).Should().Be(Program.ExitUsage);
+        (await ReportAsync("build", path, "--out", At("r.md"), "--template", "nope")).Should().Be(Program.ExitUsage);
+        (await ReportAsync("build", path, "--out", At("r.md"), "--tilte", "x")).Should().Be(Program.ExitUsage);
+        (await ReportAsync("build", path, "--out", path)).Should().Be(Program.ExitUsage);
         (await ReportAsync("build", At("missing.cinder"), "--out", At("r.md"))).Should().Be(2);
         File.Exists(At("missing.cinder")).Should().BeFalse();
         await File.WriteAllTextAsync(At("kept.md"), "mine");
@@ -107,8 +109,8 @@ public sealed class CaseAndReportCommandTests : IDisposable
         CaseStore.Inspect(Path.Combine(At("opened"), "case.cinder")).Should().Be(CaseFileState.Current);
         (await CaseAsync("unpack", At("c.cinderbundle"), "--out", At("opened"))).Should().Be(2, "nothing is overwritten");
 
-        (await CaseCommand.RunAsync(["pack", path, "--out", At("weak.cinderbundle")], _ => "short", _out, _err)).Should().Be(2);
-        (await CaseCommand.RunAsync(["unpack", At("c.cinderbundle"), "--out", At("no")], _ => "wrong wrong wrong", _out, _err)).Should().Be(2);
+        (await RunAsync(["case", "pack", path, "--out", At("weak.cinderbundle")], "short")).Should().Be(2);
+        (await RunAsync(["case", "unpack", At("c.cinderbundle"), "--out", At("no")], "wrong wrong wrong")).Should().Be(2);
         Directory.Exists(At("no")).Should().BeFalse();
     }
 
@@ -117,9 +119,9 @@ public sealed class CaseAndReportCommandTests : IDisposable
     {
         (await CaseAsync("migrate", At("typo.cinder"))).Should().Be(2);
         File.Exists(At("typo.cinder")).Should().BeFalse();
-        (await CaseAsync("create")).Should().Be(1);
-        (await CaseAsync("create", At("x.cinder"))).Should().Be(1, "a case needs a name");
-        (await CaseAsync()).Should().Be(1);
+        (await CaseAsync("create")).Should().Be(Program.ExitUsage);
+        (await CaseAsync("create", At("x.cinder"))).Should().Be(Program.ExitUsage, "a case needs a name");
+        (await CaseAsync()).Should().Be(Program.ExitUsage);
         Directory.GetFiles(_dir).Should().BeEmpty();
     }
 
@@ -140,7 +142,7 @@ public sealed class CaseAndReportCommandTests : IDisposable
         _out.ToString().Should().Contain("Signed through entry 2 of 3");
 
         // On another computer the key is unknown until it is confirmed.
-        async Task<int> Elsewhere(params string[] args) => await CustodyVerifyCommand.RunAsync(["verify", path, .. args], _out, _err, At("other/examiner.key"));
+        async Task<int> Elsewhere(params string[] args) => await RunAsync(["custody", "verify", path, .. args], key: At("other/examiner.key"));
         (await Elsewhere()).Should().Be(0);
         _out.ToString().Should().Contain("key this computer does not know");
         (await Elsewhere("--require-signature")).Should().Be(1);
@@ -162,8 +164,8 @@ public sealed class CaseAndReportCommandTests : IDisposable
     public async Task Custody_verify_refuses_what_it_does_not_understand()
     {
         var (path, _, _) = await NewCaseAsync();
-        (await CustodyAsync("verify", path, "--requre-signature")).Should().Be(2, "a misspelt check must not pass");
-        (await CustodyAsync("verify")).Should().Be(2);
+        (await CustodyAsync("verify", path, "--requre-signature")).Should().Be(Program.ExitUsage, "a misspelt check must not pass");
+        (await CustodyAsync("verify")).Should().Be(Program.ExitUsage);
         await File.WriteAllTextAsync(At("bad.json"), "{}");
         (await CustodyAsync("verify", path, "--attestation", At("bad.json"))).Should().Be(2);
     }

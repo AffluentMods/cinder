@@ -66,36 +66,34 @@ can link to it.
 - **Where:** [`Cinder.Cloud.GoogleDriveConnector`](src/Cinder.Cloud/GoogleDriveConnector.cs),
   [`OneDriveConnector`](src/Cinder.Cloud/OneDriveConnector.cs),
   [`DropboxConnector`](src/Cinder.Cloud/DropboxConnector.cs)
-- **State:** code is complete; cloud connectors are an **opt-in advanced feature**.
+- **State:** unfinished. The app can build a provider's sign-in link, but cannot complete the
+  sign-in or download anything. When finished it is an **opt-in advanced feature**.
 - **Why "user supplies their own":** Cinder is 100% public + buildable + redistributable, so the
   project ships **no** baked-in OAuth client_ids. PKCE makes client_ids public-by-design (they're
   not secrets — that's the whole point of PKCE), but registering one ties a personal Google /
   Microsoft / Dropbox account to the OSS project, including its ToS, quotas, and ban risk. Cinder
   declines that obligation.
 - **What the user does:** the ten-minute per-provider walkthrough lives in
-  [docs/cloud-setup.md](docs/cloud-setup.md). Paste the resulting public client_ids into Settings
-  → Cloud (or directly into `%LOCALAPPDATA%\Cinder\settings.json`); no client secrets are ever
-  involved. The Settings → Cloud UI itself is Phase 8.2 — until then, edit the JSON directly per
-  the guide.
+  [docs/cloud-setup.md](docs/cloud-setup.md). The resulting public client_ids go into
+  `%LOCALAPPDATA%\Cinder\settings.json`.
 
 ## <a id="parser-libraries"></a> Python parser libraries
 
-The sidecars under [`parsers/`](parsers/) wrap real libraries. Cinder ships no library code
-itself for filesystems, registries, EVTX, mobile backups, or memory dumps. The bundled
-installer (planned for `release.yml`) creates a per-user venv with these installed:
+The workers under [`parsers/`](parsers/) wrap real libraries. **The app does not use them**: its
+tools read evidence in C#, and no release installs them. They are kept and tested as a second
+reader to check results against. Two tools start Python of the examiner's own: Memory
+(`volatility3`) and Email, for PST and OST files (`libpff-python`).
 
-| Sidecar | Required pip packages |
+| Worker | Python packages |
 |---|---|
-| `parsers/imager` | `libewf-python`, optionally `pyaff4` |
+| `parsers/imager` | `libewf-python` |
 | `parsers/filesystem` | `pytsk3`, `libewf-python` |
-| `parsers/windows` | `regipy`, `python-evtx`, `pylnk3`, `libesedb-python` |
-| `parsers/linux` | (none — pure-Python; `journalctl` binary on PATH for systemd journals) |
+| `parsers/windows` | `regipy`, `python-evtx`, `pylnk3` |
+| `parsers/linux` | none; the `journalctl` program for systemd journals |
 | `parsers/memory` | `volatility3` |
-| `parsers/network` | `dpkt`, `scapy` |
-| `parsers/mobile` | `iphone-backup-decrypt` (iOS), no extra deps for Android |
 
-Until the bundled venv ships, users see a clean `RuntimeError` when triggering a sidecar that
-needs a missing lib. The C# layer translates these to actionable UI prompts.
+[`parsers/requirements.lock`](parsers/requirements.lock) has all of them with exact versions and
+hashes. A worker whose library is missing answers with an error that names it.
 
 ## <a id="parser-validation"></a> Parser validation against fixtures
 
@@ -129,7 +127,9 @@ zero-filled in the stream and listed in the `.log.json` rather than as a separat
 
 - **Where:** [`Cinder.Core.Custody.CustodyLog`](src/Cinder.Core/Custody/CustodyLog.cs)
 - **State:** Works as designed — every entry is SHA-256-chained to its predecessor and
-  `VerifyAsync` recomputes the chain, catching edited, deleted, reordered and spliced entries.
+  `VerifyAsync` recomputes the chain, catching edited, reordered and spliced entries, and entries deleted
+  from the middle. Entries deleted from the end leave a chain that verifies; only an attestation
+  that covers them shows it.
 - **The gap:** the hash is unkeyed and the chain lives in the same SQLite file as the entries
   it protects. Anyone who can write the case database can recompute the chain from genesis and
   produce a log that verifies clean. That makes it tamper-**evident** against modification of

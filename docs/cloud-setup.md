@@ -2,7 +2,11 @@
 
 Cinder's cloud connectors (Google Drive, OneDrive, Dropbox) are an **opt-in advanced
 feature**. Out of the box they do nothing — to use them you register your own OAuth
-"application" with the provider once, then paste a public client ID into Cinder's settings.
+"application" with the provider once, then put its public client ID in Cinder's settings file.
+
+> **Status:** the sign-in cannot be completed in the app yet, so nothing can be downloaded. The
+> Cloud pull tool only builds the provider's sign-in link. The steps below prepare the
+> registration it will need.
 
 ## Why you do this and not Cinder
 
@@ -12,8 +16,8 @@ project (terms of service, quotas, ban risk). Cinder is free OSS and declines th
 obligation. You stand up your own ten-minute OAuth registration; Cinder just speaks the protocol.
 
 What you'll paste into Cinder is **only the public client ID** (≈40 chars, alphanumeric).
-No client secret, no API key — true PKCE. If a provider asks you to copy a client *secret*,
-you've picked the wrong OAuth client type. Stop and re-read the steps.
+The flow is PKCE for public clients. Google also issues a client secret for desktop apps and
+lists it as optional when the code is exchanged; keep it with the client ID in case Google asks for it.
 
 ---
 
@@ -38,8 +42,8 @@ you've picked the wrong OAuth client type. Stop and re-read the steps.
    - Name: "Cinder Desktop"
    - Click Create
 6. A popup shows your **Client ID** (looks like `123456789-abcdef.apps.googleusercontent.com`)
-   - Copy it. **Ignore the Client Secret** — Cinder doesn't use it.
-7. In Cinder → Settings → Cloud → Google Drive → paste Client ID → Save
+   - Copy it, and keep the client secret shown beside it (see above).
+7. Add the Client ID for Google Drive to the settings file (see "Editing the file directly")
 
 When you click **Connect Google Drive** the first time, Google will show a "this app isn't
 verified" warning — that's expected for a personal-use OAuth app in Testing mode. Click
@@ -68,7 +72,7 @@ verified" warning — that's expected for a personal-use OAuth app in Testing mo
    → Add permissions
 5. Left sidebar → **Authentication** → check **"Allow public client flows"** → Yes → Save
    - This is the switch that turns on PKCE / no-secret OAuth for desktop clients
-6. In Cinder → Settings → Cloud → OneDrive → paste Application (client) ID → Save
+6. Add the Application (client) ID for OneDrive to the settings file (see "Editing the file directly")
    - If you chose "single tenant" in step 2, also paste your Tenant ID (also on the overview page).
    - For multi-tenant / personal accounts, leave Tenant blank (Cinder uses `common`).
 
@@ -86,17 +90,17 @@ verified" warning — that's expected for a personal-use OAuth app in Testing mo
    - `files.content.read` (only if you want Cinder to download bytes for hashing/preview, not just metadata)
    - Click **Submit** at the bottom
 3. **Settings** tab → scroll to **OAuth 2** section
-   - **Redirect URIs** → add `http://localhost:0/cinder/oauth` and click Add
-     (Dropbox accepts any port on localhost; the literal `:0` works because Cinder picks a real port at runtime)
+   - **Redirect URIs** → add `http://127.0.0.1:48127/oauth/callback` and click Add
+     (Dropbox compares the whole address, port included)
    - **PKCE** → ensure **PKCE** is enabled (it is by default for new apps)
 4. At the top of the **Settings** tab, copy the **App key** (≈15 chars)
-5. In Cinder → Settings → Cloud → Dropbox → paste App key → Save
+5. Add the App key for Dropbox to the settings file (see "Editing the file directly")
 
 ---
 
-## Editing the file directly (no UI yet)
+## Editing the file directly
 
-Until the Settings → Cloud UI ships (Phase 8.2), edit the JSON directly:
+There is no screen for the client IDs while the feature is unfinished. They are read from:
 
 - Windows: `%LOCALAPPDATA%\Cinder\settings.json`
 - Linux: `~/.config/Cinder/settings.json`
@@ -113,27 +117,17 @@ Add (or extend) the `CloudClientIds` block:
 }
 ```
 
-Restart Cinder — you'll see the **Connect** buttons light up under Settings → Cloud.
-
 ---
 
 ## What if the provider rejects the redirect URI?
 
-When you click **Connect <Provider>**, Cinder spawns a tiny localhost HTTP listener on a random
-free port and opens your default browser at the provider's authorization URL. The provider
-redirects the browser back to that exact `http://127.0.0.1:<port>/cinder/oauth/callback` URI —
-which is why providers need to allowlist localhost.
-
-If the provider returns a "redirect_uri_mismatch" error:
+The sign-in link sends the browser back to `http://127.0.0.1:48127/oauth/callback`.
 
 | Provider | Fix |
 |---|---|
-| Google | Re-confirm the OAuth client type is **Desktop app** (not Web). Desktop type allows any loopback. |
-| Microsoft | In Authentication → Platform configurations, ensure `http://localhost` is in the Mobile/desktop redirect list (no port, no path). |
-| Dropbox | Add the exact URI Cinder logs (e.g. `http://localhost:54731/cinder/oauth`) to your app's Redirect URIs and Save. |
-
-If it still fails, paste the full URL from the browser's address bar into the Cinder
-**Settings → Cloud → Diagnostics** panel — it shows the exact mismatch.
+| Google | Check that the OAuth client type is **Desktop app** (not Web). That type allows any loopback address. |
+| Microsoft | In Authentication, under Platform configurations, check that `http://localhost` is in the Mobile/desktop redirect list (no port, no path); add `http://127.0.0.1` through the manifest if it is refused. |
+| Dropbox | Add the exact address above to the app's Redirect URIs. |
 
 ---
 

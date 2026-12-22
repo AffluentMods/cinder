@@ -9,10 +9,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
 
-# Grant raw-disk capabilities so the user doesn't need sudo for every launch.
-# Cinder degrades gracefully without these — write-blocker engagement just stays disabled.
-if command -v setcap >/dev/null 2>&1 && [ -x /usr/bin/cinder ]; then
-    setcap cap_sys_rawio,cap_sys_admin+ep /usr/bin/cinder 2>/dev/null || true
-fi
+# No capabilities are given to the program. A file capability would let every user of this
+# computer read and write its raw disks through Cinder. To read a disk, start it with sudo.
 
 exit 0

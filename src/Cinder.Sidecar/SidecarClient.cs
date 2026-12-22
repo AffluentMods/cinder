@@ -21,6 +21,8 @@ namespace Cinder.Sidecar;
 /// A call never waits forever. It fails with a <see cref="SidecarException"/> when the sidecar
 /// exits, when the sidecar reports an error it could not attribute to a request (a line it
 /// could not parse: the request that line carried is lost, so every pending call is failed),
+/// when the sidecar sends a line this side cannot parse (the same, the other way round) or one
+/// longer than the limit (which also ends the sidecar),
 /// or when the call's timeout expires. The timeout is an <em>inactivity</em> timeout: it runs
 /// out when the sidecar has sent nothing at all — no response to any call and no
 /// <c>$/progress</c> notification — for that long while the call is pending. A long job that
@@ -41,6 +43,12 @@ public sealed class SidecarClient : ISidecarChannel
     /// <summary>Method name of the sidecar's "still working" notification.</summary>
     public const string ProgressMethod = "$/progress";
 
+    /// <summary>
+    /// The longest line accepted from a sidecar, in characters. Workers cap their own listings
+    /// far below this, so a longer line is a fault, and without a limit it would fill memory.
+    /// </summary>
+    public const int DefaultMaxMessageChars = 128 * 1024 * 1024;
+
     private const int MaxStderrLineChars = 8192;
     private const int StderrTailLines = 20;
     private static readonly TimeSpan MaxTimerSlice = TimeSpan.FromHours(1);
@@ -60,6 +68,7 @@ public sealed class SidecarClient : ISidecarChannel
     private readonly Task _stderrPump;
     private readonly CancellationTokenSource _cts = new();
     private readonly TimeSpan _callTimeout;
+    private readonly int _maxMessageChars;
     private long _nextId;
     private long _lastActivity = Stopwatch.GetTimestamp();
     private volatile string? _terminalFailure;
@@ -70,9 +79,12 @@ public sealed class SidecarClient : ISidecarChannel
     /// <param name="logger">Receives the sidecar's stderr at Debug level.</param>
     /// <param name="callTimeout">Inactivity timeout for calls that do not pass their own;
     /// <see cref="DefaultCallTimeout"/> when null, <see cref="Timeout.InfiniteTimeSpan"/> to disable.</param>
-    public SidecarClient(ProcessStartInfo psi, ILogger? logger = null, TimeSpan? callTimeout = null)
+    /// <param name="maxMessageChars">Longest line accepted from the sidecar. A longer one ends the sidecar.</param>
+    public SidecarClient(ProcessStartInfo psi, ILogger? logger = null, TimeSpan? callTimeout = null, int maxMessageChars = DefaultMaxMessageChars)
     {
         ArgumentNullException.ThrowIfNull(psi);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMessageChars);
+        _maxMessageChars = maxMessageChars;
         _callTimeout = ValidateTimeout(callTimeout ?? DefaultCallTimeout, nameof(callTimeout));
 
         psi.RedirectStandardInput = true;
@@ -277,9 +289,21 @@ public sealed class SidecarClient : ISidecarChannel
     {
         try
         {
+            var reader = new BoundedLineReader(_process.StandardOutput, _maxMessageChars);
             while (!_cts.IsCancellationRequested)
             {
-                var line = await _process.StandardOutput.ReadLineAsync(_cts.Token).ConfigureAwait(false);
+                string? line;
+                try
+                {
+                    line = await reader.ReadLineAsync(_cts.Token).ConfigureAwait(false);
+                }
+                catch (InvalidDataException ex)
+                {
+                    _terminalFailure ??= $"Sidecar sent a message longer than {_maxMessageChars:N0} characters and was stopped.";
+                    _logger.LogError(ex, "{Message}", _terminalFailure);
+                    KillProcessTree();
+                    break;
+                }
                 if (line is null)
                 {
                     break;
@@ -296,7 +320,12 @@ public sealed class SidecarClient : ISidecarChannel
                 }
                 catch (JsonException ex)
                 {
-                    _logger.LogWarning(ex, "Sidecar emitted unparseable line: {Line}", Truncate(line));
+                    // Only protocol messages reach stdout, so this was somebody's answer. Which
+                    // call it belonged to cannot be told, and waiting would only end in the
+                    // inactivity timeout minutes later with a message that names the wrong cause.
+                    _logger.LogError(ex, "Sidecar emitted unparseable line: {Line}", Truncate(line));
+                    FailAllPending("Sidecar sent a reply that could not be read. The affected call cannot be " +
+                                   "identified, so all pending calls were failed.");
                     continue;
                 }
                 if (message is null)
@@ -545,6 +574,54 @@ public sealed class SidecarClient : ISidecarChannel
         FailAllPending("Sidecar disposed.");
         _cts.Dispose();
         _process.Dispose();
+    }
+
+    /// <summary>
+    /// <see cref="TextReader.ReadLineAsync()"/> with an end to it: that one keeps collecting for
+    /// as long as no line break arrives.
+    /// </summary>
+    private sealed class BoundedLineReader(TextReader source, int maxChars)
+    {
+        private readonly char[] _buffer = new char[16 * 1024];
+        private int _start;
+        private int _end;
+
+        /// <summary>The next line without its line break, or null at the end.</summary>
+        /// <exception cref="InvalidDataException">The line is longer than the limit.</exception>
+        public async Task<string?> ReadLineAsync(CancellationToken ct)
+        {
+            var line = new StringBuilder();
+            while (true)
+            {
+                if (_start == _end)
+                {
+                    _start = 0;
+                    _end = await source.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
+                    if (_end == 0)
+                    {
+                        return line.Length == 0 ? null : line.ToString();
+                    }
+                }
+                var at = Array.IndexOf(_buffer, '\n', _start, _end - _start);
+                var take = (at < 0 ? _end : at) - _start;
+                if (line.Length + (long)take > maxChars)
+                {
+                    throw new InvalidDataException("The line is longer than the limit.");
+                }
+                line.Append(_buffer, _start, take);
+                _start += take;
+                if (at < 0)
+                {
+                    continue;
+                }
+                _start++;
+                if (line.Length > 0 && line[^1] == '\r')
+                {
+                    line.Length--;
+                }
+                return line.ToString();
+            }
+        }
     }
 
     /// <summary>Any line the sidecar can send: a response (id), a protocol error (no id, error)

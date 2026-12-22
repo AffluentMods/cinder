@@ -6,29 +6,30 @@ installed, the method raises a RuntimeError describing what to install. The side
 turns that into a JSON-RPC error that the C# layer can surface as user-friendly UI.
 
 Required Python deps (install in the bundled venv):
-    pip install regipy python-evtx pylnk3 libesedb-python construct
+    pip install regipy python-evtx pylnk3
 
 Methods (all return JSON-serializable dicts):
     registry_userassist(ntuser_path)            -> {entries:[{user, program, run_count, focus_ms, last_executed}]}
     registry_shimcache(system_hive)             -> {entries:[{path, modified, executed}]}
     registry_amcache(amcache_hive)              -> {entries:[{path, sha1, first_seen, publisher}]}
-    registry_usb(system_hive)                   -> {entries:[{device_id, friendly_name, first_connected, last_connected, serial}]}
-    registry_wifi(software_hive)                -> {entries:[{ssid, first_seen, last_seen, auth}]}
+    registry_usb(system_hive)                   -> {entries:[{device_id, friendly_name, first_connected, last_connected, serial, control_set}], skipped}
+    registry_wifi(software_hive)                -> {entries:[{ssid, first_seen, last_seen, auth}], skipped}   (local time, no offset)
     prefetch(prefetch_dir)                      -> {entries:[{executable, hash, run_count, last_run, all_run_times[], loaded_files[], version, source_file}],
                                                     skipped:[{file, reason}], compressed_not_decoded}
-    shellbags(ntuser_path, user)                -> {entries:[{user, path, first_accessed, last_accessed, access_count}]}
-    jumplists(jumplist_dir, user)               -> {entries:[{user, app_id, target_path, access_time}]}
+    shellbags(ntuser_path, user)                -> {entries:[{user, path, decoded, last_accessed, ...}], skipped}
+    jumplists(jumplist_dir, user)               -> {entries:[{user, app_id, source_file, decoded, ...}]}
     lnk(path)                                   -> {target_path, arguments, icon, working_dir, target_created, target_modified, target_accessed, volume_serial, machine_id}
-    evtx_page(path, cursor, limit)              -> {entries:[{record_id, event_id, provider, channel, computer, user, timestamp, level, summary}]}
+    evtx_page(path, cursor, limit)              -> {entries:[{record_id, event_id, provider, channel, computer, user, timestamp, level, summary}], unreadable_records}
     browser_history(profile_path, browser, user)-> {entries:[{user, browser, url, title, visit_count, timestamp, visit_type}],
                                                     row_errors, timestamp_errors, read_error?}
-    srum_applications(srudb_path)               -> {entries:[{user, application, timestamp, fg_cpu_ms, bytes_read, bytes_written}]}
+    srum_applications(srudb_path)               -> error: not supported yet
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import re
 import sqlite3
 import struct
 import sys
@@ -65,12 +66,23 @@ def _int_or_none(value: Any) -> int | None:
         return None
 
 
-def _open_hive(path: str):
+def _open_hive(path: str) -> Any:
     try:
         from regipy.registry import RegistryHive  # type: ignore[import-not-found]
     except Exception as ex:
         raise RuntimeError("regipy is not installed (pip install regipy)") from ex
-    return RegistryHive(path)
+    try:
+        return RegistryHive(path)
+    except OSError:
+        raise
+    except Exception as ex:
+        # regipy lets the failure of its binary parser through, often with an empty message.
+        raise ValueError(f"not a readable registry hive: {path} ({type(ex).__name__})") from ex
+
+
+def _rows(plugin: Any) -> list[dict[str, Any]]:
+    """What a regipy plugin found. Some also put a bare key object in the list: not a row."""
+    return [r for r in plugin.entries or [] if isinstance(r, dict)]
 
 
 @sidecar.method("registry_userassist")
@@ -80,13 +92,16 @@ def registry_userassist(params: Any) -> dict[str, Any]:
     plugin = UserAssistPlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
+    for r in _rows(plugin):
+        # regipy's own field names. A field it does not give is null, never 0. An entry that
+        # was never run has a zero FILETIME, which regipy turns into the year 1601.
+        last = r.get("timestamp")
         out.append({
-            "user": r.get("user", ""),
+            "user": params.get("user", ""),
             "program": r.get("name", ""),
-            "run_count": _int_or_none(r.get("run_count")),
-            "focus_ms": r.get("focus_time", None),
-            "last_executed": _utc_iso(r.get("last_execution", None)),
+            "run_count": r.get("run_counter"),
+            "focus_ms": r.get("total_focus_time_ms"),
+            "last_executed": None if last is None or last == _FILETIME_EPOCH else _utc_iso(last),
         })
     return {"entries": out}
 
@@ -98,11 +113,13 @@ def registry_shimcache(params: Any) -> dict[str, Any]:
     plugin = ShimCachePlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
+    for r in _rows(plugin):
         out.append({
             "path": r.get("path", ""),
-            "modified": _utc_iso(r.get("last_mod_date", None)),
-            "executed": None if r.get("exec_flag") is None else bool(r["exec_flag"]),
+            "modified": _utc_iso(r.get("last_mod_date") or r.get("last_mod_time")),
+            # The words "True" / "False", a real boolean, or absent (Windows 8 and later do not
+            # record it). bool("False") is True, which marked every program as executed.
+            "executed": {"true": True, "false": False}.get(str(r.get("exec_flag")).lower()),
         })
     return {"entries": out}
 
@@ -114,57 +131,110 @@ def registry_amcache(params: Any) -> dict[str, Any]:
     plugin = AmCachePlugin(hive)
     plugin.run()
     out = []
-    for r in plugin.entries or []:
+    for r in _rows(plugin):
         out.append({
-            "path": r.get("file_path", ""),
-            "sha1": r.get("sha1", None),
-            "first_seen": _utc_iso(r.get("first_run", None) or r.get("creation", None)),
-            "publisher": r.get("publisher", None),
+            "path": r.get("full_path") or r.get("lower_case_long_path") or "",
+            "sha1": r.get("sha1"),
+            # When the key was written: the first time Windows recorded the file.
+            "first_seen": _utc_iso(r.get("timestamp")),
+            "publisher": r.get("publisher") or r.get("company_name"),
         })
     return {"entries": out}
+
+
+def _key(hive: Any, path: str) -> Any:
+    """The key at ``path``, or None when the hive does not have it. A hive that cannot be
+    read at that point raises: "could not look" is not the same answer as "not there"."""
+    from regipy.exceptions import RegistryKeyNotFoundException  # type: ignore[import-not-found]
+    try:
+        return hive.get_key(path)
+    except RegistryKeyNotFoundException:
+        return None
+
+
+def _written(key: Any) -> str | None:
+    """When a key was last written, in UTC."""
+    return _utc_iso(_filetime_to_dt(key.header.last_modified))
+
+
+def _values(key: Any) -> dict[str, Any]:
+    """Value name -> value, with binary data as bytes."""
+    return {v.name: v.value for v in key.iter_values(trim_values=False)}
+
+
+def _control_sets(hive: Any) -> list[str]:
+    """Every ControlSetNNN in a SYSTEM hive, the one Windows was using first."""
+    names = [k.name for k in hive.root.iter_subkeys() if re.fullmatch(r"ControlSet\d{3}", k.name, re.IGNORECASE)]
+    select = _key(hive, r"\Select")
+    current = _values(select).get("Current") if select is not None else None
+    in_use = f"ControlSet{current:03d}" if isinstance(current, int) else None
+    return sorted(names, key=lambda n: (n != in_use, n))
 
 
 @sidecar.method("registry_usb")
 def registry_usb(params: Any) -> dict[str, Any]:
     hive = _open_hive(params["system_hive"])
-    out = []
+    out: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for control_set in _control_sets(hive):
+        usbstor = _key(hive, rf"\{control_set}\Enum\USBSTOR")
+        for model in usbstor.iter_subkeys() if usbstor is not None else []:
+            try:
+                for device in model.iter_subkeys():
+                    device_id = f"{model.name}\\{device.name}"
+                    if device_id in seen:
+                        continue  # already listed from the control set that was in use
+                    seen.add(device_id)
+                    out.append({
+                        "device_id": device_id,
+                        "friendly_name": _values(device).get("FriendlyName") or model.name,
+                        "first_connected": None,  # only setupapi.dev.log records it
+                        "last_connected": _written(device),
+                        "serial": device.name,
+                        "control_set": control_set,
+                    })
+            except Exception as ex:
+                skipped.append({"key": f"{control_set}\\Enum\\USBSTOR\\{model.name}", "reason": str(ex)})
+    return {"entries": out, "skipped": skipped}
+
+
+_WIRELESS = 0x47  # NameType of a Wi-Fi network
+
+
+def _systemtime(value: Any) -> str | None:
+    """A 16-byte SYSTEMTIME. NetworkList writes local time and no zone, so no offset is added."""
+    if not isinstance(value, (bytes, bytearray)) or len(value) != 16:
+        return None
+    year, month, _weekday, day, hour, minute, second, ms = struct.unpack("<8H", value)
     try:
-        usbstor = hive.get_key(r"\ControlSet001\Enum\USBSTOR")
-        for sub in usbstor.iter_subkeys():
-            for serial in sub.iter_subkeys():
-                friendly = next((v.value for v in serial.iter_values() if v.name == "FriendlyName"), "")
-                out.append({
-                    "device_id": f"{sub.name}\\{serial.name}",
-                    "friendly_name": friendly or sub.name,
-                    "first_connected": None,  # populated by setupapi.dev.log parser in 4.1
-                    "last_connected": _utc_iso(serial.last_modified),
-                    "serial": serial.name,
-                })
-    except Exception:
-        pass
-    return {"entries": out}
+        return _dt.datetime(year, month, day, hour, minute, second, min(ms, 999) * 1000).isoformat()
+    except ValueError:
+        return None
 
 
 @sidecar.method("registry_wifi")
 def registry_wifi(params: Any) -> dict[str, Any]:
+    """Wi-Fi networks from NetworkList. (WlanSvc, read before, names its keys by GUID: the
+    network's name is not in them, and the GUID was reported as if it were.)"""
     hive = _open_hive(params["software_hive"])
-    out = []
-    try:
-        nl = hive.get_key(r"\Microsoft\WlanSvc\Interfaces")
-        for iface in nl.iter_subkeys():
-            try:
-                for net in iface.subkey("Profiles").iter_subkeys() if iface.subkey("Profiles") else []:
-                    out.append({
-                        "ssid": net.name,
-                        "first_seen": None,
-                        "last_seen": _utc_iso(net.last_modified),
-                        "auth": None,
-                    })
-            except Exception:
+    out: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    profiles = _key(hive, r"\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles")
+    for profile in profiles.iter_subkeys() if profiles is not None else []:
+        try:
+            values = _values(profile)
+            if values.get("NameType") != _WIRELESS:
                 continue
-    except Exception:
-        pass
-    return {"entries": out}
+            out.append({
+                "ssid": values.get("ProfileName") or "",
+                "first_seen": _systemtime(values.get("DateCreated")),
+                "last_seen": _systemtime(values.get("DateLastConnected")),
+                "auth": None,
+            })
+        except Exception as ex:
+            skipped.append({"key": profile.name, "reason": str(ex)})
+    return {"entries": out, "skipped": skipped}
 
 
 # -------------------- Prefetch --------------------
@@ -289,45 +359,52 @@ def prefetch(params: Any) -> dict[str, Any]:
 
 @sidecar.method("shellbags")
 def shellbags(params: Any) -> dict[str, Any]:
-    """TODO 4.1: full Shellbag parsing (Eric Zimmerman's SBECmd structure). For now, emit only
-    UsrClass.dat key timestamps so timeline has *something* to plot."""
-    try:
-        hive = _open_hive(params["ntuser_path"])
-    except RuntimeError:
-        return {"entries": [], "todo": "install regipy"}
-    out = []
+    """The BagMRU keys and when each was written. The folder names inside them are not decoded
+    yet (TODO 4.1), so ``path`` is the registry path, not a folder, and ``decoded`` says so."""
+    hive = _open_hive(params["ntuser_path"])
     user = params.get("user", "?")
-    try:
-        bags = hive.get_key(r"\Software\Microsoft\Windows\Shell\BagMRU")
-        for k in bags.iter_subkeys():
-            out.append({
-                "user": user, "path": k.name,
-                "first_accessed": None, "last_accessed": _utc_iso(k.last_modified),
-                "access_count": None,  # a BagMRU key holds no counter
-            })
-    except Exception:
-        pass
-    return {"entries": out}
+    out: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    def walk(key: Any, path: str, depth: int) -> None:
+        report_progress(keys=len(out))
+        if depth > 64:
+            skipped.append({"key": path, "reason": "nested too deeply"})
+            return
+        try:
+            for child in key.iter_subkeys():
+                child_path = f"{path}\\{child.name}"
+                out.append({
+                    "user": user, "path": child_path, "decoded": False,
+                    "first_accessed": None, "last_accessed": _written(child),
+                    "access_count": None,  # the registry does not record one
+                })
+                walk(child, child_path, depth + 1)
+        except Exception as ex:
+            skipped.append({"key": path, "reason": str(ex)})
+
+    for place in (r"\Software\Microsoft\Windows\Shell\BagMRU",
+                  r"\Local Settings\Software\Microsoft\Windows\Shell\BagMRU"):
+        bags = _key(hive, place)
+        if bags is not None:
+            walk(bags, "BagMRU", 0)
+    return {"entries": out, "skipped": skipped}
 
 
 @sidecar.method("jumplists")
 def jumplists(params: Any) -> dict[str, Any]:
+    """One row per jump list file. What is inside is not decoded yet (TODO 4.1: read the OLE
+    DestList stream), so the target and its access time are null rather than the jump list
+    file's own path and date."""
     jl_dir = Path(params["jumplist_dir"])
     user = params.get("user", "?")
     out = []
-    for f in jl_dir.glob("*.automaticDestinations-ms"):
-        try:
-            stat = f.stat()
-            app_id = f.stem.split(".")[0]
-            out.append({
-                "user": user, "app_id": app_id,
-                "target_path": str(f),
-                "access_time": _utc_iso(stat.st_mtime),
-            })
-        except Exception:
-            continue
-    # TODO 4.1: parse the OLE compound stream to yield individual DestList entries instead of
-    # one row per .automaticDestinations file.
+    for f in sorted(jl_dir.glob("*.automaticDestinations-ms")):
+        out.append({
+            "user": user, "app_id": f.name.split(".")[0],
+            "target_path": None, "access_time": None,
+            "source_file": f.name, "decoded": False,
+        })
     return {"entries": out}
 
 
@@ -355,12 +432,23 @@ def lnk(params: Any) -> dict[str, Any]:
 
 # -------------------- EVTX --------------------
 
-_evtx_cache: dict[str, list[dict[str, Any]]] = {}
+# The one log being paged through: (path, rows, records that could not be read). Only the last
+# one is kept; a folder of logs would otherwise all stay in memory until the sidecar ends.
+_evtx_cache: tuple[str, list[dict[str, Any]], int] | None = None
 
 
-def _load_evtx(path: str) -> list[dict[str, Any]]:
-    if path in _evtx_cache:
-        return _evtx_cache[path]
+def _attribute(parent: Any, tag: str, name: str) -> str:
+    """An attribute of a child element, or "" when either is missing: a record without a
+    provider is still a record."""
+    child = parent.find(tag) if parent is not None else None
+    return child.get(name, "") if child is not None else ""
+
+
+def _load_evtx(path: str) -> tuple[list[dict[str, Any]], int]:
+    global _evtx_cache
+    if _evtx_cache is not None and _evtx_cache[0] == path:
+        return _evtx_cache[1], _evtx_cache[2]
+    _evtx_cache = None
     try:
         from Evtx.Evtx import Evtx  # type: ignore[import-not-found]
         from Evtx.Views import evtx_record_xml_view  # type: ignore[import-not-found]
@@ -369,6 +457,7 @@ def _load_evtx(path: str) -> list[dict[str, Any]]:
         raise RuntimeError("python-evtx is not installed (pip install python-evtx)") from ex
 
     rows: list[dict[str, Any]] = []
+    unreadable = 0
     ns = "{http://schemas.microsoft.com/win/2004/08/events/event}"
     with Evtx(path) as evtx:
         for r in evtx.records():
@@ -378,10 +467,10 @@ def _load_evtx(path: str) -> list[dict[str, Any]]:
                 root = ET.fromstring(xml)
                 sys_el = root.find(f"{ns}System")
                 event_id = _int_or_none(sys_el.findtext(f"{ns}EventID")) if sys_el is not None else None
-                provider = sys_el.find(f"{ns}Provider").get("Name", "") if sys_el is not None else ""
+                provider = _attribute(sys_el, f"{ns}Provider", "Name")
                 channel = sys_el.findtext(f"{ns}Channel", "") if sys_el is not None else ""
                 computer = sys_el.findtext(f"{ns}Computer", "") if sys_el is not None else ""
-                ts_str = sys_el.find(f"{ns}TimeCreated").get("SystemTime", "") if sys_el is not None else ""
+                ts_str = _attribute(sys_el, f"{ns}TimeCreated", "SystemTime")
                 level = sys_el.findtext(f"{ns}Level", "") if sys_el is not None else ""
                 summary_parts = []
                 edata = root.find(f"{ns}EventData")
@@ -397,17 +486,19 @@ def _load_evtx(path: str) -> list[dict[str, Any]]:
                     "summary": " | ".join(summary_parts[:6]) or f"EventID {'not recorded' if event_id is None else event_id}",
                 })
             except Exception as ex:
-                sys.stderr.write(f"[evtx] record skipped: {ex}\n")
-    _evtx_cache[path] = rows
-    return rows
+                unreadable += 1
+                if unreadable <= 20:
+                    sys.stderr.write(f"[evtx] record skipped: {ex}\n")
+    _evtx_cache = (path, rows, unreadable)
+    return rows, unreadable
 
 
 @sidecar.method("evtx_page")
 def evtx_page(params: Any) -> dict[str, Any]:
-    rows = _load_evtx(params["path"])
+    rows, unreadable = _load_evtx(params["path"])
     cursor = int(params.get("cursor", 0))
     limit = int(params.get("limit", 1000))
-    return {"entries": rows[cursor:cursor + limit]}
+    return {"entries": rows[cursor:cursor + limit], "unreadable_records": unreadable}
 
 
 # -------------------- Browser history (Chromium / Firefox) --------------------
@@ -531,11 +622,11 @@ def browser_history(params: Any) -> dict[str, Any]:
         epoch = _UNIX_EPOCH     # microseconds since 1970
     elif browser == "safari":
         # TODO 4.1: parse plist + History.db
-        return {"entries": [], "todo": "safari history parsing"}
+        raise RuntimeError("Safari history is not supported yet; nothing was read")
     else:
-        return {"entries": []}
+        raise ValueError(f"unknown browser: {browser}")
     if not db_path.is_file():
-        return {"entries": []}
+        return {"entries": [], "read_error": f"there is no {db_path.name} file in this profile"}
 
     raw_rows, read_error = _read_history_db(db_path, query)
     entries, row_errors, timestamp_errors = _history_rows(raw_rows, user, browser, epoch)
@@ -553,28 +644,10 @@ def browser_history(params: Any) -> dict[str, Any]:
 
 @sidecar.method("srum_applications")
 def srum_applications(params: Any) -> dict[str, Any]:
-    """SRUDB.dat is an ESE database. Requires libesedb-python; falls back to empty + TODO."""
-    try:
-        import pyesedb  # type: ignore[import-not-found]
-    except Exception:
-        return {"entries": [], "todo": "install libesedb-python for SRUM"}
-    db = pyesedb.file()
-    db.open(params["srudb_path"])
-    out = []
-    try:
-        for tbl in db.tables:
-            if "{D10CA2FE-6FCF-4F6D-848E-B2E99266FA89}" not in tbl.name:  # Application Resource Usage
-                continue
-            for row in tbl.records:
-                # ESE column order is fragile; production code maps by name. For the placeholder
-                # we just surface row count so the UI shows progress.
-                _ = row
-                out.append({"user": "?", "application": "?", "timestamp": None,
-                            "fg_cpu_ms": None, "bytes_read": None, "bytes_written": None})
-            break
-    finally:
-        db.close()
-    return {"entries": out, "todo": "phase-4.1: full SRUM column mapping"}
+    """Not decoded yet (TODO 4.1: map the ESE columns by name). It says so with an error: it
+    used to answer with one row per record saying user "?", application "?" and zero bytes."""
+    raise RuntimeError("Reading SRUM (SRUDB.dat) is not supported yet; nothing was read from "
+                       + Path(params["srudb_path"]).name)
 
 
 def main() -> None:

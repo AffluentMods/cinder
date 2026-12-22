@@ -24,16 +24,16 @@ description: |
 signing_policies:
   - name: release-signing
     description: |
-      Applied only on push of a tag matching v*.*.*. Signs the released
-      Cinder.exe with the SignPath Foundation's OSS certificate under
+      Applied only for a tag matching v*.*.*. Signs the released
+      Cinder.exe and cinder-cli.exe with the SignPath Foundation's OSS certificate under
       the Cinder subject. Approvers: repository maintainer(s).
     approval_required: true
     max_artifact_size_mb: 300
 
   - name: test-signing
     description: |
-      Applied on pushes to the dev branch. Signs with a SignPath test
-      certificate only — not for public distribution.
+      Reserved for trying out the configuration; no workflow uses it. Signs with a
+      SignPath test certificate only, not for public distribution.
     approval_required: false
     max_artifact_size_mb: 300
 

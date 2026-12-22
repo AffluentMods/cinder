@@ -37,6 +37,9 @@ public sealed record UserAssistEntry(
         Timestamp: LastExecuted,
         Summary: $"{ProgramName} ({(RunCount is { } n ? $"run {n}×" : "run count not recorded")})");
 
+/// <param name="Path">The program.</param>
+/// <param name="Modified">The file's own modification time, as recorded.</param>
+/// <param name="Executed">Whether it ran; null when Windows did not record that (version 8 and later).</param>
 public sealed record ShimCacheEntry(
     string Path,
     DateTimeOffset? Modified,
@@ -71,11 +74,13 @@ public sealed record WifiNetworkArtifact(
     string Ssid,
     DateTimeOffset? FirstSeen,
     DateTimeOffset? LastSeen,
-    string? Authentication) : ArtifactBase(
+    string? Authentication,
+    IReadOnlyDictionary<string, string>? Extras = null) : ArtifactBase(
         Source: "registry.wifi",
         User: null,
         Timestamp: LastSeen,
-        Summary: Ssid);
+        Summary: Ssid,
+        Extras: Extras);
 
 public sealed record SrumApplicationUsage(
     string User,
@@ -160,12 +165,13 @@ public sealed record ShellbagEntry(
 public sealed record JumplistEntry(
     string User,
     string ApplicationId,
-    string TargetPath,
-    DateTimeOffset? AccessTime) : ArtifactBase(
+    string? TargetPath,
+    DateTimeOffset? AccessTime,
+    string? SourceFile = null) : ArtifactBase(
         Source: "jumplists",
         User: User,
         Timestamp: AccessTime,
-        Summary: TargetPath);
+        Summary: TargetPath ?? $"{SourceFile} (not decoded)");
 
 public sealed record LnkEntry(
     string Path,

@@ -11,6 +11,9 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <DeterministicSourcePaths Condition="'$(GITHUB_ACTIONS)' == 'true'">true</DeterministicSourcePaths>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- The one place the version is written. The release workflow refuses a tag that differs,
+         and the packaging scripts read it from here. -->
+    <Version>0.3.0</Version>
     <Authors>Affluent Labs</Authors>
     <Company>Affluent Labs</Company>
     <Copyright>Copyright (c) 2026 Affluent Labs</Copyright>

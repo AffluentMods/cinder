@@ -128,14 +128,17 @@ internal static class PythonEnvironment
 
 /// <summary>
 /// A fact that starts a Python worker. Reported as skipped, with the reason, on a machine
-/// without a usable Python.
+/// without a usable Python, unless <c>CINDER_REQUIRE_PYTHON=1</c>, which makes it fail instead.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class PythonFactAttribute : FactAttribute
 {
     public PythonFactAttribute()
     {
-        if (PythonEnvironment.SkipReason is { } reason)
+        // CI sets this. A skipped test is green, so without it a runner that lost its Python
+        // would stop checking the workers and nobody would notice.
+        var required = Environment.GetEnvironmentVariable("CINDER_REQUIRE_PYTHON") == "1";
+        if (PythonEnvironment.SkipReason is { } reason && !required)
         {
             Skip = reason;
         }

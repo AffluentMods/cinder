@@ -41,9 +41,10 @@ dotnet build -c Release --nologo    # repo treats Release warnings as errors
 dotnet test --nologo
 ```
 
-**Pass criterion:** all tests green. Current count: 18+ across
-`Cinder.Core.Tests`, `Cinder.Native.Tests`, plus the v0.2.0 additions
-(plugin loader, DOCX report writer, search).
+**Pass criterion:** all tests green, and none skipped that you did not expect. The tests in
+`Cinder.Sidecar.Tests` that start a Python worker are skipped when there is no Python with
+`pydantic`; CI sets `CINDER_REQUIRE_PYTHON=1`, which makes them fail instead.
+`CINDER_TEST_PYTHON` names the interpreter to use.
 
 ### 1.3 Format / style
 
@@ -70,16 +71,16 @@ shows up, pin a patched version in `Directory.Packages.props`.
 cd parsers
 python -m venv .venv
 source .venv/bin/activate    # or .venv\Scripts\Activate.ps1 on Windows
-pip install -e .
+pip install --require-hashes -r requirements-dev.lock
 pytest
-black --check .
 ruff check .
-mypy .
+mypy
 ```
 
-**Pass criterion:** all green. Sidecars are optional for many tasks now —
-v0.2.0 moved most Windows artifact parsers in-process — but if you touched
-`parsers/`, run this.
+**Pass criterion:** all green; CI runs the same. The app does not use these workers (its tools
+read evidence in C#), so this matters when you touched `parsers/`. After changing
+`pyproject.toml` or `requirements.txt`, make the `.lock` files again with the command at the top
+of each.
 
 ---
 
@@ -213,8 +214,8 @@ clean reference hives ([linked below](#41-windows-forensic-test-data)).
 |---|---|---|
 | **Cases** | New + open + branch + close | All four flows work; multi-case tabs switch correctly; close-tab confirms unsaved work |
 | **Reports** | A case with mixed evidence | Generate PDF, DOCX, Markdown, HTML, JSON — each is structurally valid, opens in its native viewer, exhibit cards + index render |
-| **Workflows** | Any of the built-in JSON playbooks | DAG executes in topological order; each step's output flows to the next; failure of one step doesn't crash the rest |
-| **Plugins** | A signed test plugin + an unsigned one | Trust gate enforces `.cinder-trusted` sentinel; SHA-256 manifest verified; signed-by column populates with CN; untrusted-chain warning surfaces |
+| **Workflows** | Any of the built-in JSON playbooks | Before the run, the table lists the paths each step reads and writes; steps run in dependency order; output goes only to the chosen folder and nothing is overwritten; the run is in the custody log |
+| **Plugins** | A signed test plugin + an unsigned one | Nothing loads until plugins are switched on; each file is listed with its SHA-256 and signer and loads only after that hash is approved; a file changed after approval, or a dependency that is not approved, is refused; `.cinder-trusted` and `.cinder-plugins.sha256` files in the folder have no effect |
 
 ---
 
@@ -295,22 +296,27 @@ its licence is compatible.
 
 Before tagging the next release:
 
-### 6.1 Publish locally and inspect output
+### 6.1 Version, and publish locally
+
+The version is `<Version>` in `Directory.Build.props`, and only there. The release workflow
+refuses a tag that is not `v` plus that version.
 
 ```bash
-dotnet publish src/Cinder.App -c Release -r win-x64 --self-contained \
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-  -o publish/win-x64
+packaging/test.sh                                  # checks the packaging scripts
+packaging/publish.sh win-x64 publish/win-x64       # on Windows, in Git Bash
+packaging/publish.sh linux-x64 publish/linux-x64   # on Linux
 ```
 
 Confirm:
-- `publish/win-x64/` contains **exactly** `Cinder.exe` + `.pdb` /
-  `.xml` companions. **No `Lato-*.ttf`, no `OFL.txt`.** If you see
-  them, the `Directory.Build.targets` Lato strip isn't engaging — check
-  it lands BEFORE `AssignTargetPaths`.
-- `Cinder.exe` is ~150 MB self-contained.
-- Run `Cinder.exe` from a directory you've never run from before — verify
-  it launches without any external dependency.
+- The folder has `Cinder` and `cinder-cli` (`.exe` on Windows), `LICENSE`,
+  `THIRD-PARTY-NOTICES.md` and `licenses/`. On Linux also the `.so` files; on Windows also
+  `libSkiaSharp.pdb`, which is not released. No `Lato-*.ttf`.
+- `cinder-cli --version` prints the version.
+- `Cinder` starts from a directory you've never run from before, without any external
+  dependency.
+
+CI does this for every pull request, and on Linux also builds the `.deb` and `.rpm`, installs the
+`.deb` and starts the app.
 
 ### 6.2 Smoke-test on a clean VM
 
@@ -321,18 +327,18 @@ publish flags are wrong.
 
 ### 6.3 Workflow dispatch
 
-In GitHub Actions, click **Run workflow** on `release.yml` with a test
-version string (e.g. `0.2.0-rc1`). Confirm:
-- Both `build-windows` and `build-linux` jobs complete green.
-- Artifact list contains ONLY `Cinder.exe`, `cinder-linux-x64.tar.gz`,
-  `SHA256SUMS.txt` — no font files, no XML/PDB.
-- Auto-generated release notes look reasonable.
+In GitHub Actions, click **Run workflow** on `release.yml` for a branch, with a test version
+(e.g. `0.3.0-rc1`). It builds and stages everything and publishes nothing. Confirm:
+- All jobs are green except `Create GitHub Release`, which is skipped.
+- The `release-files` artifact contains ONLY `Cinder.exe`, `cinder-cli.exe`,
+  `cinder-windows-x64.zip`, `cinder-linux-x64.tar.gz`, `cinder-sbom.cdx.json`,
+  `THIRD-PARTY-NOTICES.md`, `SHA256SUMS.txt` and `RELEASE_NOTES.md` (the text of the release).
+- `winget-manifests` has the version and the hash of the zip filled in.
 
 ### 6.4 Verify SignPath integration (when it lands)
 
-Set `vars.SIGNPATH_ENABLED = true` and re-run dispatch. The signed
-artifact should appear as `cinder-windows-signed/Cinder.exe` and ship as
-the released binary.
+Set `vars.SIGNPATH_ENABLED = true`. Signing happens only for a tag, so the first signed build is a
+real release: check the signature of both programs in it. If signing fails, nothing is published.
 
 ---
 

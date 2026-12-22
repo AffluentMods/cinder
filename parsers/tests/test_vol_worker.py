@@ -142,7 +142,7 @@ def test_dlllist_netscan_cmdline_shapes_tolerate_absent_values() -> None:
         {"PID": 4, "Name": "ntdll.dll", "Path": NotAvailableValue(), "Base": Hex(4096), "Size": UnreadableValue()},
         {"PID": 8, "Name": "x.dll", "Path": "C:\\x.dll", "Base": Hex(8192), "Size": 10},
     ], pid="4")
-    assert dlls == [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "4096", "size": None, "signed": False}]
+    assert dlls == [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "4096", "size": None, "signed": None}]
     net = vw._shape_netscan([{"PID": NotAvailableValue(), "Proto": "TCPv4", "LocalAddr": "0.0.0.0", "LocalPort": 445,
                               "ForeignAddr": "*", "ForeignPort": NotApplicableValue(), "State": "LISTENING",
                               "Created": NotApplicableValue()}])
@@ -158,3 +158,25 @@ def test_without_volatility_the_methods_fail_with_a_clear_error() -> None:
             vw.pslist({"image": "memory.raw"})
     else:
         pytest.skip("volatility3 is installed")
+
+
+def test_an_image_name_with_url_characters_opens_that_file(tmp_path) -> None:
+    from urllib.parse import urlparse
+    from urllib.request import url2pathname
+    image = tmp_path / "case #7 50%25?.raw"
+    parsed = urlparse(vw._location(str(image)))
+    assert parsed.fragment == "" and parsed.query == ""
+    assert url2pathname(parsed.path) == str(image)
+
+
+def test_hollowfind_really_runs_a_plugin(monkeypatch) -> None:
+    asked: list[str] = []
+
+    def fake(_image, plugin, _options=None):
+        asked.append(plugin)
+        return [{"PID": 620, "Process": "svchost.exe", "Notes": "no VAD for the image base"}]
+
+    monkeypatch.setattr(vw, "_run_plugin", fake)
+    entries = vw.hollowfind({"image": "memory.raw"})["entries"]
+    assert asked == ["windows.hollowprocesses.HollowProcesses"]
+    assert entries[0]["pid"] == 620 and entries[0]["notes"] == "no VAD for the image base"

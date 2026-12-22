@@ -6,47 +6,28 @@ using Cinder.Reports;
 namespace Cinder.Cli;
 
 /// <summary>
-/// <c>cinder report build</c>: the report the app would export for a case, from the text saved
+/// <c>cinder-cli report build</c>: the report the app would export for a case, from the text saved
 /// in it plus its exhibits, coverage and custody sections.
 /// </summary>
 public static class ReportCommand
 {
-    private const string Usage = """
-        usage: cinder report build <case-path> --out <file.pdf|.docx|.html|.md|.json>
-                 [--template <id>] [--title <text>] [--examiner <name>]
-                 [--no-exhibits] [--no-custody] [--no-log] [--force]
-        --no-log leaves the case file untouched: the export is then not recorded in its custody log.
-        """;
-
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string? keyPath = null, CancellationToken ct = default)
+    public static CliCommand Command { get; } = new("report build",
+        "<case-path> --out <file.pdf|.docx|.html|.md|.json> [--template <id>] [--title <text>] [--examiner <name>] [--no-exhibits] [--no-custody] [--no-log] [--force]",
+        "write the report of a case. --no-log leaves the case file untouched: the export is then not in its custody log. Templates: "
+            + string.Join(", ", ReportTemplates.All.Select(t => t.Id)),
+        BuildAsync)
     {
-        try
-        {
-            if (args.FirstOrDefault() != "build")
-            {
-                throw new UsageException("expected 'report build'");
-            }
-            return await BuildAsync(args[1..], output, error, keyPath, ct).ConfigureAwait(false);
-        }
-        catch (UsageException ex)
-        {
-            error.WriteLine($"cinder: {ex.Message}");
-            error.WriteLine(Usage);
-            error.WriteLine("templates: " + string.Join(", ", ReportTemplates.All.Select(t => t.Id)));
-            return 1;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            error.WriteLine($"cinder: no report was written: {ex.Message}");
-            return 2;
-        }
-    }
+        Positionals = 1,
+        Options = ["--out", "--template", "--title", "--examiner"],
+        Flags = ["--no-exhibits", "--no-custody", "--no-log", "--force"],
+        Required = ["--out"],
+    };
 
-    private static async Task<int> BuildAsync(string[] args, TextWriter output, TextWriter error, string? keyPath, CancellationToken ct)
+    private static async Task<int> BuildAsync(CliArguments a, CliContext context)
     {
-        var a = new CommandArgs(args, ["--out", "--template", "--title", "--examiner"], ["--no-exhibits", "--no-custody", "--no-log", "--force"]);
-        var casePath = a.ExactPaths(1, "one case path")[0];
-        var outPath = Path.GetFullPath(a.Value("--out") ?? throw new UsageException("--out is needed"));
+        var (_, output, error, ct) = context;
+        var casePath = a[0];
+        var outPath = Path.GetFullPath(a.Value("--out")!);
         var format = Path.GetExtension(outPath).ToLowerInvariant() switch
         {
             ".pdf" => ReportFormat.PdfA,
@@ -54,16 +35,16 @@ public static class ReportCommand
             ".html" or ".htm" => ReportFormat.Html,
             ".md" => ReportFormat.Markdown,
             ".json" => ReportFormat.JsonPlaybook,
-            var other => throw new UsageException($"cannot tell the format from '{other}'"),
+            var other => throw new CliUsageException($"cannot tell the format from '{other}'"),
         };
         var template = a.Value("--template");
         if (template is not null && ReportTemplates.All.All(t => t.Id != template))
         {
-            throw new UsageException($"unknown template '{template}'");
+            throw new CliUsageException($"unknown template '{template}'");
         }
         if (string.Equals(outPath, Path.GetFullPath(casePath), StringComparison.OrdinalIgnoreCase))
         {
-            throw new UsageException("the report cannot replace the case file");
+            throw new CliUsageException("the report cannot replace the case file");
         }
         if (File.Exists(outPath) && !a.Has("--force"))
         {
@@ -72,7 +53,7 @@ public static class ReportCommand
 
         var readOnly = CaseStore.OpenReadOnly(casePath);
         readOnly.EnsureIsCase();
-        var report = await CaseReport.ReadAsync(readOnly, keyPath, ct).ConfigureAwait(false);
+        var report = await CaseReport.ReadAsync(readOnly, context.KeyPath, ct).ConfigureAwait(false);
         var saved = new ReportDraftStore(readOnly).Load(report.Case.Id);
         // A heading with nothing under it is a prompt for someone writing; there is no one writing here.
         var sections = saved?.Sections.Where(s => !string.IsNullOrWhiteSpace(s.Body)).ToList() ?? [];
@@ -89,7 +70,7 @@ public static class ReportCommand
             + $"{(draft.IncludeBookmarks ? report.Bookmarks.Count : 0)} exhibit{(draft.IncludeBookmarks && report.Bookmarks.Count == 1 ? "" : "s")}.");
         if (report.Custody.Failed)
         {
-            error.WriteLine("cinder: warning: the custody log of this case does not check out. Run 'cinder custody verify'.");
+            error.WriteLine("cinder: warning: the custody log of this case does not check out. Run 'cinder-cli custody verify'.");
         }
 
         var details = JsonSerializer.SerializeToElement(await CaseReportComposer.DescribeExportAsync(draft, report, format, written, ct).ConfigureAwait(false));

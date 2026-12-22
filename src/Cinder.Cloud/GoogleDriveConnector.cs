@@ -14,10 +14,21 @@ public sealed class GoogleDriveConnector : ICloudConnector
     public string ProviderId => "google-drive";
     public string DisplayName => "Google Drive";
     public string ClientId { get; init; } = "";   // set from settings; never bundled in repo
+
+    /// <summary>
+    /// The client secret of a "Desktop app" registration, sent with the token request when set.
+    /// Google lists it as optional and does not treat it as confidential for this client type;
+    /// it is here because the token endpoint may ask for it even when PKCE is used.
+    /// </summary>
+    public string? ClientSecret { get; init; }
+
     public string Scope { get; } = "https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/drive.activity.readonly";
 
     private readonly HttpClient _http;
     private string? _pendingVerifier;
+
+    /// <summary>Drive lists folders among the files, told apart only by this type.</summary>
+    private const string FolderMimeType = "application/vnd.google-apps.folder";
 
     public GoogleDriveConnector(HttpClient http) => _http = http ?? throw new ArgumentNullException(nameof(http));
 
@@ -44,7 +55,7 @@ public sealed class GoogleDriveConnector : ICloudConnector
 
     public async Task<CloudAuthorization> CompleteAuthAsync(string authorizationCode, string codeVerifier, string redirectLoopbackUri, CancellationToken ct)
     {
-        var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        var form = new Dictionary<string, string>
         {
             ["client_id"] = ClientId,
             ["code"] = authorizationCode,
@@ -53,7 +64,12 @@ public sealed class GoogleDriveConnector : ICloudConnector
             ["code_verifier"] = string.IsNullOrEmpty(codeVerifier) ? _pendingVerifier ?? "" : codeVerifier,
             ["grant_type"] = "authorization_code",
             ["redirect_uri"] = redirectLoopbackUri,
-        });
+        };
+        if (!string.IsNullOrEmpty(ClientSecret))
+        {
+            form["client_secret"] = ClientSecret;
+        }
+        using var content = new FormUrlEncodedContent(form);
         using var resp = await _http.PostAsync("https://oauth2.googleapis.com/token", content, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         var token = await resp.Content.ReadFromJsonAsync<OAuthPkceHelper.TokenResponse>(cancellationToken: ct).ConfigureAwait(false);
@@ -72,7 +88,7 @@ public sealed class GoogleDriveConnector : ICloudConnector
         do
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,
-                $"https://www.googleapis.com/drive/v3/files?fields=files(id,name,size,createdTime,modifiedTime,sha256Checksum),nextPageToken&pageSize=1000{(string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken))}");
+                $"https://www.googleapis.com/drive/v3/files?fields=files(id,name,mimeType,size,createdTime,modifiedTime,sha256Checksum),nextPageToken&pageSize=1000{(string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken))}");
             req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", auth.AccessToken);
             using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
@@ -80,6 +96,10 @@ public sealed class GoogleDriveConnector : ICloudConnector
             if (json is null) yield break;
             foreach (var f in (json["files"] as JsonArray)?.OfType<JsonObject>() ?? [])
             {
+                if (f["mimeType"]?.GetValue<string?>() == FolderMimeType)
+                {
+                    continue;
+                }
                 yield return new CloudFile(
                     Provider: ProviderId,
                     AccountId: auth.AccountId,

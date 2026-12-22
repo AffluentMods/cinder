@@ -91,7 +91,8 @@ The first public release was preceded by a security audit. The fixes that landed
   there could also forge. Those files are now ignored and are not migrated. Each plugin loads
   in its own `AssemblyLoadContext` from the bytes that were hashed, and every assembly it
   pulls from the plugin folder, managed or native, must itself be an approved hash; a swapped
-  dependency fails the load. Untrusted files are listed in the Plugins tool with their hash
+  dependency fails the load. A native library can only be loaded by path, so approved ones are
+  copied to a private folder, checked there, and loaded from the copy. Untrusted files are listed in the Plugins tool with their hash
   and signer, and are approved there one at a time.
 - **EncryptedBundle.** Hardened against zip-slip (manual entry walk + destination clamp),
   decompression bombs (8 GB ciphertext / 32 GB extracted caps), and post-decrypt memory
@@ -105,7 +106,8 @@ The first public release was preceded by a security audit. The fixes that landed
 - **NuGet transitive vulnerability.** Pinned `Tmds.DBus.Protocol 0.21.3` to override
   Avalonia.FreeDesktop's transitively-vulnerable `0.20.0` (GHSA-xrw6-gwf8-vvr9).
 - **Dependency audit.** `dotnet list package --vulnerable --include-transitive` reports zero
-  vulnerabilities across all 24 projects.
+  vulnerabilities. CI and the release workflow fail when that changes, and CI checks the Python
+  lists the same way.
 
 ## What the pre-release audit hardened (September 2026)
 
@@ -146,9 +148,8 @@ string interpolation; PowerShell arguments passed via `$args[]`; the absent
 `--enable-local-file-access` on the PDF path; the per-user plugin trust store;
 PKCE S256; no secrets in the working tree or in git history; zero vulnerable NuGet packages.
 
-Still open from this audit, tracked below: the OAuth loopback flow carries no `state`
-parameter, and the Dropbox connector discards its PKCE verifier. Both sit in scaffolding whose
-token exchange is not yet wired, and both are fixed before the cloud connectors ship.
+Two more findings, the OAuth loopback flow without a `state` parameter and the Dropbox connector
+that discarded its PKCE verifier, have been fixed since; see "OAuth loopback flow" below.
 
 ## Review of the format and journal work (September 2026, post-audit)
 
@@ -197,12 +198,26 @@ the open rather than leaving them implicit.
   machine and the evidence as Cinder. Process isolation is not implemented.
 - **Python scripts are not sandboxed.** The scripting host runs scripts with the examiner's
   full rights (file system, network, process launch). Run only scripts you trust.
+- **Native libraries of the Windows programs are unpacked to the temp folder.** `Cinder.exe` and
+  `cinder-cli.exe` are single files. At the first start .NET writes their native libraries to
+  `%TEMP%\.net`, and later starts load what is there without checking it. A program running as
+  the same user can replace those files, and an elevated Cinder would then load them with
+  administrator rights. Before running Cinder as administrator on a computer where that matters,
+  set `DOTNET_BUNDLE_EXTRACT_BASE_DIR` to a folder only administrators can write to. The Linux
+  packages are not affected: their libraries are installed beside the program.
+- **No disk capabilities on Linux.** Reading a physical disk needs `sudo cinder`. Packages up to
+  0.2.2 and the release notes suggested `setcap cap_sys_rawio,cap_sys_admin+ep`, which lets every
+  user of the computer read and write its disks through Cinder. To undo it:
+  `sudo setcap -r "$(readlink -f "$(command -v cinder)")"`.
 - **Self-update.** Not implemented. Users are responsible for downloading new releases and
-  verifying SHA-256 against `SHA256SUMS.txt` in the GitHub Release.
-- **OAuth loopback flow** — fixed: every connector now issues a `state` nonce,
-  `AwaitRedirectCodeAsync` requires it back (constant-time compare), surfaces provider
-  `error` responses, and refuses to bind anything but a loopback prefix. The Dropbox
-  connector keeps its PKCE verifier. Covered by `OAuthPkceHelperTests` against a live
+  verifying SHA-256 against `SHA256SUMS.txt` in the GitHub Release. From 0.3.0 on,
+  `gh attestation verify FILE --repo AffluentMods/cinder` also shows that a file was built by this
+  repository's release workflow.
+- **OAuth loopback flow**: fixed. Every connector issues a `state` nonce, and
+  `AwaitRedirectCodeAsync` requires it back (constant-time compare). A request without it is
+  refused and does not end the sign-in. The listener surfaces provider `error` responses and
+  refuses to bind anything but a loopback prefix. The Dropbox connector keeps its PKCE verifier
+  and asks for its own scope. Covered by `OAuthPkceHelperTests` against a live
   loopback listener. The connectors' end-to-end token exchange is still unfinished
   (Phase 10.1).
 

@@ -129,11 +129,8 @@ public sealed class OneDriveConnector : ICloudConnector
         return folder.TrimEnd('/') + "/" + name;
     }
 
-    public async IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, [EnumeratorCancellation] CancellationToken ct)
-    {
-        // Graph delta queries — TODO 10.1: complete the differential walker.
-        await Task.Yield();
-        _ = auth; _ = since; _ = ct;
-        yield break;
-    }
+    /// <exception cref="NotSupportedException">Always: not read yet. An empty list would say the
+    /// account had no activity.</exception>
+    public IAsyncEnumerable<CloudActivity> ListActivityAsync(CloudAuthorization auth, DateTimeOffset since, CancellationToken ct) =>
+        throw new NotSupportedException("Reading OneDrive account activity is not implemented.");
 }

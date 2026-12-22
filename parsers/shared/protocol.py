@@ -255,7 +255,7 @@ class Sidecar:
         try:
             value = handler(request.params)
             if hasattr(value, "__await__"):
-                value = await value  # type: ignore[assignment]
+                value = await value  # type: ignore[assignment, misc]
             return JsonRpcResponse(id=request.id, result=value)
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
