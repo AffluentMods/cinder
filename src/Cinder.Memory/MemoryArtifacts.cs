@@ -39,13 +39,19 @@ public sealed record MemoryConnection(
         Timestamp: CreatedAt,
         Summary: $"{Protocol} {LocalAddress}:{MemoryText.OrUnknown(LocalPort)} → {RemoteAddress}:{MemoryText.OrUnknown(RemotePort)} ({State})");
 
+/// <param name="Pid">Process that loaded it.</param>
+/// <param name="ModuleName">File name.</param>
+/// <param name="Path">Full path, empty when not recovered.</param>
+/// <param name="BaseAddress">Where it is loaded.</param>
+/// <param name="Size">Size in memory; null when not recovered.</param>
+/// <param name="IsSigned">Null when the signature was not checked, which is always so today.</param>
 public sealed record LoadedModule(
     int? Pid,
     string ModuleName,
     string Path,
     string? BaseAddress,
     long? Size,
-    bool IsSigned) : ArtifactBase(
+    bool? IsSigned) : ArtifactBase(
         Source: "memory.modules",
         User: null,
         Timestamp: null,

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+from pathlib import Path
 from typing import Any
 
 from shared.protocol import Sidecar, json_safe, report_progress
@@ -128,6 +129,12 @@ def _import_vol():
         raise RuntimeError("volatility3 is not installed (pip install volatility3)") from ex
 
 
+def _location(image_path: str) -> str:
+    """The image as a file URL. Volatility takes it apart as a URL, so a "#", "?" or "%" in the
+    file name has to be escaped or it opens a different path."""
+    return Path(image_path).absolute().as_uri()
+
+
 def _automagic_context(image_path: str):
     if image_path in _contexts:
         return _contexts[image_path]
@@ -139,7 +146,7 @@ def _automagic_context(image_path: str):
     from volatility3.framework import contexts, automagic
     ctx = contexts.Context()
     automagics = automagic.available(ctx)
-    ctx.config["automagic.LayerStacker.single_location"] = f"file:{image_path}"
+    ctx.config["automagic.LayerStacker.single_location"] = _location(image_path)
     _contexts[image_path] = (ctx, automagics)
     return _contexts[image_path]
 
@@ -237,7 +244,7 @@ def _shape_dlllist(rows: list[dict[str, Any]], pid: Any = None) -> list[dict[str
             "path": _str(r.get("Path")) or "",
             "base": _str(r.get("Base")),
             "size": _int(r.get("Size")),
-            "signed": False,  # vol3 doesn't validate signing here
+            "signed": None,  # not checked, which is not the same as not signed
         })
     return out
 
@@ -255,6 +262,17 @@ def _shape_malfind(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "notes": _str(r.get("Hexdump")),
         })
     return out
+
+
+def _shape_hollow(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{
+        "pid": _int(r.get("PID")),
+        "image_name": _str(r.get("Process")) or "",
+        "type": "hollowfind",
+        "address": None,
+        "length": None,
+        "notes": _str(r.get("Notes")),
+    } for r in rows]
 
 
 def _shape_hashdump(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -324,10 +342,10 @@ def malfind(params: Any) -> dict[str, Any]:
 
 @sidecar.method("hollowfind")
 def hollowfind(params: Any) -> dict[str, Any]:
-    rows = _run_plugin(params["image"], "windows.hollowfind.Hollowfind") if False else []
-    # `hollowfind` is a community plugin; if present in the user's vol3 plugins dir, this will
-    # work — otherwise return empty.
-    return {"entries": rows}
+    """Process hollowing. Volatility 3 calls its plugin HollowProcesses. This used to answer
+    with an empty list without looking, which reads as "no hollowed process was found"."""
+    rows = _run_plugin(params["image"], "windows.hollowprocesses.HollowProcesses")
+    return {"entries": _shape_hollow(rows)}
 
 
 @sidecar.method("hashdump")

@@ -179,7 +179,7 @@ public sealed class WindowsArtifactSidecarTests
                              {"user": "", "program": "x.exe", "run_count": 0, "focus_ms": null, "last_executed": null},
                              {"user": "", "program": "y.exe", "run_count": 1, "focus_ms": 9223372036854775807, "last_executed": "nonsense"}]}
                 """,
-            "srum_applications" => """{"entries": [{"user": "?", "application": "?", "timestamp": null, "fg_cpu_ms": 0, "bytes_read": 0, "bytes_written": 0}]}""",
+            "srum_applications" => """{"entries": [{"user": "?", "application": "?", "timestamp": null, "fg_cpu_ms": null, "bytes_read": null, "bytes_written": 5}]}""",
             _ => throw new InvalidOperationException(call.Method),
         }))).Open);
 
@@ -191,7 +191,29 @@ public sealed class WindowsArtifactSidecarTests
         assist[2].FocusTime.Should().BeNull("a duration that does not fit is unknown");
         assist[2].LastExecuted.Should().BeNull();
 
-        (await Collect(sidecar.ReadSrumApplicationsAsync("SRUDB.dat"))).Single().Timestamp.Should().BeNull();
+        var srum = (await Collect(sidecar.ReadSrumApplicationsAsync("SRUDB.dat"))).Single();
+        srum.Timestamp.Should().BeNull();
+        srum.BytesRead.Should().BeNull("unknown is not zero bytes");
+        srum.BytesWritten.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task What_the_registry_does_not_say_stays_unknown()
+    {
+        var sidecar = new WindowsArtifactSidecar(new FakeChannelFactory(() => new FakeSidecarChannel(call => JsonNode.Parse(call.Method switch
+        {
+            "registry_shimcache" => """{"entries": [{"path": "a.exe", "modified": null, "executed": null}]}""",
+            "shellbags" => """{"entries": [{"user": "kim", "path": "BagMRU\\0", "last_accessed": null, "access_count": null}]}""",
+            "registry_wifi" => """{"entries": [{"ssid": "Cafe", "first_seen": null, "last_seen": "2021-03-04T05:06:07", "auth": null}]}""",
+            "jumplists" => """{"entries": [{"user": "kim", "app_id": "1", "target_path": null, "access_time": null, "source_file": "1.x"}]}""",
+            _ => throw new InvalidOperationException(call.Method),
+        }))).Open);
+
+        (await Collect(sidecar.ReadShimCacheAsync("SYSTEM"))).Single().Executed.Should().BeNull();
+        (await Collect(sidecar.ReadShellbagsAsync("NTUSER.DAT", "kim"))).Single().AccessCount.Should().BeNull();
+        (await Collect(sidecar.ReadWifiAsync("SOFTWARE"))).Single().Extras![SidecarJson.TimeBasisKey]
+            .Should().Be(SidecarJson.TimeBasisLocalUnknownZone, "NetworkList times are local, not UTC");
+        (await Collect(sidecar.ReadJumplistsAsync("d", "kim"))).Single().Summary.Should().Be("1.x (not decoded)");
     }
 }
 
@@ -262,7 +284,7 @@ public sealed class VolatilitySidecarTests
                               "remote_port": null, "state": "LISTENING", "created_at": null}]}
                 """,
             "dlllist" => """
-                {"entries": [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "140715000000000", "size": null, "signed": false},
+                {"entries": [{"pid": 4, "name": "ntdll.dll", "path": "", "base": "140715000000000", "size": null, "signed": null},
                              {"pid": 4, "name": "big.dll", "path": "C:\\big.dll", "base": "4096", "size": 6000000000, "signed": false}]}
                 """,
             "malfind" => """
@@ -280,6 +302,8 @@ public sealed class VolatilitySidecarTests
 
         var modules = await Collect(sidecar.ListModulesAsync("m.raw", pid: 4));
         modules[0].Size.Should().BeNull();
+        modules[0].IsSigned.Should().BeNull("not checked is not the same as not signed");
+        modules[1].IsSigned.Should().BeFalse();
         modules[1].Size.Should().Be(6_000_000_000);
 
         var finding = (await Collect(sidecar.MalfindAsync("m.raw"))).Single();

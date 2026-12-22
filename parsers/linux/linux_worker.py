@@ -14,7 +14,7 @@ Methods (all return JSON-serializable dicts):
     ssh_authorized_keys(root)      -> {entries:[{user, key_type, comment, options, fingerprint}]}
     trash(root)                    -> {entries:[{user, original_path, size, deleted_at}]}
     recently_used(root)            -> {entries:[{user, uri, mime, modified, visited}]}
-    systemd_units(root)            -> {entries:[{name, path, enabled, masked, state}]}
+    systemd_units(root)            -> {entries:[{name, path, enabled, wanted_by, masked, link_target, state}]}
     package_logs(root)             -> {entries:[{timestamp, pm, action, package, version}]}
     passwd_shadow(root)            -> {entries:[{name, uid, gid, home, shell, comment, password_hash}]}
 
@@ -46,6 +46,7 @@ import stat
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from shared.protocol import Sidecar, report_progress
 
@@ -56,6 +57,7 @@ MAX_LOG_BYTES = 256 << 20        # logs read as a stream of lines
 MAX_LINE_BYTES = 64 << 10        # one line of a streamed log
 MAX_JOURNAL_ENTRIES = 200_000
 MAX_JOURNAL_BYTES = 256 << 20
+MAX_JOURNAL_LINE_BYTES = 1 << 20  # one entry; a longer one is counted, not cut into broken pieces
 JOURNAL_TIMEOUT_SECONDS = 120.0
 _JOURNALCTL = ["journalctl"]     # replaced in tests
 
@@ -284,7 +286,9 @@ def shell_history(params: Any) -> dict[str, Any]:
 # -------------------- auth.log --------------------
 
 _AUTH_RE = re.compile(
-    r"^(?P<ts>\w+\s+\d+\s+\d+:\d+:\d+|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[\.\d]*[+\-Z\d:]*)\s+"
+    # The fraction and the offset are one run of characters: as two that overlap, a long row of
+    # digits was split in every possible way and one crafted line took minutes.
+    r"^(?P<ts>\w+\s+\d+\s+\d+:\d+:\d+|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.+\-Z\d:]*)\s+"
     r"(?P<host>\S+)\s+(?P<proc>[^\[\s:]+)(?:\[\d+\])?:\s*(?P<msg>.*)$"
 )
 _SYSLOG_TS_RE = re.compile(r"^(?P<mon>[A-Za-z]{3})\s+(?P<day>\d{1,2})\s+(?P<h>\d{1,2}):(?P<m>\d{2}):(?P<s>\d{2})$")
@@ -446,10 +450,12 @@ def auth_log(params: Any) -> dict[str, Any]:
     if resolved is None:
         return ev.result(rows)
 
+    unparsed = 0
     for line in ev.iter_lines(p):
         report_progress(lines=len(rows))
         m = _AUTH_RE.match(line)
         if not m:
+            unparsed += 1 if line.strip() else 0
             continue
         ts_str = m.group("ts")
         timestamp: str | None = None
@@ -477,7 +483,7 @@ def auth_log(params: Any) -> dict[str, Any]:
         })
         stamps.append(stamp)
 
-    extra: dict[str, Any] = {}
+    extra: dict[str, Any] = {"unparsed_lines": unparsed}
     if any(s is not None for s in stamps):
         reference = _reference_time(params, resolved)
         years = _infer_years(stamps, reference)
@@ -536,7 +542,8 @@ def journalctl(params: Any) -> dict[str, Any]:
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err_file,
             )
         except FileNotFoundError:
-            return ev.result([], todo="install journalctl or wait for native parser (5.1)")
+            return ev.result([], truncated_by="journalctl is not installed",
+                             todo="journalctl is not installed, so the journal was not read")
         timed_out = threading.Event()
 
         def _expire() -> None:
@@ -550,19 +557,28 @@ def journalctl(params: Any) -> dict[str, Any]:
         watchdog.daemon = True
         watchdog.start()
         consumed = 0
+        unread = 0
         try:
             assert proc.stdout is not None
             while True:
-                raw = proc.stdout.readline(MAX_LINE_BYTES * 16)
+                raw = proc.stdout.readline(MAX_JOURNAL_LINE_BYTES)
                 if not raw:
                     break
                 consumed += len(raw)
+                too_long = len(raw) == MAX_JOURNAL_LINE_BYTES and not raw.endswith(b"\n")
+                while too_long and raw and not raw.endswith(b"\n") and consumed <= MAX_JOURNAL_BYTES:
+                    raw = proc.stdout.readline(MAX_JOURNAL_LINE_BYTES)  # the rest of the same entry
+                    consumed += len(raw)
                 if consumed > MAX_JOURNAL_BYTES:
                     truncated_by = "bytes"
                     break
+                if too_long:
+                    unread += 1
+                    continue
                 try:
                     j = _json.loads(raw)
                     if not isinstance(j, dict):
+                        unread += 1
                         continue
                     try:
                         ts_us = int(j.get("__REALTIME_TIMESTAMP") or 0)
@@ -576,6 +592,7 @@ def journalctl(params: Any) -> dict[str, Any]:
                         "user": j.get("_UID"),
                     })
                 except Exception:
+                    unread += 1
                     continue
                 report_progress(entries=len(out))
                 if len(out) >= limit:
@@ -595,7 +612,7 @@ def journalctl(params: Any) -> dict[str, Any]:
             proc.wait()
         if timed_out.is_set() and truncated_by is None:
             truncated_by = "timeout"
-        extra: dict[str, Any] = {"truncated_by": truncated_by}
+        extra: dict[str, Any] = {"truncated_by": truncated_by, "unparsed_lines": unread}
         if truncated_by is None and proc.returncode != 0:
             err_file.seek(0)
             extra["stderr"] = err_file.read(64 << 10).decode("utf-8", errors="replace")
@@ -796,7 +813,9 @@ def trash(params: Any) -> dict[str, Any]:
                 txt = ev.read_text(f, 1 << 20)
                 if txt is None:
                     continue
-                orig = next((line[5:] for line in txt.splitlines() if line.startswith("Path=")), "")
+                # The Trash specification writes the path percent-encoded.
+                orig = unquote(next((line[5:] for line in txt.splitlines() if line.startswith("Path=")), ""),
+                               errors="replace")
                 deleted = next((line[13:] for line in txt.splitlines() if line.startswith("DeletionDate=")), "")
                 try:
                     # lstat: the trashed item may itself be a symlink to anywhere.
@@ -809,8 +828,8 @@ def trash(params: Any) -> dict[str, Any]:
                 except ValueError:
                     deleted_at = None
                 out.append({"user": user, "original_path": orig, "size": size, "deleted_at": deleted_at})
-            except Exception:
-                continue
+            except Exception as ex:
+                ev.refused.append({"path": str(f), "reason": f"unparseable: {ex}"})
     return ev.result(out)
 
 
@@ -837,39 +856,71 @@ def recently_used(params: Any) -> dict[str, Any]:
                     "modified": bm.get("modified", None),
                     "visited": bm.get("visited", None),
                 })
-        except Exception:
-            continue
+        except Exception as ex:
+            ev.refused.append({"path": str(f), "reason": f"unparseable: {ex}"})
     return ev.result(out)
 
 
 # -------------------- systemd --------------------
 
+_ENABLEMENT_DIRS = (".wants", ".requires")
+
+
 @sidecar.method("systemd_units")
 def systemd_units(params: Any) -> dict[str, Any]:
+    """One row per service unit file. ``wanted_by`` names every target or unit that pulls it in
+    and ``enabled`` is true when such a link exists under /etc, for any target: a service hooked
+    to ``sockets.target`` or ``graphical.target`` starts just as well as one on ``multi-user``."""
     ev = _Evidence(params["root"])
     root = ev.root
-    out: list[dict[str, Any]] = []
-    wants = root / "etc/systemd/system/multi-user.target.wants"
-    for d in (root / "etc/systemd/system", root / "usr/lib/systemd/system", root / "lib/systemd/system"):
-        if ev.locate(d, directory=True) is None:
+    units: list[tuple[str, Path]] = []
+    links: dict[str, list[tuple[str, bool, Path]]] = {}
+    seen_dirs: set[Path] = set()
+    for place in ("etc/systemd/system", "usr/lib/systemd/system", "lib/systemd/system"):
+        resolved = ev.locate(root / place, directory=True)
+        # On a merged-usr system /lib is a link to /usr/lib: the same files, listed once.
+        if resolved is None or resolved in seen_dirs:
             continue
-        for dirpath, _dirnames, filenames in os.walk(d, followlinks=False):
+        seen_dirs.add(resolved)
+
+        def unreadable(ex: OSError) -> None:
+            ev.refused.append({"path": str(ex.filename), "reason": f"unreadable: {ex.strerror}"})
+
+        for dirpath, _dirnames, filenames in os.walk(root / place, followlinks=False, onerror=unreadable):
+            folder = os.path.basename(dirpath)
             for name in sorted(filenames):
                 if not name.endswith(".service"):
                     continue
-                f = Path(dirpath) / name
-                try:
-                    masked = f.is_symlink() and str(f.readlink()) == "/dev/null"
-                except OSError:
-                    masked = False
-                out.append({
-                    "name": name, "path": str(f),
-                    # An enablement link is an absolute symlink; whether its target exists
-                    # on the *examiner's* machine is irrelevant, so the link is not followed.
-                    "enabled": ev.lexists(wants / name),
-                    "masked": masked,
-                    "state": None,
-                })
+                path = Path(dirpath) / name
+                if folder.endswith(_ENABLEMENT_DIRS):
+                    links.setdefault(name, []).append((folder.rsplit(".", 1)[0], place.startswith("etc"), path))
+                else:
+                    units.append((name, path))
+
+    # A link to a unit that lives somewhere else (/opt, /home) or to an instance of a template
+    # (getty@tty1) has no unit file of its own above. It still starts something: list it.
+    known = {name for name, _ in units}
+    units += [(name, found[0][2]) for name, found in links.items() if name not in known]
+
+    out: list[dict[str, Any]] = []
+    for name, path in units:
+        # A link is often absolute; whether its target exists on the *examiner's* machine is
+        # irrelevant, so it is read and never followed.
+        target: str | None = None
+        try:
+            if path.is_symlink():
+                target = str(path.readlink())
+        except OSError:
+            pass
+        wanted = links.get(name, [])
+        out.append({
+            "name": name, "path": str(path),
+            "enabled": any(in_etc for _, in_etc, _ in wanted),
+            "wanted_by": sorted({by for by, _, _ in wanted}),
+            "masked": target == "/dev/null",
+            "link_target": target,
+            "state": None,
+        })
     return ev.result(out)
 
 
@@ -878,7 +929,9 @@ def systemd_units(params: Any) -> dict[str, Any]:
 _APT_ACTIONS = ("Install", "Upgrade", "Remove", "Purge", "Reinstall", "Downgrade")
 # "name:arch (version[, more])" — the list separator ", " also occurs inside the
 # parentheses ("(1.0, 1.1)", "(1.0, automatic)"), so entries are matched, not split.
-_APT_PKG_RE = re.compile(r"([^\s,()]+)\s*\(([^)]*)\)")
+# A name is only tried from its first character and a bracket only up to the next one, so a long
+# line without brackets is read once instead of once per character.
+_APT_PKG_RE = re.compile(r"(?<![^\s,()])([^\s,()]+)[ \t]*\(([^()]*)\)")
 
 
 def _parse_apt_packages(action: str, text: str) -> list[dict[str, Any]]:

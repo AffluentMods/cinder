@@ -481,5 +481,77 @@ def test_journalctl_missing_binary_and_missing_directory(tmp_path, monkeypatch) 
     monkeypatch.setattr(lw, "_JOURNALCTL", ["cinder-no-such-journalctl-binary"])
     journal = tmp_path / "journal"
     journal.mkdir()
-    assert lw.journalctl({"journal_dir": str(journal)})["todo"]
+    missing = lw.journalctl({"journal_dir": str(journal)})
+    assert missing["todo"] and missing["truncated_by"], "not read is not the same as an empty journal"
     assert lw.journalctl({"journal_dir": str(tmp_path / "absent")})["entries"] == []
+
+
+# -------------------- slow patterns, and nothing dropped in silence --------------------
+
+def _seconds(work) -> float:
+    import time
+    start = time.perf_counter()
+    work()
+    return time.perf_counter() - start
+
+
+@pytest.mark.parametrize("line", [
+    "2024-01-02T03:04:05" + "1" * 60_000,
+    "2024-01-02T03:04:05" + ".1" * 30_000 + "x",
+])
+def test_a_crafted_auth_line_does_not_take_minutes(line) -> None:
+    assert _seconds(lambda: lw._AUTH_RE.match(line)) < 1
+
+
+@pytest.mark.parametrize("text", ["a" * 200_000, "a(" * 100_000, "a " * 100_000, "a" + " " * 200_000])
+def test_a_crafted_apt_line_does_not_take_minutes(text) -> None:
+    assert _seconds(lambda: lw._parse_apt_packages("Install", text)) < 1
+
+
+def test_auth_lines_that_do_not_parse_are_counted(tmp_path) -> None:
+    log = _write(tmp_path / "auth.log", "garbage\n\n2024-01-02T03:04:05.123456+01:00 h sshd[1]: hello\n")
+    result = lw.auth_log({"path": str(log)})
+    assert len(result["entries"]) == 1 and result["unparsed_lines"] == 1
+    assert result["entries"][0]["timestamp"] == "2024-01-02T02:04:05.123456+00:00"
+
+
+def test_trash_path_is_decoded_and_a_broken_recent_files_list_is_named(root) -> None:
+    _write(root / "home/alice/.local/share/Trash/info/a.trashinfo",
+           "[Trash Info]\nPath=/home/alice/My%20plans%20%C3%A9.txt\nDeletionDate=2021-03-04T05:06:07\n")
+    assert lw.trash({"root": str(root)})["entries"][0]["original_path"] == "/home/alice/My plans é.txt"
+    _write(root / "home/alice/.local/share/recently-used.xbel", "<xbel><bookmark")
+    refused = lw.recently_used({"root": str(root)})["refused"]
+    assert len(refused) == 1 and refused[0]["reason"].startswith("unparseable")
+
+
+def test_merged_usr_units_are_listed_once_and_every_target_counts(root) -> None:
+    _write(root / "usr/lib/systemd/system/a.service", "[Service]\n")
+    _write(root / "usr/lib/systemd/system/b.service", "[Service]\n")
+    _symlink(root / "lib", "usr/lib")
+    _symlink(root / "etc/systemd/system/sockets.target.wants/a.service", "/usr/lib/systemd/system/a.service")
+    _symlink(root / "etc/systemd/system/graphical.target.wants/implant.service", "/opt/implant.service")
+    units = lw.systemd_units({"root": str(root)})["entries"]
+    by_name = {u["name"]: u for u in units}
+    assert sorted(u["name"] for u in units) == ["a.service", "b.service", "implant.service"]
+    assert by_name["a.service"]["enabled"] is True and by_name["a.service"]["wanted_by"] == ["sockets.target"]
+    assert by_name["b.service"]["enabled"] is False
+    assert by_name["implant.service"]["enabled"] is True
+    assert by_name["implant.service"]["link_target"] == "/opt/implant.service"
+
+
+def test_journal_entries_that_are_too_long_or_broken_are_counted(tmp_path, monkeypatch) -> None:
+    script = _write(tmp_path / "fake_journalctl.py", (
+        "import sys\n"
+        "w = sys.stdout.write\n"
+        "w('{\"MESSAGE\": \"' + 'x' * 5000 + '\"}\\n')\n"
+        "w('not json\\n')\n"
+        "w('{\"MESSAGE\": \"ok\"}\\n')\n"
+    ))
+    journal = tmp_path / "journal"
+    journal.mkdir()
+    monkeypatch.setattr(lw, "_JOURNALCTL", [sys.executable, str(script)])
+    monkeypatch.setattr(lw, "MAX_JOURNAL_LINE_BYTES", 1000)
+    result = lw.journalctl({"journal_dir": str(journal)})
+    assert [e["message"] for e in result["entries"]] == ["ok"]
+    assert result["unparsed_lines"] == 2
+    assert result["truncated_by"] is None
