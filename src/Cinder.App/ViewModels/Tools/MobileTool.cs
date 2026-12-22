@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Cinder.Core.Evidence;
 using Microsoft.Data.Sqlite;
 
 namespace Cinder.App.ViewModels.Tools;
@@ -149,37 +150,56 @@ public sealed partial class MobileTool
         }
         fs.Seek(payloadOffset, SeekOrigin.Begin);
 
+        var truncated = false;
         Stream tarStream = fs;
         if (compression == "1")
         {
             tarStream = new System.IO.Compression.ZLibStream(fs, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true);
         }
+        var tracked = new TrackedStream(tarStream);
         try
         {
-            using var tarReader = SharpCompress.Readers.Tar.TarReader.OpenReader(tarStream, new SharpCompress.Readers.ReaderOptions());
-            while (tarReader.MoveToNextEntry())
+            using var tarReader = new System.Formats.Tar.TarReader(tracked, leaveOpen: true);
+            while (tarReader.GetNextEntry() is { } entry)
             {
                 ct.ThrowIfCancellationRequested();
-                if (rows.Count >= RowBudget) break;
-                var entry = tarReader.Entry;
-                if (entry.IsDirectory) continue;
+                if (entry.EntryType is System.Formats.Tar.TarEntryType.Directory) continue;
+                if (rows.Count >= RowBudget)
+                {
+                    truncated = true;
+                    break;
+                }
                 // Android tar layout: apps/<package>/…, shared/0/<paths>
-                var key = entry.Key ?? "(unnamed)";
+                var key = entry.Name;
                 rows.Add(Row(
                     AdbDomain(key),
-                    "file",
+                    entry.EntryType is System.Formats.Tar.TarEntryType.SymbolicLink ? "link" : "file",
                     key,
-                    entry.LastModifiedTime?.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) ?? "",
-                    entry.Size,
+                    entry.ModificationTime.UtcDateTime.ToString("u", CultureInfo.InvariantCulture),
+                    entry.Length,
                     ""));
+            }
+            // Android ends a backup with two empty blocks, which stop the reader before the end of
+            // the data. Running into the end instead means the last part is not there.
+            if (!truncated && tracked.HitEnd)
+            {
+                throw new EndOfStreamException("The file ends in the middle of the archive.");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
         {
-            throw new InvalidOperationException(
-                $"The backup's contents could not be listed after {rows.Count:N0} entries: {ex.Message}. The file may be cut short or damaged.", ex);
+            if (rows.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"The backup's contents could not be listed: {ex.Message}. The file may be cut short or damaged.", ex);
+            }
+            var skips = new ScanCompleteness();
+            skips.Add(ScanGapKind.Damaged, Path.GetFileName(path), $"the archive could not be read past entry {rows.Count:N0}: {ex.Message}");
+            return new ParseResult(rows, Truncated: true, Completeness: skips,
+                TruncationReason: $"Showing the {rows.Count:N0} files listed before the backup broke off ({ex.Message.TrimEnd('.')}). " +
+                                  "It is cut short or damaged at that point, so later files, if there are any, are not shown.");
         }
-        return ParseResult.WithBudget(rows, RowBudget);
+        return new ParseResult(rows, truncated);
     }
 
     /// <summary>The app package (or "shared") an entry of an adb backup belongs to, from its path.</summary>
