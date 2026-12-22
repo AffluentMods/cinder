@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Cinder.Reports;
@@ -33,7 +32,7 @@ public sealed class ReportBuilder
         TemplateId = templateId;
     }
 
-    public void AddSection(string title, string markdownBody, IEnumerable<Exhibit>? exhibits = null)
+    public void AddSection(string title, string markdownBody, IEnumerable<Exhibit>? exhibits = null, IReadOnlyList<ReportTable>? tables = null)
     {
         var ex = exhibits?.ToList() ?? [];
         foreach (var e in ex)
@@ -46,19 +45,19 @@ public sealed class ReportBuilder
                 _allExhibits.Add(e);
             }
         }
-        _sections.Add(new ReportSection(title, markdownBody, ex));
+        _sections.Add(new ReportSection(title, markdownBody, ex, tables));
     }
 
     public Exhibit RegisterExhibit(string title, ExhibitKind kind,
         string? description = null, string? filePath = null, long? fileSize = null,
         string? sha256 = null, string? examiner = null,
         IReadOnlyList<Cinder.Artifacts.IArtifact>? artifacts = null,
-        IReadOnlyDictionary<string, string>? properties = null)
+        IReadOnlyList<ReportField>? fields = null)
     {
         _exhibitCounter++;
         var id = $"EX-{_exhibitCounter:D4}";
         var ex = new Exhibit(id, title, kind, description, filePath, fileSize, sha256,
-            examiner ?? Examiner, DateTimeOffset.UtcNow, artifacts, properties);
+            examiner ?? Examiner, DateTimeOffset.UtcNow, artifacts, fields);
         _allExhibits.Add(ex);
         return ex;
     }
@@ -68,7 +67,7 @@ public sealed class ReportBuilder
     /// <summary>
     /// The canonical Markdown form of the report. Section bodies and exhibit descriptions are
     /// Markdown by contract and pass through as written; every other field (titles, names,
-    /// paths, hashes) is plain text and is escaped via <see cref="ReportMarkdown"/> so a value
+    /// paths, hashes, exhibit fields, table cells) is plain text and is escaped via <see cref="ReportMarkdown"/> so a value
     /// that came out of evidence cannot inject markup, forge an Exhibit Index cell or break out
     /// of its line.
     /// </summary>
@@ -81,8 +80,8 @@ public sealed class ReportBuilder
         sb.AppendLine();
         sb.AppendLine($"- **Case:** {E(CaseName)}");
         sb.AppendLine($"- **Examiner:** {E(Examiner)}");
-        sb.AppendLine($"- **Generated:** {CreatedUtc.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC");
-        sb.AppendLine($"- **Template:** {E(TemplateId)}");
+        sb.AppendLine($"- **Generated:** {ReportText.Utc(CreatedUtc)}");
+        sb.AppendLine($"- **Template:** {E(ReportTemplates.NameOf(TemplateId))}");
         sb.AppendLine();
         foreach (var s in _sections)
         {
@@ -90,15 +89,31 @@ public sealed class ReportBuilder
             sb.AppendLine();
             sb.AppendLine(s.MarkdownBody);
             sb.AppendLine();
+            foreach (var t in s.Tables ?? [])
+            {
+                sb.AppendLine($"### {E(t.Title)}");
+                sb.AppendLine();
+                AppendRow(sb, t.Headers.Select(E));
+                AppendRow(sb, t.Headers.Select(_ => "---"));
+                foreach (var row in t.Rows)
+                {
+                    AppendRow(sb, row.Select(E));
+                }
+                sb.AppendLine();
+            }
             foreach (var e in s.Exhibits)
             {
-                sb.AppendLine($"### {E(e.Id)} — {E(e.Title)}");
+                sb.AppendLine($"### {E(e.Id)}: {E(e.Title)}");
                 sb.AppendLine();
-                if (!string.IsNullOrEmpty(e.Description)) sb.AppendLine(e.Description);
-                if (!string.IsNullOrEmpty(e.FilePath)) sb.AppendLine($"- **File:** {ReportMarkdown.CodeSpan(e.FilePath)}");
-                if (e.FileSize.HasValue) sb.AppendLine($"- **Size:** {e.FileSize:N0} bytes");
-                if (!string.IsNullOrEmpty(e.Sha256)) sb.AppendLine($"- **SHA-256:** {ReportMarkdown.CodeSpan(e.Sha256)}");
-                sb.AppendLine($"- **Captured:** {e.CapturedUtc:O} by {E(e.Examiner ?? Examiner)}");
+                if (!string.IsNullOrEmpty(e.Description))
+                {
+                    sb.AppendLine(e.Description);
+                    sb.AppendLine();
+                }
+                foreach (var f in FieldsOf(e, Examiner))
+                {
+                    sb.AppendLine(ReportMarkdown.Field(f));
+                }
                 sb.AppendLine();
             }
         }
@@ -109,14 +124,40 @@ public sealed class ReportBuilder
             sb.AppendLine();
             sb.AppendLine("## Exhibit Index");
             sb.AppendLine();
-            sb.AppendLine("| ID | Title | Type | Hash | Captured |");
+            sb.AppendLine("| ID | Title | Type | Hash | Recorded |");
             sb.AppendLine("|---|---|---|---|---|");
             foreach (var e in _allExhibits)
             {
-                sb.AppendLine($"| {E(e.Id)} | {E(e.Title)} | {e.Kind} | {HashCell(e.Sha256)} | {e.CapturedUtc.ToString("u", CultureInfo.InvariantCulture)} |");
+                sb.AppendLine($"| {E(e.Id)} | {E(e.Title)} | {e.Kind} | {HashCell(e.Sha256)} | {ReportText.Utc(e.CapturedUtc)} |");
             }
         }
         return sb.ToString();
+    }
+
+    private static void AppendRow(StringBuilder sb, IEnumerable<string> cells) =>
+        sb.Append("| ").AppendJoin(" | ", cells).AppendLine(" |");
+
+    /// <summary>
+    /// Everything an exhibit says about itself after its description, in the order every format
+    /// prints it: the evidence values first, then the file, its hash and who recorded it.
+    /// </summary>
+    internal static IReadOnlyList<ReportField> FieldsOf(Exhibit e, string defaultExaminer)
+    {
+        var fields = new List<ReportField>(e.Fields ?? []);
+        if (!string.IsNullOrEmpty(e.FilePath))
+        {
+            fields.Add(new ReportField("Evidence", e.FilePath));
+        }
+        if (e.FileSize is { } size)
+        {
+            fields.Add(new ReportField("Size", ReportText.Number(size) + " bytes"));
+        }
+        if (!string.IsNullOrEmpty(e.Sha256))
+        {
+            fields.Add(new ReportField("SHA-256", e.Sha256));
+        }
+        fields.Add(new ReportField("Recorded", $"{ReportText.Utc(e.CapturedUtc)} by {e.Examiner ?? defaultExaminer}"));
+        return fields;
     }
 
     /// <summary>
@@ -128,7 +169,7 @@ public sealed class ReportBuilder
     {
         if (string.IsNullOrEmpty(hash))
         {
-            return "—";
+            return "none";
         }
         return hash.All(char.IsAsciiHexDigit) ? $"`{hash}`" : ReportMarkdown.EscapeInline(hash);
     }
@@ -142,7 +183,7 @@ public sealed class ReportBuilder
     /// </summary>
     public string ToHtml()
     {
-        static string H(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
+        static string H(string? s) => System.Net.WebUtility.HtmlEncode(ReportText.Visible(s));
 
         var inner = ReportMarkdown.ToSafeHtml(ToMarkdown());
         return $$"""
@@ -162,7 +203,7 @@ public sealed class ReportBuilder
             </style>
             </head><body>
             {{inner}}
-            <footer>Generated by Cinder · case "{{H(CaseName)}}" · examiner {{H(Examiner)}} · {{CreatedUtc:u}}</footer>
+            <footer>Generated by Cinder · case "{{H(CaseName)}}" · examiner {{H(Examiner)}} · {{ReportText.Utc(CreatedUtc)}}</footer>
             </body></html>
             """;
     }

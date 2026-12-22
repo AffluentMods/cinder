@@ -159,12 +159,15 @@ public sealed partial class ReportHostileContentTests : IDisposable
     [InlineData(@"C:\Users\x\AppData\Roaming\[1].exe")]
     [InlineData("&lt;already&gt; &amp; entity &#x3c;")]
     [InlineData("# heading ## {#id .cls onclick=x} $math$ ^sup^")]
+    [InlineData("std::string::npos and ::hidden:: and :::note")]
+    [InlineData("https://evil.example/a_b?c=*d* www.evil.example mallory@evil.example")]
+    [InlineData("\"\"cited\"\" ^^footer $5 and $6")]
     public void EscapeInline_renders_back_as_the_original_text(string evidence)
     {
         var html = ReportMarkdown.ToSafeHtml("Value: " + ReportMarkdown.EscapeInline(evidence) + " :end");
 
-        // The only elements are the paragraph and, at most, an autolink for a bare http(s) URL.
-        OpeningTag().Matches(html).Select(m => m.Groups[1].Value).Should().OnlyContain(t => t == "p" || t == "a");
+        // This used to allow a link for a bare URL. An address out of evidence must not be one.
+        OpeningTag().Matches(html).Select(m => m.Groups[1].Value).Should().OnlyContain(t => t == "p");
 
         var text = WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", "")).Trim();
         text.Should().Be("Value: " + evidence + " :end");

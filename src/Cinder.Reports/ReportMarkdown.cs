@@ -28,32 +28,29 @@ public static class ReportMarkdown
     public const string ContentSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
-    // Every extension UseAdvancedExtensions() enables except the three that create markup the
-    // author did not write out: GenericAttributes (arbitrary HTML attributes via {…}),
-    // MediaLinks (turns a link into an <iframe>/<video>) and Diagrams. Raw HTML is disabled.
-    private static readonly MarkdownPipeline SafePipeline = new MarkdownPipelineBuilder()
+    // Every extension UseAdvancedExtensions() enables except those that make something of text
+    // the author only meant to quote: GenericAttributes (HTML attributes via {...}), MediaLinks
+    // (turns a link into an <iframe>), Diagrams, AutoLinks (turns an address found in evidence
+    // into one the reader can click), CustomContainers (swallows the colons of C++ names),
+    // Mathematics (swallows the dollar signs of "$HOME and $PATH"), Citations, Figures, Footers.
+    // Raw HTML is disabled.
+    internal static readonly MarkdownPipeline SafePipeline = new MarkdownPipelineBuilder()
         .UseAbbreviations()
         .UseAutoIdentifiers()
-        .UseCitations()
-        .UseCustomContainers()
         .UseDefinitionLists()
         .UseEmphasisExtras()
-        .UseFigures()
-        .UseFooters()
         .UseFootnotes()
         .UseGridTables()
-        .UseMathematics()
         .UsePipeTables()
         .UseListExtras()
         .UseTaskLists()
-        .UseAutoLinks()
         .DisableHtml()
         .Build();
 
     /// <summary>
     /// Escapes a plain-text value so it renders verbatim inside a Markdown line — a heading, a
     /// list item or a table cell. Line breaks become spaces (a value cannot start a new block),
-    /// other control characters are dropped, and every character that could begin inline markup
+    /// characters that hide or reorder text are written out (<c>[U+202E]</c>), and every character that could begin inline markup
     /// or split a table cell is backslash-escaped.
     /// </summary>
     public static string EscapeInline(string? text)
@@ -72,6 +69,15 @@ public static class ReportMarkdown
             {
                 case '\\' or '`' or '*' or '_' or '[' or ']' or '<' or '>' or '|' or '~' or '^'
                     or '$' or '&' or '#' or '!' or '{' or '}':
+                    sb.Append('\\').Append(c);
+                    break;
+
+                // Not special in CommonMark, but other Markdown viewers turn a bare web or
+                // e-mail address into a link, and the escape stops them.
+                case '@':
+                case ':' when i + 1 < flat.Length && flat[i + 1] is ':' or '/':
+                case ':' when i > 0 && flat[i - 1] == ':':
+                case '.' when i >= 3 && flat.AsSpan(i - 3, 3).Equals("www", StringComparison.OrdinalIgnoreCase):
                     sb.Append('\\').Append(c);
                     break;
 
@@ -107,18 +113,43 @@ public static class ReportMarkdown
             return "";
         }
 
-        int longest = 0, run = 0;
-        foreach (var c in flat)
-        {
-            run = c == '`' ? run + 1 : 0;
-            longest = Math.Max(longest, run);
-        }
-        var fence = new string('`', longest + 1);
+        var fence = new string('`', LongestBacktickRun(flat) + 1);
 
         // CommonMark strips one leading and one trailing space when both are present, which is
         // what lets a value that begins or ends with a backtick sit next to the fence.
         var pad = flat[0] == '`' || flat[^1] == '`' || flat[0] == ' ' || flat[^1] == ' ';
         return pad ? $"{fence} {flat} {fence}" : $"{fence}{flat}{fence}";
+    }
+
+    /// <summary>
+    /// One exhibit field as a list item. A value of several lines (a script block, a message)
+    /// becomes a code block, so its line breaks survive.
+    /// </summary>
+    internal static string Field(ReportField field)
+    {
+        var value = ReportText.Visible(field.Value).ReplaceLineEndings("\n");
+        if (!value.Contains('\n'))
+        {
+            return $"- **{EscapeInline(field.Name)}:** {EscapeInline(value)}";
+        }
+        var fence = new string('`', Math.Max(3, LongestBacktickRun(value) + 1));
+        var sb = new StringBuilder().Append("- **").Append(EscapeInline(field.Name)).Append(":**\n\n  ").Append(fence).Append("text\n");
+        foreach (var line in value.Split('\n'))
+        {
+            sb.Append("  ").Append(line).Append('\n');
+        }
+        return sb.Append("  ").Append(fence).Append('\n').ToString();
+    }
+
+    private static int LongestBacktickRun(string text)
+    {
+        int longest = 0, run = 0;
+        foreach (var c in text)
+        {
+            run = c == '`' ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+        return longest;
     }
 
     /// <summary>
@@ -239,29 +270,23 @@ public static class ReportMarkdown
 
     private static string Shorten(string s) => s.Length <= 80 ? s : s[..77] + "...";
 
-    /// <summary>One line, no control characters: CR/LF/TAB become a space, the rest are dropped.</summary>
+    /// <summary>One line: breaks and tabs become a space, and hidden characters are written out.</summary>
     private static string Flatten(string text)
     {
-        StringBuilder? sb = null;
-        for (int i = 0; i < text.Length; i++)
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            var isBreak = c is '\r' or '\n' or '\t' or (char)0x85 or (char)0x2028 or (char)0x2029;
-            if (!isBreak && !char.IsControl(c))
+            if (c is '\r' or '\n' or '\t' or (char)0x85 or (char)0x2028 or (char)0x2029)
             {
-                sb?.Append(c);
+                if (c != '\n' || i == 0 || text[i - 1] != '\r')   // CRLF is one break
+                {
+                    sb.Append(' ');
+                }
                 continue;
             }
-            sb ??= new StringBuilder(text, 0, i, text.Length);
-            if (isBreak)
-            {
-                if (c == '\n' && i > 0 && text[i - 1] == '\r')
-                {
-                    continue; // CRLF is one break
-                }
-                sb.Append(' ');
-            }
+            sb.Append(c);
         }
-        return sb?.ToString() ?? text;
+        return ReportText.Visible(sb.ToString());
     }
 }

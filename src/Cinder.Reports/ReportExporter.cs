@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
 using Cinder.Core.Diagnostics;
 
@@ -27,27 +26,31 @@ public sealed class ReportExporter
             Directory.CreateDirectory(directory);
         }
 
-        switch (format)
+        // Written beside the target and moved into place, so an export that fails half way
+        // leaves an earlier report as it was and never a damaged new one.
+        var partial = Path.Combine(directory!, $".{Guid.NewGuid():N}.partial{Path.GetExtension(outputPath)}");
+        try
         {
-            case ReportFormat.Markdown:
-                await File.WriteAllTextAsync(outputPath, builder.ToMarkdown(), ct).ConfigureAwait(false);
-                return outputPath;
-            case ReportFormat.Html:
-                await File.WriteAllTextAsync(outputPath, builder.ToHtml(), ct).ConfigureAwait(false);
-                return outputPath;
-            case ReportFormat.JsonPlaybook:
-                await File.WriteAllTextAsync(outputPath, builder.ToPlaybookJson(), ct).ConfigureAwait(false);
-                return outputPath;
-            case ReportFormat.PdfA:
-                return await ExportPdfAAsync(builder, outputPath, ct).ConfigureAwait(false);
-            case ReportFormat.Pdf:
-                return await ExportPdfAsync(builder, outputPath, ct).ConfigureAwait(false);
-            case ReportFormat.Docx:
-                return await ExportDocxAsync(builder, outputPath, ct).ConfigureAwait(false);
-            default:
-                throw new ArgumentOutOfRangeException(nameof(format));
+            await WriteAsync(builder, format, partial, ct).ConfigureAwait(false);
+            File.Move(partial, outputPath, overwrite: true);
+            return outputPath;
+        }
+        finally
+        {
+            try { File.Delete(partial); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
+
+    private static Task WriteAsync(ReportBuilder builder, ReportFormat format, string path, CancellationToken ct) => format switch
+    {
+        ReportFormat.Markdown => File.WriteAllTextAsync(path, builder.ToMarkdown(), ct),
+        ReportFormat.Html => File.WriteAllTextAsync(path, builder.ToHtml(), ct),
+        ReportFormat.JsonPlaybook => File.WriteAllTextAsync(path, builder.ToPlaybookJson(), ct),
+        ReportFormat.PdfA => ExportPdfAAsync(builder, path, ct),
+        ReportFormat.Pdf => ExportPdfAsync(builder, path, ct),
+        ReportFormat.Docx => ExportDocxAsync(builder, path, ct),
+        _ => throw new ArgumentOutOfRangeException(nameof(format)),
+    };
 
     /// <summary>
     /// PDF/A-2b via QuestPDF, in-process. There is deliberately no fallback: neither wkhtmltopdf
@@ -97,9 +100,7 @@ public sealed class ReportExporter
         QuestPDF.Settings.License = LicenseType.Community;
 
         var report = builder.Build();
-        var markdown = builder.ToMarkdown();
-        await Task.Run(() =>
-            QuestPdfDocument.Create(report, markdown, pdfA).GeneratePdf(outputPath), ct).ConfigureAwait(false);
+        await Task.Run(() => QuestPdfDocument.Save(report, outputPath, pdfA), ct).ConfigureAwait(false);
     }
 
     private static async Task<string> ExportPdfViaExternalAsync(ReportBuilder builder, string outputPath, CancellationToken ct, string fallbackReason)
@@ -198,8 +199,7 @@ public sealed class ReportExporter
         // well-structured document: title page, per-section bodies with paragraphs and
         // bullets, an exhibit index table, document metadata.
         var report = builder.Build();
-        var markdown = builder.ToMarkdown();
-        await Task.Run(() => DocxReportWriter.Write(report, markdown, outputPath), ct).ConfigureAwait(false);
+        await Task.Run(() => DocxReportWriter.Write(report, outputPath), ct).ConfigureAwait(false);
         return outputPath;
     }
 
