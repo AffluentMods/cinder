@@ -2,7 +2,7 @@
 
 Cinder's cloud connectors (Google Drive, OneDrive, Dropbox) are an **opt-in advanced
 feature**. Out of the box they do nothing — to use them you register your own OAuth
-"application" with the provider once, then paste a public client ID into Cinder's settings.
+"application" with the provider once, then put its public client ID in Cinder's settings file.
 
 > **Status:** the sign-in cannot be completed in the app yet, so nothing can be downloaded. The
 > Cloud pull tool only builds the provider's sign-in link. The steps below prepare the
@@ -43,7 +43,7 @@ lists it as optional when the code is exchanged; keep it with the client ID in c
    - Click Create
 6. A popup shows your **Client ID** (looks like `123456789-abcdef.apps.googleusercontent.com`)
    - Copy it, and keep the client secret shown beside it (see above).
-7. In Cinder → Settings → Cloud → Google Drive → paste Client ID → Save
+7. Add the Client ID for Google Drive to the settings file (see "Editing the file directly")
 
 When you click **Connect Google Drive** the first time, Google will show a "this app isn't
 verified" warning — that's expected for a personal-use OAuth app in Testing mode. Click
@@ -72,7 +72,7 @@ verified" warning — that's expected for a personal-use OAuth app in Testing mo
    → Add permissions
 5. Left sidebar → **Authentication** → check **"Allow public client flows"** → Yes → Save
    - This is the switch that turns on PKCE / no-secret OAuth for desktop clients
-6. In Cinder → Settings → Cloud → OneDrive → paste Application (client) ID → Save
+6. Add the Application (client) ID for OneDrive to the settings file (see "Editing the file directly")
    - If you chose "single tenant" in step 2, also paste your Tenant ID (also on the overview page).
    - For multi-tenant / personal accounts, leave Tenant blank (Cinder uses `common`).
 
@@ -94,13 +94,13 @@ verified" warning — that's expected for a personal-use OAuth app in Testing mo
      (Dropbox compares the whole address, port included)
    - **PKCE** → ensure **PKCE** is enabled (it is by default for new apps)
 4. At the top of the **Settings** tab, copy the **App key** (≈15 chars)
-5. In Cinder → Settings → Cloud → Dropbox → paste App key → Save
+5. Add the App key for Dropbox to the settings file (see "Editing the file directly")
 
 ---
 
 ## Editing the file directly
 
-The client IDs entered in Settings are stored in:
+There is no screen for the client IDs while the feature is unfinished. They are read from:
 
 - Windows: `%LOCALAPPDATA%\Cinder\settings.json`
 - Linux: `~/.config/Cinder/settings.json`

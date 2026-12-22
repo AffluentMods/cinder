@@ -74,8 +74,8 @@ can link to it.
   Microsoft / Dropbox account to the OSS project, including its ToS, quotas, and ban risk. Cinder
   declines that obligation.
 - **What the user does:** the ten-minute per-provider walkthrough lives in
-  [docs/cloud-setup.md](docs/cloud-setup.md). Paste the resulting public client_ids into Settings
-  → Cloud (or directly into `%LOCALAPPDATA%\Cinder\settings.json`).
+  [docs/cloud-setup.md](docs/cloud-setup.md). The resulting public client_ids go into
+  `%LOCALAPPDATA%\Cinder\settings.json`.
 
 ## <a id="parser-libraries"></a> Python parser libraries
 
