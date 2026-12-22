@@ -72,6 +72,16 @@
             <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#1F232B" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#1F232B" />
             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#1C0E03" />
+            <!-- The same derived peach was used for a ticked box, with a grey tick on it. -->
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#FF7A1B" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#FF7A1B" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#1C0E03" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF8A35" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="#FF8A35" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#1C0E03" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#E56A12" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="#E56A12" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#1C0E03" />
 
             <!-- Flyouts / menus / tooltips -->
             <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#171A21" />
@@ -105,8 +115,22 @@
             <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#E7E9ED" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#E7E9ED" />
             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+            <!-- The same derived peach was used for a ticked box, with a grey tick on it. -->
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#B34B00" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#B34B00" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#9E4300" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="#9E4300" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#8A3A00" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="#8A3A00" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#FFFFFF" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
+
+    <!-- Text boxes, lists and menus otherwise ask for a Windows font by name, and on Linux got
+         whatever the system had beside the bundled Inter of everything else. -->
+    <FontFamily x:Key="ContentControlThemeFontFamily">avares://Avalonia.Fonts.Inter/Assets#Inter</FontFamily>
 
     <!-- The stock header reserves 32 px for a sort arrow in every column, which clips the
          caption of any narrow column ("Score" became "Sc"). 14 px fits the arrow. -->

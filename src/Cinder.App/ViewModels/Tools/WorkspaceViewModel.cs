@@ -126,14 +126,6 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
             },
         ];
 
-        // Group each section by Phase (ascending). Tools with no phase fall to the bottom,
-        // preserving their original declaration order within each phase bucket. Hex stays at the
-        // top of Files because it's Phase 1.
-        foreach (var section in Sections)
-        {
-            SortByPhase(section.Tools);
-        }
-
         // Rail: Home is a lone item at the top and Settings is pinned at the foot, so neither
         // gets a group header. Files (where almost every session starts) opens by default.
         RailSections = new ObservableCollection<ToolSection>(Sections.Where(s => s.Title != "Home"));
@@ -144,31 +136,6 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
         SelectedTool = Dashboard;
         ApplySelection(SelectedTool);
     }
-
-    private static void SortByPhase(ObservableCollection<ToolViewModel> tools)
-    {
-        // Stable sort: pair each tool with its original index, sort by (phase, index), then rewrite.
-        var ordered = tools
-            .Select((tool, index) => (tool, index, phase: ParsePhase(tool.Phase)))
-            .OrderBy(t => t.phase)
-            .ThenBy(t => t.index)
-            .Select(t => t.tool)
-            .ToList();
-
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var currentIndex = tools.IndexOf(ordered[i]);
-            if (currentIndex != i)
-            {
-                tools.Move(currentIndex, i);
-            }
-        }
-    }
-
-    private static int ParsePhase(string phase) =>
-        int.TryParse(phase, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
-            ? n
-            : int.MaxValue;
 
     partial void OnSelectedToolChanged(ToolViewModel? value)
     {

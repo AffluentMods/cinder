@@ -184,7 +184,9 @@ public static partial class DiscUtilsWalker
         {
             var mft = fs.GetMasterFileTable();
             var folders = new Dictionary<(long, int), string?>();
-            var count = CountRecords(fs);
+            using var raw = fs.OpenFile("$MFT", FileMode.Open, FileAccess.Read);
+            var recordSize = RecordSize(raw);
+            var count = raw.Length / recordSize;
 
             // One record at a time, by number. The library's own enumeration stops for good at
             // the first damaged record and takes every deleted file after it along.
@@ -204,6 +206,12 @@ public static partial class DiscUtilsWalker
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    // A record the volume never used is all zeros. Every volume has some (16 to 23
+                    // are kept in reserve), and calling them damage puts a warning on a healthy disk.
+                    if (IsBlank(raw, i * recordSize, recordSize))
+                    {
+                        continue;
+                    }
                     r.Completeness.Add(ScanGapKind.Damaged,
                         prefix + "MFT record " + i.ToString(CultureInfo.InvariantCulture),
                         ex is NullReferenceException ? "it does not start with FILE" : ex.Message);
@@ -238,13 +246,28 @@ public static partial class DiscUtilsWalker
     /// Bytes 0x1C to 0x1F of any record are its allocated size: 1,024 on nearly every volume,
     /// 4,096 on one formatted for 4K sectors.
     /// </summary>
-    private static long CountRecords(NtfsFileSystem fs)
+    private static int RecordSize(Stream raw)
     {
-        using var raw = fs.OpenFile("$MFT", FileMode.Open, FileAccess.Read);
         Span<byte> head = stackalloc byte[0x20];
         raw.ReadExactly(head);
         var recordSize = BinaryPrimitives.ReadUInt32LittleEndian(head[0x1C..]);
-        return raw.Length / (recordSize is >= 512 and <= 65536 ? recordSize : 1024);
+        return recordSize is >= 512 and <= 65536 ? (int)recordSize : 1024;
+    }
+
+    /// <summary>True when every byte of the record is zero. An unreadable record is not blank.</summary>
+    private static bool IsBlank(Stream raw, long offset, int size)
+    {
+        try
+        {
+            var record = new byte[size];
+            raw.Position = offset;
+            raw.ReadExactly(record);
+            return !record.AsSpan().ContainsAnyExcept((byte)0);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Lists one deleted name and the file's alternate data streams. False when the page is full.</summary>

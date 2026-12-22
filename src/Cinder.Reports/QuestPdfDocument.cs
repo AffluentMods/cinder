@@ -42,7 +42,10 @@ internal sealed partial class QuestPdfDocument : IDocument
         {
             try
             {
-                new QuestPdfDocument(report, pdfA, unprintable).GeneratePdf(outputPath);
+                lock (OneAtATime)
+                {
+                    new QuestPdfDocument(report, pdfA, unprintable).GeneratePdf(outputPath);
+                }
                 return;
             }
             catch (DocumentDrawingException ex)
@@ -56,6 +59,12 @@ internal sealed partial class QuestPdfDocument : IDocument
             }
         }
     }
+
+    /// <summary>
+    /// Two documents drawn at the same moment can cost one of them the text table of a font: the
+    /// page looks right, and searching or copying misses every word in that font.
+    /// </summary>
+    private static readonly Lock OneAtATime = new();
 
     [GeneratedRegex(@"U-([0-9A-Fa-f]{4,6})\b")]
     private static partial Regex MissingGlyph();

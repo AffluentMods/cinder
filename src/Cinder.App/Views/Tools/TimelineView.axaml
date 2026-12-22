@@ -118,6 +118,7 @@
                                      ItemsSource="{Binding KnownMitreIds}"
                                      FilterMode="Contains"
                                      Watermark="T1078, TA0002…"
+                                     FontSize="{DynamicResource CinderFontSizeBase}"
                                      Width="170"
                                      ToolTip.Tip="Technique or tactic id prefix. Events are auto-tagged on ingest from Windows event ids, Sysmon, PowerShell logging, Prefetch, UserAssist and Recycle Bin." />
                 </StackPanel>

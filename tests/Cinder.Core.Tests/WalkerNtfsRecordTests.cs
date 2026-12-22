@@ -111,6 +111,17 @@ public sealed class WalkerNtfsRecordTests
     }
 
     [Fact]
+    public void Records_the_volume_never_used_are_not_called_damaged()
+    {
+        // Records 16 to 23 of this healthy volume are all zeros, as on any volume.
+        using var gz = new GZipStream(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "ntfs-walker-fixture.img.gz")), CompressionMode.Decompress);
+        using var image = new MemoryStream();
+        gz.CopyTo(image);
+
+        Walk(image.ToArray()).Completeness.Count(ScanGapKind.Damaged).Should().Be(0);
+    }
+
+    [Fact]
     public void A_damaged_record_costs_one_file_its_details_and_no_deleted_files()
     {
         // The enumeration this replaced stopped at the damaged record, so every deleted file

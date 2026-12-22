@@ -137,6 +137,21 @@ public sealed class ReportFidelityTests : IDisposable
     }
 
     [Fact]
+    public async Task Pdfs_made_at_the_same_time_keep_all_their_text()
+    {
+        // About one in twenty lost the text of its bold font.
+        var texts = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(Enumerable.Range(0, 120), new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (i, _) =>
+        {
+            var report = new ReportBuilder("c", "e", "t");
+            report.AddSection("s", "Body.", [new Exhibit("EX-0001", "x", ExhibitKind.Note, null, "x", null, null, "e", DateTimeOffset.UnixEpoch, Fields: [new ReportField("Label", "value")])]);
+            texts.Add(NoSpace(PdfText(await ExportAsync(report, ReportFormat.Pdf, $"p{i}.pdf"))));
+        });
+
+        texts.Should().HaveCount(120).And.OnlyContain(t => t.Contains("Label:value"));
+    }
+
+    [Fact]
     public async Task A_character_no_font_has_is_named_in_the_pdf()
     {
         var report = new ReportBuilder("c", "e", "t");
