@@ -109,7 +109,7 @@ public static class TimelineExporter
             "prefetch" => "Last Run Time",
             "registry.userassist" => "Last Executed Time",
             "browser.history" => "Last Visited Time",
-            "lnk.created" => "Creation Time",
+            "lnk.created" or "ntfs.logfile" => "Creation Time",
             "lnk.modified" => "Content Modification Time",
             "lnk.accessed" => "Last Access Time",
             "email" => "Sent Time",
@@ -122,7 +122,8 @@ public static class TimelineExporter
     /// <summary>Which of the four bodyfile slots (M/A/C/B) the source's timestamp belongs in.</summary>
     public static char MacbSlot(string source) => source.ToLowerInvariant() switch
     {
-        "lnk.created" => 'B',
+        // A $LogFile event sits at the creation time inside the name the log recorded.
+        "lnk.created" or "ntfs.logfile" => 'B',
         "lnk.accessed" => 'A',
         "lnk.modified" => 'M',
         "recyclebin" => 'C',

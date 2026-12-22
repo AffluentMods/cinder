@@ -171,34 +171,42 @@ public static class TimelineIngester
         }
     }
 
-    /// <summary>Most records put on the timeline from one $J or $LogFile. Reaching it is reported.</summary>
-    private const int MaxJournalRecords = 2_000_000;
+    /// <summary>No single journal contributes more than this many events. What is left out is counted and reported.</summary>
+    private const int MaxJournalEvents = 2_000_000;
 
     /// <summary>
     /// Every change-journal record becomes an event. Reason flags are kept in the summary so
     /// "FILE_CREATE" and "FILE_DELETE" are filterable text, and the MFT reference ties the
     /// event to a record even after the file is gone.
     /// </summary>
-    internal static void IngestUsnJournal(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, int maxRecords = MaxJournalRecords)
+    internal static void IngestUsnJournal(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, int cap = MaxJournalEvents)
     {
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-            var n = 0;
+            // A rolled-over journal on a busy volume can be larger than memory. It is written
+            // oldest first, so when it has to be cut the newest records are the ones to keep.
+            var newest = new Queue<Cinder.Filesystems.UsnRecord>();
+            var dropped = 0;
             // The token goes into the parser: a multi-gigabyte $J must stop when asked, not
             // when its last record has been read.
             foreach (var r in Cinder.Filesystems.UsnJournal.Parse(fs, ct))
             {
                 if (r.Timestamp == DateTimeOffset.MinValue) continue;
+                newest.Enqueue(r);
+                if (newest.Count > cap)
+                {
+                    newest.Dequeue();
+                    dropped++;
+                }
+            }
+            foreach (var r in newest)
+            {
                 timeline.Add(new Synth("ntfs.usn", null, r.Timestamp,
                     $"{r.ReasonText}: {r.FileName} (MFT {r.MftIndex}-{r.MftSequence}, parent {r.ParentMftIndex})"));
                 stats.Usn++;
-                if (++n >= maxRecords)   // a rolled-over journal on a busy volume can be larger than memory
-                {
-                    stats.Completeness.Add(ScanGapKind.LimitReached, Path.GetFileName(path), $"stopped after the first {maxRecords:N0} change records");
-                    break;
-                }
             }
+            stats.SkipMany(dropped, Path.GetFileName(path), $"only the newest {cap:N0} records were added");
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
     }
@@ -211,16 +219,22 @@ public static class TimelineIngester
     /// is the one $LogFile fact that outlives both the MFT record and the USN journal. Stale
     /// (circular-slack) records are included and labelled, since they are why the log is read.
     /// </summary>
-    private static void IngestLogFile(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct)
+    internal static void IngestLogFile(SuperTimeline timeline, string path, IngestStats stats, CancellationToken ct, int cap = MaxJournalEvents)
     {
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
             var n = 0;
+            var dropped = 0;
             foreach (var r in Cinder.Filesystems.NtfsLogFile.Parse(fs, ct: ct))
             {
                 if (r.FileName is null || r.Created is null) continue;
                 if (r.RedoOp is not (0x02 or 0x0C or 0x0E) && r.UndoOp is not (0x0C or 0x0E)) continue;
+                if (++n > cap)
+                {
+                    dropped++;
+                    continue;
+                }
                 var verb = r.RedoOp switch
                 {
                     0x02 => "file record initialised",
@@ -232,12 +246,8 @@ public static class TimelineIngester
                 timeline.Add(new Synth("ntfs.logfile", null, r.Created.Value,
                     $"{verb}: {r.FileName}{mft}; $FILE_NAME created {r.Created:u}, LSN {r.Lsn}{stale}"));
                 stats.LogFile++;
-                if (++n >= MaxJournalRecords)
-                {
-                    stats.Completeness.Add(ScanGapKind.LimitReached, Path.GetFileName(path), $"stopped after the first {MaxJournalRecords:N0} records with a time");
-                    break;
-                }
             }
+            stats.SkipMany(dropped, Path.GetFileName(path), $"only the first {cap:N0} events were added");
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { stats.Fail(path, ex); }
     }
@@ -645,6 +655,17 @@ public sealed class IngestStats
         if (damagedIn is not null)
         {
             Completeness.Add(ScanGapKind.Damaged, damagedIn, reason);
+        }
+    }
+
+    /// <summary>Records of one file that a limit left out.</summary>
+    internal void SkipMany(int count, string file, string reason)
+    {
+        if (count > 0)
+        {
+            Skipped += count;
+            LastSkipReason = $"{file}: {reason}";
+            Completeness.Add(ScanGapKind.LimitReached, file, $"{reason}, {count:N0} were not");
         }
     }
 

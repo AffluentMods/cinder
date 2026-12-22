@@ -124,25 +124,33 @@ public sealed class McpHostService : IAsyncDisposable
     /// </summary>
     public static string BuildClientConfigSnippet()
     {
-        var cliPath = FindCliExecutablePath();
+        var (command, args) = FindCli(Environment.GetEnvironmentVariable("APPIMAGE"));
         var config = new
         {
             mcpServers = new Dictionary<string, object>
             {
                 ["cinder"] = new
                 {
-                    command = cliPath,
-                    args = new[] { "mcp", "--attach" },
+                    command,
+                    args,
                 },
             },
         };
         return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
     }
 
-    private static string FindCliExecutablePath()
+    /// <param name="appImage">
+    /// Set by the AppImage runtime to the file that was started. The programs inside it are
+    /// mounted in a folder that is gone when Cinder closes, so the file itself is named instead.
+    /// </param>
+    internal static (string Command, string[] Args) FindCli(string? appImage)
     {
+        if (!string.IsNullOrEmpty(appImage))
+        {
+            return (appImage, ["cinder-cli", "mcp", "--attach"]);
+        }
         var exeName = OperatingSystem.IsWindows() ? "cinder-cli.exe" : "cinder-cli";
         var besideApp = Path.Combine(AppContext.BaseDirectory, exeName);
-        return File.Exists(besideApp) ? besideApp : "cinder-cli";
+        return (File.Exists(besideApp) ? besideApp : "cinder-cli", ["mcp", "--attach"]);
     }
 }

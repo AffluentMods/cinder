@@ -41,8 +41,10 @@ suspicious files — no code is executed.
    Ctrl+Shift+B shows or hides the Inspector.
 4. Press Ctrl+F to search for text, UTF-16 text, a byte pattern (`50 4B 03 04`) or a
    regular expression. Enter runs the search; F3 and Shift+F3 step through the hits.
+   A regular expression sees each byte as one character; matches longer than 64 KiB may
+   be cut short.
 5. Press Ctrl+G to jump to an offset (hex with 0x, or decimal).
-6. Click and drag to select a range. Ctrl+C copies the selection as hex.
+6. Click and drag to select a range. Ctrl+C copies the selection as hex, up to 8 MiB.
 7. Ctrl+D bookmarks the caret position so you can jump back to it.
 
 ## Tip
@@ -169,14 +171,16 @@ This is usually the first thing you do with a disk image: list it and look aroun
 
 ## How to use it in Cinder
 1. Pick a disk image (.dd, .raw, .E01, .aff4, .vhd, .vhdx, .iso).
-2. Cinder detects the filesystem — or, for a whole-disk image, walks each partition —
-   and lists every file and folder. The Kind column says which each row is; files
-   have a size and every entry has its timestamps.
+2. Cinder detects the filesystem (or, for a whole-disk image, goes through each
+   partition) and lists every file and folder, hidden and system ones included. The
+   Kind column says which each row is; files have a size and every entry has its
+   timestamps. On NTFS an alternate data stream is a row of its own, named
+   `file.txt:stream`, with Stream in the Kind column.
 3. On NTFS volumes it then reads the $MFT for records that are no longer in use and
-   appends them under a `[deleted]/` path with "deleted" in the Deleted column and
-   their MFT record number in the Inode column. Windows deletes a file by clearing
-   one bit; the name, size and timestamps stay in the record until it is reused.
-   Type `deleted` in the filter box to see only these.
+   appends them under `[deleted]`, in the folder they were in, with "deleted" in the
+   Deleted column. Windows deletes a file by clearing one bit; the name, folder, size
+   and timestamps stay in the record until it is reused. Type `deleted` in the filter
+   box to see only these.
 4. The filter box narrows by any column. The Export menu writes the rows shown.
 5. Known-file filtering: turn on "Hash files during filesystem enumeration" in
    Settings and choose the hash-set database from the Hash sets tool. Every file
@@ -187,15 +191,22 @@ This is usually the first thing you do with a disk image: list it and look aroun
    bookmarks into exhibits.
 
 ## Limits
-- The listing stops at a fixed number of entries on large volumes. A banner says so
-  when it does, and the export then holds only the rows shown.
+- The grid shows 100,000 entries and 50,000 deleted ones at a time. When there are more,
+  a banner says so and its Next rows button goes on. Export writes the page on screen.
+- The same banner counts what could not be read: folders, damaged file records, and
+  partitions that are encrypted or hold a filesystem Cinder does not support.
+- NTFS's own metafiles ($MFT, $LogFile, $Extend and the like) are not listed.
+- NTFS times are read from the file's own record, to the 100 nanoseconds. FnCreated and
+  FnModified are a second set that Windows keeps with the file's name. Programs that
+  forge a file's times do not normally reach those, so a Created time well before
+  FnCreated deserves a closer look (copying or unpacking a file also causes it).
 - A few rows are notes rather than files, with "Note" in the Kind column:
   `[image details]`, `[deleted entries]` and `[hashing]` rows carry information
   about the image or the run.
-- A column appears only when it has something to show. Inode is listed when the
-  filesystem gives entries a record number Cinder can read: today that is deleted
-  NTFS entries only, so live files have an empty Inode cell. Verdict and Sha1
-  appear only when file hashing is switched on in Settings.
+- A column appears only when it has something to show. Inode is the MFT record number on
+  NTFS and the inode on ext; FAT and ISO 9660 have none. Changed, FnCreated and
+  FnModified are for NTFS. Verdict and Sha1 appear only when file hashing is switched on
+  in Settings.
 - An empty cell means "not known" or "does not apply" (a folder has no size). It
   never means zero.
 - On FAT volumes, times are the device's local clock with no time zone. They are
@@ -904,19 +915,32 @@ folder of evidence at once.
 
 ## How to use it in Cinder
 1. Click "Index a folder…", choose the folder to read, and choose an empty folder to
-   keep the index in. Documents are indexed by their text; other files by the
-   readable strings inside them.
-2. Type what you are looking for and press Enter. Use "quotes" for a phrase and
-   AND / OR between words.
-3. Each result shows the file, where it is, and the matching text. An index built
-   earlier can be reopened with "Open existing index…".
+   keep the index in. Documents are indexed by their text, other files by the
+   readable text inside them, and every file by its name and path.
+2. Type what you are looking for and press Enter. A file has to contain every word
+   you type. Use "quotes" for a phrase, OR between two words for either of them, and
+   * for any ending (`invoic*`). Addresses, paths, file names and times can be typed
+   or pasted as they are: `evil.com` also finds mail.evil.com/login.
+3. Each result shows the file, where it is, and the text around the match. The text
+   is empty when only the name or path matched. An index built earlier can be
+   reopened with "Open existing index…".
+4. Tick "Lucene syntax" for queries such as `path:downloads AND NOT tags:exe`,
+   `word~` (similar spelling) or `/regular expression/`.
 
 ## Limits
-- Only the folders you index are searched. Rows shown in other tools — registry
-  values, event log entries, browser history — are not in the index unless the
+- Only the folders you index are searched. Rows shown in other tools (registry
+  values, event log entries, browser history) are not in the index unless the
   files they came from are in a folder you indexed, and then only as raw text.
-- Very large files are skipped, and the status line reports how many.
-- A search shows a limited number of results and says so when there are more.
+- Files inside a .zip or other archive are not unpacked.
+- Files over 2 GB are in the index by name and path only. Of a Word, Excel,
+  PowerPoint, OpenDocument, EPUB or PDF file, the first 2,000,000 characters are
+  searched, and nothing but its name if it is over 50 MB or has a password. The
+  status line reports such files, and an empty result repeats it.
+- In programs and other binary files, text shorter than 5 characters (4 in UTF-16)
+  is passed over, and Chinese, Japanese or Korean text is found only if it is UTF-8.
+- An index built by an older version of Cinder cannot be opened. Index the folder
+  again.
+- A search shows a limited number of files and says so when there are more.
 """;
 }
 
@@ -934,7 +958,9 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
 ## How to use it in Cinder
 1. "New hash set…" creates a database file; "Open hash set…" opens one you made
    earlier. Cinder remembers the choice.
-2. "Import NSRL list…" reads an NSRL minimal CSV file into it.
+2. "Import NSRL list…" reads an NSRL list into it. The first line of the file has to
+   name the columns; Cinder looks for SHA-1, MD5 and SHA-256. Lines without a valid
+   hash are left out and counted. An import that is stopped or fails adds nothing.
 3. Paste a hash and choose "Look up" to see whether it is in the database.
 4. To use the database on a whole disk image, turn on "Hash files during filesystem
    enumeration" in Settings. The Filesystem tool then gives every file a SHA-1 and a
@@ -942,7 +968,8 @@ Cutting the noise in a file listing, or checking whether one hash is already kno
    knows.
 
 ## Limits
-Only the NSRL minimal CSV layout can be imported. A lookup needs the exact hash.
+Only comma-separated lists with named columns can be imported, not the database (.db)
+form NSRL also publishes. A lookup needs the exact hash.
 """;
 }
 
@@ -1291,14 +1318,21 @@ dump or any other file.
 ## How to use it in Cinder
 1. Pick what to carve from, and an empty folder to save recovered files in. Do not
    save onto the evidence drive.
-2. Click "Carve". Each recovered file is listed with its type, where in the source
+2. Tick "Free space only" to leave out files that are still on the disk. Cinder then
+   searches the free clusters of NTFS, FAT and ext volumes and whatever lies outside
+   the partitions. The unused end of a file's last cluster is not free space and is
+   not searched.
+3. Click "Carve". Each recovered file is listed with its type, where in the source
    it was found, its size and the name it was saved under.
+
+A picture or archive whose end was overwritten is saved as far as it is intact, with
+".partial" in its name. The Note column says how much was kept.
 
 ## Limits
 - All built-in file types are searched for; there is no way to choose a subset.
 - A file stored in separate pieces on the disk is recovered only up to the end of
   its first piece, and may not open.
-- A run stops after a fixed number of recovered files and says so.
+- A run stops after 10,000 results and says so.
 - Recovered files have no original names, folders or timestamps.
 """;
 }

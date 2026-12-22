@@ -114,9 +114,8 @@ public sealed class AiAndMcpTests
         var bus = new WorkspaceTelemetryBus();
         var registry = new CinderToolRegistry(bus);
         var server = new McpServer(registry, bus);
-        var port = Random.Shared.Next(49200, 58000);
 
-        await using var httpServer = new McpLocalHttpServer(server, port);
+        await using var httpServer = new McpLocalHttpServer(server, port: 0);
         httpServer.Start();
 
         using var client = new HttpClient();

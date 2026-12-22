@@ -139,6 +139,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         _findCts?.Cancel();
         HashStatus = null;
         FindStatus = null;
+        Notice = null;
         OnPropertyChanged(nameof(SizeDisplay));
         OnPropertyChanged(nameof(SizeTip));
         OnPropertyChanged(nameof(CanStartHash));
@@ -318,38 +319,68 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task CopyCaretOffsetAsync() => await CopyToClipboardAsync(CaretOffsetPadded);
 
+    /// <summary>
+    /// The largest selection that is copied. A bigger one is refused, not cut: a clipboard that
+    /// holds the first part of what was selected is pasted into a report as if it were all of it.
+    /// </summary>
+    internal const int MaxCopyBytes = 8 << 20;
+
+    /// <summary>Something the examiner has to know about the last action, such as a copy that was refused.</summary>
+    [ObservableProperty]
+    private string? _notice;
+
+    [RelayCommand]
+    private void DismissNotice() => Notice = null;
+
+    /// <summary>The bytes a copy command is about, or null with <see cref="Notice"/> saying why there are none.</summary>
+    private byte[]? ReadForCopy()
+    {
+        Notice = null;
+        if (Buffer is not { Length: > 0 } buffer)
+        {
+            return null;
+        }
+        var length = EffectiveSelectionEnd - EffectiveSelectionStart + 1;
+        if (length > MaxCopyBytes)
+        {
+            Notice = $"Nothing was copied: the selection is {FormatSize(length)}, and at most {FormatSize(MaxCopyBytes)} can go to the clipboard.";
+            return null;
+        }
+        try
+        {
+            var bytes = new byte[length];
+            buffer.ReadExactly(EffectiveSelectionStart, bytes);
+            return bytes;
+        }
+        catch (IOException ex)
+        {
+            Notice = $"Nothing was copied: {ex.Message}.";
+            return null;
+        }
+    }
+
     [RelayCommand]
     private async Task CopySelectionAsTextAsync()
     {
-        if (Buffer is null)
+        if (ReadForCopy() is { } bytes)
         {
-            return;
+            await CopyToClipboardAsync(string.Create(bytes.Length, bytes, static (text, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    text[i] = source[i] is >= 0x20 and < 0x7F or 9 or 10 or 13 ? (char)source[i] : '.';
+                }
+            }));
         }
-        var start = EffectiveSelectionStart;
-        var len = (int)Math.Min(EffectiveSelectionEnd - start + 1, 1 << 20);
-        var bytes = new byte[len];
-        var read = Buffer.Read(start, bytes);
-        var sb = new StringBuilder(read);
-        for (int i = 0; i < read; i++)
-        {
-            var c = bytes[i];
-            sb.Append(c is >= 0x20 and < 0x7F or 9 or 10 or 13 ? (char)c : '.');
-        }
-        await CopyToClipboardAsync(sb.ToString());
     }
 
     [RelayCommand]
     private async Task CopySelectionHexAsync()
     {
-        if (Buffer is null)
+        if (ReadForCopy() is { } bytes)
         {
-            return;
+            await CopyToClipboardAsync(Convert.ToHexString(bytes));
         }
-        var start = EffectiveSelectionStart;
-        var len = (int)Math.Min(EffectiveSelectionEnd - start + 1, 1 << 20);
-        var bytes = new byte[len];
-        var read = Buffer.Read(start, bytes);
-        await CopyToClipboardAsync(Convert.ToHexString(bytes, 0, read));
     }
 
     // ============================ Toolbar ============================
@@ -541,6 +572,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
                     ArgumentException or FormatException => "invalid pattern",
                     _ => "search failed",
                 };
+                Notice = ex is IOException ? $"The search stopped before the end: {ex.Message}." : Notice;
             }
         }
     }
@@ -720,9 +752,10 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         {
             return false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             FindStatus = "search failed";
+            Notice = ex is IOException ? $"The search stopped before the end: {ex.Message}." : Notice;
             return false;
         }
     }
@@ -789,7 +822,7 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     public void OpenFile(string path)
     {
         var full = Path.GetFullPath(path);
-        var opened = new MmapHexBuffer(full);
+        var opened = new FileHexBuffer(full);
 
         var previous = Buffer;
         SourcePath = full;
@@ -830,12 +863,10 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
                 FormatMismatch = true;
                 DetectedFormat = $"Probable encrypted container (entropy {heur.Entropy:F2})";
                 DetectedFormatBadge = "⚠ High-entropy data — likely TrueCrypt / VeraCrypt container or already-encrypted blob";
-                DetectedRouting = "→ Cannot parse without passphrase";
                 return;
             }
             DetectedFormat = "Unknown";
             DetectedFormatBadge = null;
-            DetectedRouting = null;
             FormatChip = LooksLikeText(header.AsSpan(0, read)) ? "Plain text" : "Binary data";
             FormatChipNote = "no signature";
             FormatMismatch = false;
@@ -847,7 +878,6 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         DetectedFormatBadge = _scanner.IsExtensionMismatch(path, header.AsSpan(0, read), out _)
             ? $"⚠ Extension mismatch — content looks like .{best.Signature.Extension}"
             : null;
-        DetectedRouting = RouteForExtension(best.Signature.Extension);
         FormatChip = best.Signature.Label;
         FormatMismatch = DetectedFormatBadge is not null;
         FormatChipNote = FormatMismatch ? $"extension says otherwise · .{best.Signature.Extension}" : matchedBytes;
@@ -874,34 +904,6 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         }
         return printable >= sample.Length * 0.95;
     }
-
-    [ObservableProperty]
-    private string? _detectedRouting;
-
-    /// <summary>
-    /// Maps a magic-detected extension to the parser pane that *would* handle it once Cinder's
-    /// sidecar runtime is bootstrapped (Phase 3+). Phase 1 just surfaces the suggestion in the
-    /// header so the user knows the file would be parsed.
-    /// </summary>
-    private static string? RouteForExtension(string ext) => ext.ToLowerInvariant() switch
-    {
-        "hive" => "→ Registry parser (Phase 4)",
-        "evtx" => "→ Event Log viewer (Phase 4)",
-        "evt" => "→ Event Log viewer (Phase 4)",
-        "lnk" => "→ LNK parser (Phase 4)",
-        "pf" => "→ Prefetch viewer (Phase 4)",
-        "pst" or "ost" => "→ Email parser (Phase 4)",
-        "pcap" or "pcapng" => "→ PCAP analyzer (Phase 10)",
-        "e01" or "ex01" or "aff4" or "vmdk" or "vhd" or "vhdx" or "qcow" or "vdi" => "→ Disk imager (Phase 2)",
-        "ntfs" or "ext" or "fat" or "apfs" or "hfsplus" or "btrfs" or "xfs" or "iso" => "→ Filesystem browser (Phase 3)",
-        "sqlite" => "→ SQLite browser",
-        "elf" or "exe" or "macho" or "class" or "wasm" => "→ Executable inspector",
-        "jpg" or "png" or "gif" or "bmp" or "webp" or "heic" or "avif" or "tiff" => "→ Image gallery (Phase 4)",
-        "mp4" or "mkv" or "avi" => "→ Video preview (Phase 4)",
-        "pdf" => "→ Document preview (Phase 4)",
-        "docx" or "xlsx" or "pptx" or "doc" or "xls" or "ppt" => "→ Document preview (Phase 4)",
-        _ => null,
-    };
 
     private static string FormatMatchedBytes(byte[] header, MagicSignature sig, int validRead)
     {
@@ -946,11 +948,8 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
                 while (pos < len)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var n = buffer.Read(pos, chunk.AsSpan(0, (int)Math.Min(chunk.Length, len - pos)));
-                    if (n <= 0)
-                    {
-                        break;
-                    }
+                    var n = (int)Math.Min(chunk.Length, len - pos);
+                    buffer.ReadExactly(pos, chunk.AsSpan(0, n));
                     sha.AppendData(chunk, 0, n);
                     pos += n;
                     if (Environment.TickCount64 - lastReport > 150)
@@ -978,10 +977,14 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
         catch (OperationCanceledException)
         {
         }
-        catch
+        catch (Exception ex)
         {
-            QuickHashSha256 = null;
-            QuickHashSha256Full = null;
+            if (ReferenceEquals(buffer, Buffer))
+            {
+                QuickHashSha256 = null;
+                QuickHashSha256Full = null;
+                Notice = $"No SHA-256: {ex.Message}. A hash of only the readable part would not be the hash of this file.";
+            }
         }
         finally
         {
@@ -995,24 +998,9 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task CopyQuickHashAsync()
     {
-        if (string.IsNullOrEmpty(QuickHashSha256Full))
+        if (!string.IsNullOrEmpty(QuickHashSha256Full))
         {
-            return;
-        }
-        try
-        {
-            var clipboard = Avalonia.Application.Current?.ApplicationLifetime is
-                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
-                ? desktop.MainWindow?.Clipboard
-                : null;
-            if (clipboard is not null)
-            {
-                await clipboard.SetTextAsync(QuickHashSha256Full);
-            }
-        }
-        catch
-        {
-            // Best effort.
+            await CopyToClipboardAsync(QuickHashSha256Full);
         }
     }
 
@@ -1095,36 +1083,41 @@ public sealed partial class HexViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task CopySelectionAsHexAsync()
     {
-        if (!HasSelection || Buffer is null)
+        if (HasSelection && ReadForCopy() is { } bytes)
         {
-            return;
+            var sb = new StringBuilder(bytes.Length * 3);
+            foreach (var b in bytes)
+            {
+                sb.Append(sb.Length == 0 ? "" : " ").Append(b.ToString("X2", CultureInfo.InvariantCulture));
+            }
+            await CopyToClipboardAsync(sb.ToString());
         }
-        var len = (int)Math.Min(SelectionLength, 1 << 20); // cap at 1 MiB to avoid clipboard abuse
-        var bytes = new byte[len];
-        Buffer.Read(SelectionStart, bytes);
-        var sb = new StringBuilder(len * 3);
-        for (int i = 0; i < bytes.Length; i++)
-        {
-            if (i > 0) sb.Append(' ');
-            sb.Append(bytes[i].ToString("X2", CultureInfo.InvariantCulture));
-        }
-        await CopyToClipboardAsync(sb.ToString());
     }
 
-    private static async Task CopyToClipboardAsync(string text)
+    /// <summary>Puts text on the clipboard. Tests replace it; there is no clipboard without a window.</summary>
+    internal Func<string, Task> ClipboardWriter { get; init; } = async text =>
+    {
+        var clipboard = Avalonia.Application.Current?.ApplicationLifetime is
+            Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow?.Clipboard
+            : null;
+        if (clipboard is not null)
+        {
+            await clipboard.SetTextAsync(text);
+        }
+    };
+
+    private async Task CopyToClipboardAsync(string text)
     {
         try
         {
-            var clipboard = Avalonia.Application.Current?.ApplicationLifetime is
-                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
-                ? desktop.MainWindow?.Clipboard
-                : null;
-            if (clipboard is not null)
-            {
-                await clipboard.SetTextAsync(text);
-            }
+            await ClipboardWriter(text);
         }
-        catch { /* best effort */ }
+        catch (Exception ex)
+        {
+            // Another program holding the clipboard is common; the old content is still on it.
+            Notice = $"Nothing was copied: {ex.Message}";
+        }
     }
 
     [RelayCommand]

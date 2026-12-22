@@ -24,7 +24,7 @@ public sealed class FileCarverFormatTests : IDisposable
         try { Directory.Delete(_out, recursive: true); } catch { }
     }
 
-    private static CarveSignature Default(string extension) => CarveSignatures.Defaults.Single(s => s.Extension == extension);
+    private static CarveSignature Default(string extension) => CarveSignatures.Defaults.First(s => s.Extension == extension);
 
     private static async Task<List<CarveHit>> Carve(Stream stream, IReadOnlyList<CarveSignature>? sigs, string? outDir = null, long? unsizedLimit = null)
     {

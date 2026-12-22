@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Cinder.Core.Evidence;
 using DiscUtils.Ntfs;
 
 namespace Cinder.Filesystems;
@@ -26,8 +27,14 @@ public sealed record LogFileRecord(
     DateTimeOffset? Modified,
     bool IsStale,
     bool IsTruncated,
-    long FileOffset)
+    long FileOffset,
+    long? TargetRecordNumber = null,
+    bool IsTorn = false)
 {
+    // MftRecordNumber is the file the record is about. TargetRecordNumber is the MFT record the
+    // operation wrote to. They differ when a name is added to or removed from a small folder:
+    // the write goes to the folder's record, the name belongs to the file.
+
     public string RedoText => NtfsLogFile.DescribeOperation(RedoOp);
     public string UndoText => NtfsLogFile.DescribeOperation(UndoOp);
     public bool IsCheckpoint => RecordType == 2;
@@ -41,8 +48,9 @@ public sealed record LogFileRecord(
 /// one that still holds a deleted file's name and parent after both of those have moved on,
 /// because the index-entry and file-record payloads carry a full <c>$FILE_NAME</c>.
 ///
-/// <para>Layout: two restart pages (<c>RSTR</c>), two buffer pages that mirror the most
-/// recently written pages, then a circular run of 4 KiB record pages (<c>RCRD</c>). Every
+/// <para>Layout: two restart pages (<c>RSTR</c>), buffer pages that mirror the most recently
+/// written pages (two in log version 1.1, thirty-two in the version 2.0 that Windows 8 and
+/// later use), then a circular run of 4 KiB record pages (<c>RCRD</c>). Every
 /// page has update-sequence fixups. Records are 48-byte headers followed by client data;
 /// a record can continue across page boundaries. Bytes past a page's
 /// <c>next_record_offset</c> are slack from earlier cycles of the circular log — parsed
@@ -60,11 +68,15 @@ public static class NtfsLogFile
     private const int DefaultDataOffset = 0x40;
     private const int RestartAreaLength = 0x28;   // through log_page_data_offset
     private const int FirstRecordPage = 2;        // after the two restart pages
-    private const int FirstNormalPage = 4;        // after the two tail-copy pages
+    private const int FirstNormalPage = 4;        // version 1.x: after the two tail-copy pages
+    private const int FirstNormalPageV2 = 0x22;   // version 2.0: after the thirty-two tail-copy pages
     private const int RecordHeaderLength = 0x30;
     private const int MaxClientDataLength = 1 << 20;
 
-    /// <summary>Opens <c>$LogFile</c> on an NTFS volume (null if absent) and reports the volume's cluster size.</summary>
+    /// <summary>
+    /// Opens <c>$LogFile</c> on an NTFS volume (null if absent) and reports the volume's cluster
+    /// size. A log that is there but cannot be read throws: "damaged" is not "none".
+    /// </summary>
 #pragma warning disable CA1416 // read-only; see DiscUtilsWalker for the rationale
     public static Stream? Open(NtfsFileSystem fs, out int clusterSize)
     {
@@ -76,7 +88,6 @@ public static class NtfsLogFile
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
-        catch (IOException) { return null; }
     }
 #pragma warning restore CA1416
 
@@ -85,7 +96,14 @@ public static class NtfsLogFile
     /// target VCN + cluster-block offset into an MFT record number for operations that
     /// address the MFT; 4096 is right for almost every volume.
     /// </summary>
-    public static IEnumerable<LogFileRecord> Parse(Stream logFile, int clusterSize = 4096, CancellationToken ct = default)
+    public static IEnumerable<LogFileRecord> Parse(Stream logFile, int clusterSize = 4096, CancellationToken ct = default) =>
+        Parse(logFile, clusterSize, null, ct);
+
+    /// <summary>
+    /// As the other overload, and records in <paramref name="completeness"/> the pages whose
+    /// sectors do not belong together (a torn write, or damage).
+    /// </summary>
+    public static IEnumerable<LogFileRecord> Parse(Stream logFile, int clusterSize, ScanCompleteness? completeness, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(logFile);
         if (!logFile.CanSeek)
@@ -97,6 +115,7 @@ public static class NtfsLogFile
         var pageSize = DefaultPageSize;
         var dataOffset = DefaultDataOffset;
         var seqBits = 0;
+        var firstNormalPage = FirstNormalPage;
 
         // Restart page: page size, then the restart area's sequence-number bits and log-page
         // data offset. Field offsets are those of the on-disk RESTART_AREA:
@@ -105,10 +124,19 @@ public static class NtfsLogFile
         //   +0x14 restart_area_length (2)  +0x16 client_array_offset (2)  +0x18 file_size (8)
         //   +0x20 last_lsn_data_length (4) +0x24 log_record_header_length (2)
         //   +0x26 log_page_data_offset (2)
+        // The second restart page is a copy, for when the first one was being written at the time.
         var first = ReadPage(logFile, 0, pageSize);
+        if (first is null || !first.AsSpan(0, 4).SequenceEqual("RSTR"u8))
+        {
+            first = ReadPage(logFile, pageSize, pageSize);
+        }
         if (first is not null && first.AsSpan(0, 4).SequenceEqual("RSTR"u8))
         {
             ApplyFixups(first);
+            if (BinaryPrimitives.ReadUInt16LittleEndian(first.AsSpan(0x1C)) >= 2)
+            {
+                firstNormalPage = FirstNormalPageV2;
+            }
             var logPageSize = BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(0x14));
             if (logPageSize is >= 512 and <= 65536 && (logPageSize & (logPageSize - 1)) == 0)
             {
@@ -164,12 +192,16 @@ public static class NtfsLogFile
             {
                 continue;
             }
-            ApplyFixups(page);
+            var torn = !ApplyFixups(page);
+            if (torn)
+            {
+                completeness?.Add(ScanGapKind.Damaged, $"$LogFile page {p}", "its sectors were not all written together; its rows are flagged torn");
+            }
             var nextRecordOffset = NextRecordOffset(page, dataOffset, pageSize);
 
-            // Pages 2 and 3 are tail copies: the most recently written record pages, mirrored
-            // ahead of the circular area. They hold the newest records in the log.
-            var tailCopy = p < FirstNormalPage;
+            // The pages before the circular area are tail copies: the most recently written
+            // record pages, mirrored. They hold the newest records in the log.
+            var tailCopy = p < firstNormalPage;
 
             var pos = dataOffset;
             while (pos + RecordHeaderLength <= pageSize)
@@ -177,24 +209,32 @@ public static class NtfsLogFile
                 ct.ThrowIfCancellationRequested();
                 var stale = pos >= nextRecordOffset;
                 var lsn = BinaryPrimitives.ReadInt64LittleEndian(page.AsSpan(pos));
-                if (lsn <= 0)
-                {
-                    break;
-                }
                 var dataLen = (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(pos + 0x18)));
                 var recordType = BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(pos + 0x20));
-                if (dataLen > MaxClientDataLength || recordType is not (1 or 2))
+                if (lsn <= 0 || dataLen > MaxClientDataLength || recordType is not (1 or 2))
                 {
-                    break;   // not a record — the rest of the page is noise
+                    // Not a record header. Usually the page opens with the tail of a record that
+                    // began on the page before; whatever it is, real records may follow.
+                    pos = NextHeader(page, pos + 8, seqBits, p, pageSize, tailCopy, firstNormalPage);
+                    continue;
                 }
 
                 // A record's LSN encodes its own file offset; a mismatch means we are reading
                 // slack that has been partially overwritten — still worth a row, but one whose
                 // header we no longer trust enough to follow across pages.
                 var recordFileOffset = p * pageSize + pos;
-                if (seqBits > 0 && !LsnMatchesPosition(lsn, seqBits, p, pos, pageSize, tailCopy))
+                if (seqBits > 0 && !LsnMatchesPosition(lsn, seqBits, p, pos, pageSize, tailCopy, firstNormalPage))
                 {
                     stale = true;
+
+                    // Nor is its length to be believed when a record that does sit where its LSN
+                    // says begins inside it.
+                    var better = NextHeader(page, pos + 8, seqBits, p, pageSize, tailCopy, firstNormalPage);
+                    if (better < Math.Min(pageSize, (long)pos + RecordHeaderLength + dataLen))
+                    {
+                        pos = better;
+                        continue;
+                    }
                 }
 
                 var header = page.AsSpan(pos, RecordHeaderLength).ToArray();
@@ -205,7 +245,7 @@ public static class NtfsLogFile
                     var data = page.AsSpan(pos + RecordHeaderLength, dataLen).ToArray();
                     if (seen.Add(lsn))
                     {
-                        yield return Build(header, data, lsn, recordType, clusterSize, stale, truncated: false, recordFileOffset);
+                        yield return Build(header, data, lsn, recordType, clusterSize, stale, truncated: false, recordFileOffset, torn);
                     }
                     pos = Align8(pos + RecordHeaderLength + dataLen);
                     continue;
@@ -216,7 +256,7 @@ public static class NtfsLogFile
                     // Slack that runs off the page: what follows belongs to a newer cycle.
                     if (seen.Add(lsn))
                     {
-                        yield return Build(header, page.AsSpan(pos + RecordHeaderLength, available).ToArray(), lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset);
+                        yield return Build(header, page.AsSpan(pos + RecordHeaderLength, available).ToArray(), lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset, torn);
                     }
                     break;
                 }
@@ -225,7 +265,7 @@ public static class NtfsLogFile
                 {
                     if (!seen.Contains(lsn))
                     {
-                        deferred.Add((lsn, Build(header, page.AsSpan(pos + RecordHeaderLength, available).ToArray(), lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset)));
+                        deferred.Add((lsn, Build(header, page.AsSpan(pos + RecordHeaderLength, available).ToArray(), lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset, torn)));
                     }
                     break;
                 }
@@ -234,20 +274,36 @@ public static class NtfsLogFile
                 // data sits at each next page's data offset. The buffer is sized by what can
                 // actually be read, not by the length the record claims.
                 var pagesNeeded = (dataLen - available + payloadPerPage - 1) / payloadPerPage;
-                var pagesReachable = Math.Min(pagesNeeded, Math.Min(pageCount - (p + 1), continuationBudget));
-                var full = new byte[(int)Math.Min(dataLen, available + pagesReachable * payloadPerPage)];
+                var pagesReachable = Math.Min(pagesNeeded, Math.Min(pageCount - firstNormalPage - 1, continuationBudget));
+                var full = new byte[(int)Math.Min(dataLen, available + Math.Max(0, pagesReachable) * payloadPerPage)];
                 page.AsSpan(pos + RecordHeaderLength, available).CopyTo(full);
                 var filled = available;
                 var q = p + 1;
+                var wrapped = false;
                 var lastTake = 0;
-                while (filled < dataLen && q < pageCount && continuationBudget > 0)
+                while (filled < dataLen && continuationBudget > 0)
                 {
+                    if (q >= pageCount)
+                    {
+                        // The log is circular: after the last page comes the first page of the
+                        // circular area, not the end.
+                        if (wrapped)
+                        {
+                            break;
+                        }
+                        wrapped = true;
+                        q = firstNormalPage;
+                    }
+                    if (q == p)
+                    {
+                        break;   // all the way round
+                    }
                     continuationBudget--;
                     if (!TryReadPage(logFile, q * pageSize, cont) || !cont.AsSpan(0, 4).SequenceEqual("RCRD"u8))
                     {
                         break;
                     }
-                    ApplyFixups(cont);
+                    torn |= !ApplyFixups(cont);
                     lastTake = Math.Min(payloadPerPage, dataLen - filled);
                     cont.AsSpan(dataOffset, lastTake).CopyTo(full.AsSpan(filled));
                     filled += lastTake;
@@ -258,14 +314,18 @@ public static class NtfsLogFile
                 {
                     if (seen.Add(lsn))
                     {
-                        yield return Build(header, filled == full.Length ? full : full[..filled], lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset);
+                        yield return Build(header, filled == full.Length ? full : full[..filled], lsn, recordType, clusterSize, stale, truncated: true, recordFileOffset, torn);
                     }
                     break;
                 }
 
                 if (seen.Add(lsn))
                 {
-                    yield return Build(header, full, lsn, recordType, clusterSize, stale, truncated: false, recordFileOffset);
+                    yield return Build(header, full, lsn, recordType, clusterSize, stale, truncated: false, recordFileOffset, torn);
+                }
+                if (wrapped)
+                {
+                    break;   // this was the last page, and the first one has been read already
                 }
 
                 // Resume inside the last continuation page, after this record's tail.
@@ -292,7 +352,8 @@ public static class NtfsLogFile
     /// page 2 or 3 but mirrors a page whose home is in the circular area, so there only the
     /// offset within the page can be compared, and the home must lie past the tail copies.
     /// </summary>
-    internal static bool LsnMatchesPosition(long lsn, int seqBits, long pageIndex, int offsetInPage, int pageSize, bool tailCopy)
+    internal static bool LsnMatchesPosition(long lsn, int seqBits, long pageIndex, int offsetInPage, int pageSize, bool tailCopy,
+        int firstNormalPage = FirstNormalPage)
     {
         var encoded = (((ulong)lsn << seqBits) >> seqBits) << 3;
         if (!tailCopy)
@@ -300,7 +361,28 @@ public static class NtfsLogFile
             return encoded == (ulong)(pageIndex * pageSize + offsetInPage);
         }
         return encoded % (ulong)pageSize == (ulong)offsetInPage
-            && encoded >= (ulong)(FirstNormalPage * pageSize);
+            && encoded >= (ulong)((long)firstNormalPage * pageSize);
+    }
+
+    /// <summary>
+    /// The next place at or after <paramref name="from"/> that holds a record header whose LSN
+    /// names that very place, or the page size when there is none. Records are 8-byte aligned.
+    /// Without the sequence bits an LSN cannot be checked, and nothing is guessed.
+    /// </summary>
+    private static int NextHeader(byte[] page, int from, int seqBits, long pageIndex, int pageSize, bool tailCopy, int firstNormalPage)
+    {
+        for (var pos = Align8(from); seqBits > 0 && pos + RecordHeaderLength <= pageSize; pos += 8)
+        {
+            var lsn = BinaryPrimitives.ReadInt64LittleEndian(page.AsSpan(pos));
+            if (lsn > 0
+                && LsnMatchesPosition(lsn, seqBits, pageIndex, pos, pageSize, tailCopy, firstNormalPage)
+                && BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(pos + 0x18)) <= MaxClientDataLength
+                && BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(pos + 0x20)) is 1 or 2)
+            {
+                return pos;
+            }
+        }
+        return pageSize;
     }
 
     private static int NextRecordOffset(byte[] page, int dataOffset, int pageSize)
@@ -360,7 +442,7 @@ public static class NtfsLogFile
     }
 
     private static LogFileRecord Build(byte[] header, byte[] data, long lsn, uint recordType, int clusterSize,
-        bool stale, bool truncated, long fileOffset)
+        bool stale, bool truncated, long fileOffset, bool torn)
     {
         var prevLsn = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(0x08));
         var undoNext = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(0x10));
@@ -369,7 +451,7 @@ public static class NtfsLogFile
         if (recordType == 2 || data.Length < 0x20)
         {
             return new LogFileRecord(lsn, prevLsn, undoNext, txn, (int)recordType, 0, 0, 0, null, 0, 0, 0, 0,
-                null, null, null, null, null, stale, truncated, fileOffset);
+                null, null, null, null, null, stale, truncated, fileOffset, IsTorn: torn);
         }
 
         var d = data.AsSpan();
@@ -387,7 +469,7 @@ public static class NtfsLogFile
         var targetVcn = BinaryPrimitives.ReadInt64LittleEndian(d[24..]);
         long? targetLcn = lcnsToFollow > 0 && d.Length >= 0x28 ? BinaryPrimitives.ReadInt64LittleEndian(d[32..]) : null;
 
-        long? mftRecord = null;
+        long? target = null;
         if (IsMftOperation(redoOp) || IsMftOperation(undoOp))
         {
             // MFT record = (VCN × cluster + block × 512) / 1024. Correct whenever the target
@@ -395,9 +477,13 @@ public static class NtfsLogFile
             var bytes = targetVcn * clusterSize + (long)clusterBlock * 512;
             if (bytes >= 0)
             {
-                mftRecord = bytes / 1024;
+                target = bytes / 1024;
             }
         }
+
+        // Which file the record is about: the target, unless the payload names another. An entry
+        // in a folder's index names the child, and the target is then the folder itself.
+        var mftRecord = target;
 
         string? name = null;
         long? parent = null;
@@ -414,7 +500,7 @@ public static class NtfsLogFile
             case 0x0C: // AddIndexEntryRoot
             case 0x0E: // AddIndexEntryAllocation
                 (name, parent, created, modified) = FromIndexEntry(redo, out var childRef);
-                mftRecord ??= childRef;
+                mftRecord = childRef ?? mftRecord;
                 break;
             case 0x05: // CreateAttribute
                 (name, parent, created, modified) = FromAttribute(redo);
@@ -427,7 +513,7 @@ public static class NtfsLogFile
                 case 0x0C:
                 case 0x0E: // undo of a delete is an add: the entry being removed
                     (name, parent, created, modified) = FromIndexEntry(undo, out var childRef);
-                    mftRecord ??= childRef;
+                    mftRecord = childRef ?? mftRecord;
                     break;
                 case 0x05: // undo of DeleteAttribute is CreateAttribute: the attribute removed
                     (name, parent, created, modified) = FromAttribute(undo);
@@ -437,11 +523,12 @@ public static class NtfsLogFile
         if (name is null && (redoOp is 0x0D or 0x0F) && undo.Length == 0 && redo.Length >= 0x52)
         {
             // Some writers put the deleted entry in the redo payload.
-            (name, parent, created, modified) = FromIndexEntry(redo, out _);
+            (name, parent, created, modified) = FromIndexEntry(redo, out var childRef);
+            mftRecord = childRef ?? mftRecord;
         }
 
         return new LogFileRecord(lsn, prevLsn, undoNext, txn, (int)recordType, redoOp, undoOp, targetVcn, targetLcn,
-            clusterBlock, recordOffset, attrOffset, targetAttr, mftRecord, name, parent, created, modified, stale, truncated, fileOffset);
+            clusterBlock, recordOffset, attrOffset, targetAttr, mftRecord, name, parent, created, modified, stale, truncated, fileOffset, target, torn);
     }
 
     private static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> d, int off, int len) =>
@@ -478,7 +565,7 @@ public static class NtfsLogFile
             {
                 var valueLen = BinaryPrimitives.ReadUInt32LittleEndian(r[(pos + 0x10)..]);
                 var valueOff = BinaryPrimitives.ReadUInt16LittleEndian(r[(pos + 0x14)..]);
-                if (valueOff + valueLen <= len)
+                if ((long)valueOff + valueLen <= len)
                 {
                     var (n, p, c, m) = FromFileNameValue(r.Slice(pos + valueOff, (int)valueLen));
                     if (n is not null)
@@ -524,7 +611,7 @@ public static class NtfsLogFile
         }
         var valueLen = BinaryPrimitives.ReadUInt32LittleEndian(a[0x10..]);
         var valueOff = BinaryPrimitives.ReadUInt16LittleEndian(a[0x14..]);
-        if (valueOff + valueLen > a.Length)
+        if ((long)valueOff + valueLen > a.Length)
         {
             return (null, null, null, null);
         }
@@ -558,14 +645,14 @@ public static class NtfsLogFile
 
     private static DateTimeOffset? FileTime(long ft)
     {
-        if (ft <= 0 || ft > 0x7FFF_FFFF_FFFF_FFFF - 1)
+        // An odd year is reported, not hidden: a time in 1601 or 2107 is how tampering looks.
+        if (ft <= 0)
         {
             return null;
         }
         try
         {
-            var t = DateTimeOffset.FromFileTime(ft);
-            return t.Year is >= 1980 and <= 2200 ? t : null;
+            return DateTimeOffset.FromFileTime(ft).ToUniversalTime();
         }
         catch (ArgumentOutOfRangeException) { return null; }
     }

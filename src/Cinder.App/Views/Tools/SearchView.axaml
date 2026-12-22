@@ -31,21 +31,23 @@
 
         <Border Grid.Row="1" Padding="14,10,12,10" IsVisible="{Binding HasIndex}"
                 BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto">
                 <Border Classes="field" Height="32" Padding="10,0,8,0">
                     <Grid ColumnDefinitions="Auto,*">
                         <c:CinderIcon Data="{x:Static c:Icons.Search}" Width="14" Height="14"
                                       Foreground="{DynamicResource CinderForegroundDisabledBrush}" />
                         <TextBox Grid.Column="1" Classes="bare" Margin="8,0,0,0" FontSize="13"
                                  Text="{Binding Query, Mode=TwoWay}"
-                                 Watermark="Words to find. Use &quot;quotes&quot; for a phrase, AND / OR between terms, path: or text: to search one field">
+                                 Watermark="Words to find: every word must be in the file. Use &quot;quotes&quot; for a phrase, OR for a choice, * for any ending">
                             <TextBox.KeyBindings>
                                 <KeyBinding Gesture="Return" Command="{Binding RunCommand}" />
                             </TextBox.KeyBindings>
                         </TextBox>
                     </Grid>
                 </Border>
-                <Button Grid.Column="1" Margin="8,0,0,0" Classes="accent" Height="32" Padding="16,0" Content="Search"
+                <CheckBox Grid.Column="1" Margin="12,0,4,0" Content="Lucene syntax" IsChecked="{Binding AdvancedSyntax}"
+                          ToolTip.Tip="Read the query as a Lucene query: field:word, AND, OR, NOT, brackets, word~ and /regular expression/. The fields are text, path, summary (the file name), tags (the file type), user and source" />
+                <Button Grid.Column="2" Margin="8,0,0,0" Classes="accent" Height="32" Padding="16,0" Content="Search"
                         Command="{Binding RunCommand}" />
             </Grid>
         </Border>
@@ -60,6 +62,7 @@
                     <DataGridTextColumn Header="File" Binding="{Binding Summary}" Width="240" />
                     <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="*"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
+                    <DataGridTextColumn Header="Text" Binding="{Binding Snippet}" Width="2*" />
                     <DataGridTextColumn Header="Modified (UTC)" Binding="{Binding Timestamp, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}'}" Width="170"
                                         FontFamily="{StaticResource CinderFontFamilyMono}" />
                 </DataGrid.Columns>

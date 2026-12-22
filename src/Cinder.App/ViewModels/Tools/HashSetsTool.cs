@@ -11,6 +11,7 @@ namespace Cinder.App.ViewModels.Tools;
 
 public sealed partial class HashSetsTool
 {
+    private readonly SettingsStore _settings;
     private HashSetService? _service;
 
     [ObservableProperty]
@@ -19,6 +20,12 @@ public sealed partial class HashSetsTool
 
     [ObservableProperty] private string _query = "";
     [ObservableProperty] private string _algorithm = "sha1";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(PickDatabaseCommand), nameof(NewDatabaseCommand), nameof(LookupCommand))]
+    private bool _isImporting;
+
+    private bool IsIdle => !IsImporting;
 
     public bool HasDatabase => !string.IsNullOrEmpty(DatabasePath);
 
@@ -35,24 +42,35 @@ public sealed partial class HashSetsTool
 
     public IReadOnlyList<string> Algorithms { get; } = ["md5", "sha1", "sha256", "blake3"];
 
-    public HashSetsTool()
+    public HashSetsTool() : this(null)
     {
+    }
+
+    /// <param name="settings">Where the choice of database is remembered; null for the user's own settings.</param>
+    internal HashSetsTool(SettingsStore? settings)
+    {
+        _settings = settings ?? SettingsStore.OpenDefault();
+
         // Reopen the database the examiner picked last time, so lookups and the Filesystem
         // walk's verdicts work without re-picking after every launch.
+        string? saved = null;
         try
         {
-            var saved = new SettingsStore().Load().HashSetDatabase;
-            if (!string.IsNullOrEmpty(saved) && File.Exists(saved))
+            saved = _settings.Load().HashSetDatabase;
+            if (!string.IsNullOrEmpty(saved))
             {
-                _service = new HashSetService(saved);
+                _service = HashSetService.Open(saved);
                 DatabasePath = saved;
                 StatusLine = "Hash set open.";
             }
         }
-        catch { /* first launch or unreadable settings — pick manually */ }
+        catch (Exception ex)
+        {
+            StatusLine = saved is null ? null : $"Could not open the hash set used last time ({saved}): {ex.Message}";
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task PickDatabaseAsync(CancellationToken ct)
     {
         var path = await ToolDialog.PickFileAsync("Open a hash set", "Hash-set database", "*.db");
@@ -64,7 +82,7 @@ public sealed partial class HashSetsTool
     /// Creating needs a save dialog: an open dialog only lists files that already exist, so the
     /// old single "Open / create" button could never create anything.
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task NewDatabaseAsync(CancellationToken ct)
     {
         var path = await ToolDialog.SaveFileAsync("Create a hash set", "hashsets.db", "db");
@@ -72,31 +90,41 @@ public sealed partial class HashSetsTool
         _ = ct;
     }
 
-    private void OpenDatabase(string path, bool created)
+    internal void OpenDatabase(string path, bool created)
     {
+        if (IsImporting)
+        {
+            return;
+        }
         try
         {
+            var opened = created ? HashSetService.Create(path) : HashSetService.Open(path);
             _service?.Dispose();
-            _service = new HashSetService(path);
-            DatabasePath = path;
-            VerdictLine = null;
-            StatusLine = created
-                ? "Empty hash set created. Import a list to fill it."
-                : "Hash set open.";
-
-            // Remember it: the Filesystem tool reads this to hand out Known / Unknown verdicts.
-            var store = new SettingsStore();
-            store.Save(store.Load() with { HashSetDatabase = path });
+            _service = opened;
         }
         catch (Exception ex)
         {
-            _service = null;
-            DatabasePath = null;
-            StatusLine = $"Could not open {path}: {ex.Message}";
+            // The hash set that was open stays open.
+            StatusLine = $"Could not {(created ? "create" : "open")} {path}: {ex.Message}";
+            return;
+        }
+        DatabasePath = path;
+        VerdictLine = null;
+        StatusLine = created
+            ? "Empty hash set created. Import a list to fill it."
+            : "Hash set open.";
+        try
+        {
+            // Remember it: the Filesystem tool reads this to hand out Known / Unknown verdicts.
+            _settings.Save(_settings.Load() with { HashSetDatabase = path });
+        }
+        catch (Exception ex)
+        {
+            StatusLine += $" It could not be saved as your choice, so the Filesystem tool will not use it: {ex.Message}";
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(IncludeCancelCommand = true)]
     private async Task ImportNsrlAsync(CancellationToken ct)
     {
         if (_service is null)
@@ -104,21 +132,44 @@ public sealed partial class HashSetsTool
             StatusLine = "Open or create a hash set first.";
             return;
         }
-        var path = await ToolDialog.PickFileAsync("Pick the NSRL minimal list (NSRLFile.txt or .csv)", "NSRL list", "*.txt;*.csv");
+        var path = await ToolDialog.PickFileAsync("Pick the NSRL list (NSRLFile.txt or .csv)", "NSRL list", "*.txt;*.csv");
         if (string.IsNullOrEmpty(path)) return;
+        await ImportAsync(path, ct);
+    }
+
+    internal async Task ImportAsync(string path, CancellationToken ct)
+    {
+        if (_service is not { } service || IsImporting)
+        {
+            return;
+        }
+        IsImporting = true;
         StatusLine = "Importing… this can take several minutes for the full NSRL list.";
+        var progress = new Progress<long>(n =>
+        {
+            if (IsImporting) StatusLine = $"Importing… {n:N0} lines";
+        });
+        string outcome;
         try
         {
-            var n = await Task.Run(() => _service.ImportNsrlMinimalCsv(path, $"NSRL_{DateTime.UtcNow:yyyyMMdd}"), ct);
-            StatusLine = $"Imported {n:N0} hashes from {System.IO.Path.GetFileName(path)}.";
+            var r = await Task.Run(() => service.ImportNsrlCsv(path, $"NSRL_{DateTime.UtcNow:yyyyMMdd}", progress, ct), ct);
+            outcome = $"Added {r.Added:N0} hash{(r.Added == 1 ? "" : "es")} from {System.IO.Path.GetFileName(path)}."
+                + (r.AlreadyPresent > 0 ? $" {r.AlreadyPresent:N0} were already in the hash set." : "")
+                + (r.Rejected > 0 ? $" {r.Rejected:N0} line{(r.Rejected == 1 ? " was" : "s were")} left out, the first being {r.FirstRejected}." : "");
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "Stopped. Nothing from the list was added.";
         }
         catch (Exception ex)
         {
-            StatusLine = $"Import failed: {ex.Message}";
+            outcome = $"Nothing was imported from {System.IO.Path.GetFileName(path)}: {ex.Message}";
         }
+        IsImporting = false;
+        StatusLine = outcome;
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void Lookup()
     {
         if (_service is null)

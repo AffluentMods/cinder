@@ -254,31 +254,93 @@ public sealed class HexSearchPagingTests
     });
 
     [Fact(Timeout = TimeoutMs)]
-    public Task A_resumed_regex_search_keeps_the_window_grid_of_the_full_search() => Guarded(() =>
+    public Task A_regex_match_across_a_window_boundary_is_found_from_every_direction() => Guarded(() =>
     {
-        // Regex windows do not overlap: a match across a window boundary is not found, and
-        // where the boundaries fall is part of what "the same results" means. Range start 100
-        // puts them at 100 + k MiB.
+        // These used to be lost: windows did not overlap. Range start 100 puts the boundaries at
+        // 100 + k MiB; a search resumed at 500 must still agree with the full one.
         const int rangeStart = 100;
         const int resumeAt = 500;
-        var onFullGridBoundary = rangeStart + Window - 3;        // straddles the real grid: never found
-        var onResumedGridBoundary = resumeAt + Window - 3;       // inside window 1 of the real grid: found
-        using var buffer = WithMarkers(3 * Window, "id=1234", 200, 900, onFullGridBoundary, onResumedGridBoundary, 2 * Window + 7777);
+        var onGridBoundary = rangeStart + Window - 3;
+        var nextToIt = resumeAt + Window - 3;
+        using var buffer = WithMarkers(3 * Window, "id=1234", 200, 900, onGridBoundary, nextToIt, 2 * Window + 7777);
         var options = new HexSearchOptions(HexSearchKind.Regex, "id=[0-9]{4}", StartOffset: rangeStart);
 
-        var all = All(buffer, options).Select(h => h.Offset).ToList();
-        all.Should().Equal(200, 900, onResumedGridBoundary, 2 * Window + 7777);
+        var all = All(buffer, options);
+        all.Select(h => h.Offset).Should().Equal(200, 900, onGridBoundary, nextToIt, 2 * Window + 7777);
+        all.Should().OnlyContain(h => h.Length == 7);
 
-        // Resuming must not re-anchor the windows at the resume point: that would lose the
-        // third hit (and could just as well find one the full search cannot).
-        HexSearch.SearchFrom(buffer, options, resumeAt).Select(h => h.Offset).Should().Equal(all.Skip(1));
-        HexSearch.FindNext(buffer, options, resumeAt, 2).Hits.Select(h => h.Offset).Should().Equal(900, onResumedGridBoundary);
-        HexSearch.SearchFrom(buffer, options, onResumedGridBoundary + 1).Select(h => h.Offset).Should().Equal(2L * Window + 7777);
-
-        HexSearch.SearchBackward(buffer, options, long.MaxValue).Select(h => h.Offset).Should().Equal(Enumerable.Reverse(all));
-        HexSearch.SearchBackward(buffer, options, onResumedGridBoundary).Select(h => h.Offset).Should().Equal(900, 200);
-        HexSearch.FindPrevious(buffer, options, 2 * Window + 7777, 1).Hits.Single().Should().Be(new HexSearchHit(onResumedGridBoundary, 7));
+        foreach (var at in new long[] { 0, 200, 201, resumeAt, onGridBoundary, onGridBoundary + 1, onGridBoundary + 3, nextToIt + 1, long.MaxValue })
+        {
+            HexSearch.SearchFrom(buffer, options, at).Should().Equal(all.Where(h => h.Offset >= at), $"forward from {at}");
+            HexSearch.SearchBackward(buffer, options, at).Should().Equal(all.Where(h => h.Offset < at).Reverse(), $"backward from {at}");
+        }
     });
+
+    [Fact(Timeout = TimeoutMs)]
+    public Task A_regex_match_that_ends_in_the_next_window_is_not_reported_again_from_there() => Guarded(() =>
+    {
+        // One run of 20,000 letters, 5,000 of them before the boundary. A window that started
+        // fresh at the boundary would call the other 15,000 a second run.
+        var data = new byte[2 * Window + 100_000];
+        data.AsSpan(Window - 5000, 20_000).Fill((byte)'x');
+        data.AsSpan(2 * Window - 10, 30).Fill((byte)'x');
+        using var buffer = new ByteArrayHexBuffer(data);
+        var options = new HexSearchOptions(HexSearchKind.Regex, "x+");
+
+        HexSearchHit[] all = [new(Window - 5000, 20_000), new(2 * Window - 10, 30)];
+        All(buffer, options).Should().Equal(all);
+        HexSearch.SearchFrom(buffer, options, Window).Should().Equal(all[1]);
+        HexSearch.SearchBackward(buffer, options, long.MaxValue).Should().Equal(all[1], all[0]);
+        HexSearch.SearchBackward(buffer, options, Window + 100).Should().Equal(all[0]);
+    });
+
+    [Fact(Timeout = TimeoutMs)]
+    public Task Regex_anchors_mean_the_range_and_not_a_window() => Guarded(() =>
+    {
+        // A word that merely begins at a boundary is not at the start of the text, nor at a word
+        // boundary when letters come before it.
+        var data = new byte[2 * Window];
+        data.AsSpan().Fill((byte)'a');
+        "word"u8.CopyTo(data.AsSpan(Window));
+        using var buffer = new ByteArrayHexBuffer(data);
+
+        All(buffer, new HexSearchOptions(HexSearchKind.Regex, "^word")).Should().BeEmpty();
+        All(buffer, new HexSearchOptions(HexSearchKind.Regex, @"\bword")).Should().BeEmpty();
+        All(buffer, new HexSearchOptions(HexSearchKind.Regex, "(?<=a)word")).Should().ContainSingle();
+    });
+
+    [Theory(Timeout = TimeoutMs)]
+    [InlineData(HexSearchKind.Ascii)]
+    [InlineData(HexSearchKind.Regex)]
+    public Task Unreadable_bytes_stop_a_search_with_an_error_and_not_with_no_matches(HexSearchKind kind) => Guarded(() =>
+    {
+        using var buffer = new BadSectorBuffer(3 * Window, badFrom: Window + 4096, badTo: Window + 8192);
+        var options = new HexSearchOptions(kind, "needle");
+
+        ((Action)(() => All(buffer, options))).Should().Throw<IOException>().WithMessage("*0x101000*");
+        ((Action)(() => HexSearch.FindPrevious(buffer, options, long.MaxValue, 5))).Should().Throw<IOException>();
+    });
+
+    /// <summary>All zeros, with a stretch that cannot be read.</summary>
+    private sealed class BadSectorBuffer(long length, long badFrom, long badTo) : IHexBuffer
+    {
+        public long Length => length;
+        public string DisplayName => "bad";
+        public bool IsReadOnly => true;
+
+        public int Read(long offset, Span<byte> destination)
+        {
+            if (offset >= length || (offset >= badFrom && offset < badTo))
+            {
+                return 0;
+            }
+            var n = (int)Math.Min(destination.Length, (offset < badFrom ? badFrom : length) - offset);
+            destination[..n].Clear();
+            return n;
+        }
+
+        public void Dispose() { }
+    }
 
     [Fact(Timeout = TimeoutMs)]
     public Task The_range_and_the_kind_rules_of_the_options_still_apply() => Guarded(() =>

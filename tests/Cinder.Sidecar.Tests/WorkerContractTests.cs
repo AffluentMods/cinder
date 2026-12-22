@@ -187,15 +187,11 @@ public sealed class MissingLibraryContractTests : WorkerContractTestBase
         var image = Path.Combine(Dir, "not-an-image.bin");
         await File.WriteAllBytesAsync(image, new byte[1024]);
 
-        // With pytsk3 / volatility3 absent this is "… is not installed"; with them present it is
-        // their own complaint about a file that is not an image. Either way: a SidecarException.
-        var identify = () => new PytskFilesystemParser(() => PythonEnvironment.Module("filesystem.fs_worker"))
-            .IdentifyAsync(image).WaitAsync(Workers.Deadline);
-        (await identify.Should().ThrowAsync<SidecarException>()).Which.Message.Should().NotBeNullOrWhiteSpace();
-
+        // With volatility3 absent this is "... is not installed"; with it present it is its own
+        // complaint about a file that is not an image. Either way: a SidecarException.
         var pstree = () => Drain(new VolatilitySidecar(() => PythonEnvironment.Module("memory.vol_worker")).ProcessTreeAsync(image))
             .WaitAsync(Workers.Deadline);
-        await pstree.Should().ThrowAsync<SidecarException>();
+        (await pstree.Should().ThrowAsync<SidecarException>()).Which.Message.Should().NotBeNullOrWhiteSpace();
     }
 
     private static async Task Drain<T>(IAsyncEnumerable<T> source)

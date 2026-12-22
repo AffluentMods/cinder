@@ -8,8 +8,6 @@ namespace Cinder.App.ViewModels.Tools;
 internal static class HiveReader
 {
     /// <summary>Opens and parses a hive, turning "this is not a hive" into a sentence an examiner can act on.</summary>
-    public static global::Registry.RegistryHive Open(string path, bool recoverDeleted = false) => Load(path, recoverDeleted).Hive;
-
     /// <summary>
     /// Opens a hive, brings it up to date from the transaction logs beside it when its header
     /// says it needs that, and says what could not be. The files themselves are only read.

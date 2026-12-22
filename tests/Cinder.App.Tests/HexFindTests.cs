@@ -301,4 +301,91 @@ public class HexFindTests
             }
         }
     }
+
+    // ------------------------------------------------------------------ copy and hash
+
+    private static HexViewModel WithClipboard(IHexBuffer buffer, List<string> clipboard, Exception? failure = null) => new()
+    {
+        ClipboardWriter = text =>
+        {
+            clipboard.Add(text);
+            return failure is null ? Task.CompletedTask : Task.FromException(failure);
+        },
+        Buffer = buffer,
+    };
+
+    [Fact]
+    public async Task A_selection_too_large_to_copy_is_refused_and_not_cut()
+    {
+        var clipboard = new List<string>();
+        using var hex = WithClipboard(new ByteArrayHexBuffer(new byte[HexViewModel.MaxCopyBytes + 10]), clipboard);
+        hex.SelectionStart = 0;
+        hex.SelectionEnd = HexViewModel.MaxCopyBytes;
+
+        foreach (var copy in new[] { hex.CopySelectionAsHexCommand, hex.CopySelectionHexCommand, hex.CopySelectionAsTextCommand })
+        {
+            hex.Notice = null;
+            await copy.ExecuteAsync(null);
+            hex.Notice.Should().StartWith("Nothing was copied").And.Contain("8.0 MiB");
+        }
+        clipboard.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_selection_over_one_mebibyte_is_copied_whole()
+    {
+        var clipboard = new List<string>();
+        using var hex = WithClipboard(new ByteArrayHexBuffer(new byte[3 << 20]), clipboard);
+        hex.SelectionStart = 0;
+        hex.SelectionEnd = (2 << 20) - 1;
+
+        await hex.CopySelectionHexCommand.ExecuteAsync(null);
+
+        clipboard.Should().ContainSingle().Which.Length.Should().Be(4 << 20);
+        hex.Notice.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_clipboard_that_refuses_is_reported()
+    {
+        using var hex = WithClipboard(new ByteArrayHexBuffer([1, 2, 3]), [], new InvalidOperationException("the clipboard is in use"));
+        await hex.CopySelectionHexCommand.ExecuteAsync(null);
+        hex.Notice.Should().Contain("the clipboard is in use");
+    }
+
+    /// <summary>Everything after the first 5 MiB cannot be read.</summary>
+    private sealed class HalfReadable : IHexBuffer
+    {
+        private const int Good = 5 << 20;
+        public long Length => 2 * Good;
+        public string DisplayName => "half.bin";
+        public bool IsReadOnly => true;
+        public int Read(long offset, Span<byte> destination) => offset >= Good ? 0 : (int)Math.Min(destination.Length, Good - offset);
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_read_to_the_end_gets_no_hash_and_says_why()
+    {
+        using var hex = new HexViewModel { Buffer = new HalfReadable() };
+
+        hex.StartHashCommand.Execute(null);
+        for (var i = 0; i < 200 && hex.Notice is null && hex.QuickHashSha256Full is null; i++)
+        {
+            await Task.Delay(25);
+        }
+
+        hex.QuickHashSha256Full.Should().BeNull("a hash of the readable half is not the hash of the file");
+        hex.Notice.Should().Contain("No SHA-256").And.Contain("0x500000");
+        hex.CanStartHash.Should().BeTrue("it can be tried again");
+    }
+
+    [Fact]
+    public async Task A_search_that_hits_unreadable_bytes_does_not_say_no_matches()
+    {
+        using var hex = new HexViewModel { Buffer = new HalfReadable(), FindQuery = "needle" };
+        await hex.RunFindCommand.ExecuteAsync(null);
+        hex.FindStatus.Should().Be("search failed");
+        hex.Notice.Should().Contain("stopped before the end");
+    }
 }

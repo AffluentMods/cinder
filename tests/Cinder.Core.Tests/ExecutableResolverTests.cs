@@ -82,8 +82,12 @@ public sealed class ExecutableResolverTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Ignores_dot_entries_on_PATH()
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("tools")]
+    [InlineData("./tools")]
+    public void Ignores_relative_entries_on_PATH(string entry)
     {
         // "." on PATH means the working directory. Honouring it would reintroduce the very
         // ambiguity this resolver exists to remove, so it is skipped even when the user set it.
@@ -95,7 +99,7 @@ public sealed class ExecutableResolverTests : IDisposable
         try
         {
             Directory.SetCurrentDirectory(_dir);
-            Environment.SetEnvironmentVariable("PATH", ".");
+            Environment.SetEnvironmentVariable("PATH", entry);
             ExecutableResolver.Resolve(name).Should().BeNull();
         }
         finally

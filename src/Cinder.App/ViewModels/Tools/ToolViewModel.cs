@@ -439,6 +439,9 @@ public abstract partial class SidecarToolViewModel : ToolViewModel
     [ObservableProperty]
     private string? _bookmarkNote;
 
+    /// <summary>Set by a tool that shows its rows a page at a time. The banner then has Previous and Next buttons.</summary>
+    public virtual RowPager? Pager => null;
+
     /// <summary>True when this tool can read a folder (a Prefetch directory, a browser profile, an iOS backup).</summary>
     public virtual bool AcceptsFolder => false;
 

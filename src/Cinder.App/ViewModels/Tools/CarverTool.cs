@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Platform.Storage;
 using Cinder.App.Services;
 using Cinder.Core.Custody;
+using Cinder.Core.Evidence;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -9,8 +10,17 @@ namespace Cinder.App.ViewModels.Tools;
 
 public sealed partial class CarverTool
 {
-    /// <summary>Files recovered per run. Reaching it is reported, never passed off as "that was all".</summary>
-    private const int MaxHits = 10_000;
+    /// <summary>Results per run. Reaching it is reported, never passed off as "that was all".</summary>
+    internal int MaxHits { get; init; } = 10_000;
+
+    /// <summary>What the last run did not cover; written beside an export of its results.</summary>
+    private ScanCompleteness? _completeness;
+
+    /// <summary>What the listed results came from, and the case they were made in. The boxes may have changed since.</summary>
+    private (string? Source, CaseSession? Case) _resultsOf;
+
+    /// <summary>Carve only the space no file uses, so files still on the disk are not recovered again.</summary>
+    [ObservableProperty] private bool _freeSpaceOnly;
 
     [ObservableProperty] private string? _source;
     [ObservableProperty] private string? _outputDir;
@@ -67,6 +77,11 @@ public sealed partial class CarverTool
         var found = new List<Cinder.Carving.CarveHit>();
         var capped = false;
         var damagedChunks = 0;
+        var freeOnly = FreeSpaceOnly;
+        long freeBytes = 0;
+        var completeness = new ScanCompleteness();
+        _completeness = null;
+        _resultsOf = (source, custodyCase);
         var progress = new Progress<int>(n => StatusLine = $"Carving… {n:N0} files recovered so far");
         try
         {
@@ -74,16 +89,31 @@ public sealed partial class CarverTool
             {
                 Directory.CreateDirectory(output);
                 var carver = new Cinder.Carving.FileCarver();
-                await using var fs = Cinder.Imaging.EvidenceOpener.Open(source);
+                await using var fs = Cinder.Imaging.EvidenceOpener.OpenDisk(source);
                 var stoppedEarly = false;
-                await foreach (var hit in carver.CarveAsync(fs, output, ct: ct).ConfigureAwait(false))
+                IAsyncEnumerable<Cinder.Carving.CarveHit> hits;
+                if (freeOnly)
                 {
-                    if (found.Count >= MaxHits)
+                    var free = Cinder.Filesystems.FreeSpaceMap.Read(fs, completeness, ct)
+                        ?? throw new InvalidOperationException("no NTFS, FAT or ext file system was found in it, so there is no telling which space is free. Untick \"Free space only\" to carve all of it.");
+                    freeBytes = free.Sum(r => r.Length);
+                    hits = new Cinder.Carving.SlackUnallocCarver(carver).CarveRegionsAsync(
+                        fs, free.Select(r => new Cinder.Carving.CarveRegion(r.Volume, r.Offset, r.Length)), output, ct);
+                }
+                else
+                {
+                    hits = carver.CarveAsync(fs, output, ct: ct);
+                }
+                await foreach (var hit in hits.ConfigureAwait(false))
+                {
+                    // A hit is on disk by the time it arrives here, so it is listed before the
+                    // limit is looked at: the folder never holds a file the list does not.
+                    found.Add(hit);
+                    if (found.Count > MaxHits)
                     {
                         stoppedEarly = true;
                         break;
                     }
-                    found.Add(hit);
                     if (found.Count % 50 == 0)
                     {
                         ((IProgress<int>)progress).Report(found.Count);
@@ -93,13 +123,35 @@ public sealed partial class CarverTool
                 damagedChunks = fs is Cinder.Imaging.IEvidenceDamageSource d ? d.DamagedChunks.Count : 0;
                 return stoppedEarly;
             }, ct);
-            var saved = found.Count(h => h.OutputPath is not null);
-            var rejected = found.Count - saved;
+            var saved = found.Count(h => h.OutputPath is not null && h.Validated);
+            var partial = found.Count(h => h.OutputPath is not null && !h.Validated);
+            var rejected = found.Count - saved - partial;
+            if (capped)
+            {
+                completeness.Add(ScanGapKind.LimitReached, "Carving", $"stopped at {found.Count:N0} results, so the source was not carved to the end");
+            }
+            if (damagedChunks > 0)
+            {
+                completeness.Add(ScanGapKind.Damaged, System.IO.Path.GetFileName(source), "chunks of the image read as zeros", damagedChunks);
+            }
+            _completeness = completeness;
             StatusLine = capped
-                ? $"Stopped at {MaxHits:N0} results; the source was not carved to the end."
+                ? $"Stopped at {found.Count:N0} results; the source was not carved to the end. {saved:N0} file{(saved == 1 ? "" : "s")} recovered into {output}."
                 : found.Count == 0
                     ? "Nothing recovered: no known file headers were found in the source."
                     : $"Recovered {saved:N0} file{(saved == 1 ? "" : "s")} into {output}.";
+            if (freeOnly)
+            {
+                StatusLine += $" Only free space was searched ({HexViewModel.FormatSize(freeBytes)}).";
+                if (completeness.Count(ScanGapKind.UnreadVolume) > 0)
+                {
+                    StatusLine += " WARNING: " + string.Join("; ", completeness.Examples.Where(g => g.Kind == ScanGapKind.UnreadVolume).Select(g => $"{g.What} was left out: {g.Reason}")) + ".";
+                }
+            }
+            if (partial > 0)
+            {
+                StatusLine += $" {partial:N0} damaged file{(partial == 1 ? " was" : "s were")} saved in part (\".partial\" in the name).";
+            }
             if (rejected > 0)
             {
                 StatusLine += $" {rejected:N0} more looked like a file header but failed the structure check and {(rejected == 1 ? "was" : "were")} not saved; see the Note column.";
@@ -109,20 +161,30 @@ public sealed partial class CarverTool
                 StatusLine += $" WARNING: {damagedChunks:N0} damaged chunk{(damagedChunks == 1 ? "" : "s")} in the source image read as zeros, so files in those regions could not be recovered.";
             }
             await ActiveCaseContext.LogAsync(custodyCase, CustodyAction.ParserRan,
-                new { Tool = Id, Evidence = source, Output = output, Recovered = found.Count(h => h.OutputPath is not null), Recognised = found.Count, StoppedEarly = capped, SourceDamagedChunks = damagedChunks }, CancellationToken.None);
+                new { Tool = Id, Evidence = source, Output = output, Recovered = saved, SavedInPart = partial, Recognised = found.Count, FreeSpaceOnly = freeOnly, StoppedEarly = capped, SourceDamagedChunks = damagedChunks, Coverage = completeness.HasNotes ? completeness.ToDetail() : null }, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
             StatusLine = $"Stopped. The {found.Count(h => h.OutputPath is not null):N0} files recovered so far are in {output}; the source was not carved to the end.";
+            completeness.Add(ScanGapKind.LimitReached, "Carving", "stopped by the examiner, so the source was not carved to the end");
+            _completeness = completeness;
+            await LogUnfinishedAsync("stopped", null);
         }
         catch (Exception ex)
         {
             StatusLine = $"Could not carve {System.IO.Path.GetFileName(source)}: {ex.Message}";
+            completeness.Add(ScanGapKind.Damaged, "Carving", $"ended by an error: {ex.Message}");
+            _completeness = completeness;
+            await LogUnfinishedAsync("failed", ex.Message);
         }
         foreach (var hit in found)
         {
             Hits.Add(hit);
         }
+
+        // The files recovered so far are on the disk, so the case has to know of them.
+        Task LogUnfinishedAsync(string outcome, string? reason) => ActiveCaseContext.LogRunAsync(
+            custodyCase, Id, source, outcome, found.Count, truncated: true, reason: reason, detail: new { Output = output, FreeSpaceOnly = freeOnly }, coverage: completeness);
     }
 
     /// <summary>Open the selected recovered file in the Hex Viewer.</summary>
@@ -148,8 +210,8 @@ public sealed partial class CarverTool
             h.Validated,
             File = h.OutputPath ?? "",
             Note = h.Note ?? "",
-            Source = Source ?? "",
+            Source = _resultsOf.Source ?? "",
         }).ToList();
-        if (await ToolExport.SaveRowsAsync(Id, "carved-files", format, rows, ct) is { } status) StatusLine = status;
+        if (await ToolExport.SaveRowsAsync(Id, "carved-files", format, rows, ct, new ToolExport.Source(Title, _resultsOf.Source, Completeness: _completeness), _resultsOf.Case) is { } status) StatusLine = status;
     }
 }

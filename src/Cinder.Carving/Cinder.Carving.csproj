@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <!-- The CRC a PNG chunk carries. -->
+    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Cinder.Core\Cinder.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -19,9 +19,11 @@
                            ToolTip.Tip="{Binding DatabasePath}" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                             IsVisible="{Binding HasDatabase}">
-                    <ProgressBar IsIndeterminate="True" Width="80" IsVisible="{Binding ImportNsrlCommand.IsRunning}" />
+                    <ProgressBar IsIndeterminate="True" Width="80" IsVisible="{Binding IsImporting}" />
+                    <Button Classes="tb" Content="Stop" Command="{Binding ImportNsrlCancelCommand}"
+                            IsVisible="{Binding IsImporting}" />
                     <Button Classes="tb" Content="Import NSRL list…" Command="{Binding ImportNsrlCommand}"
-                            ToolTip.Tip="Add the hashes from an NSRL minimal CSV (NSRLFile.txt) to this hash set" />
+                            ToolTip.Tip="Add the hashes from an NSRL list (NSRLFile.txt, or a .csv whose first line names the columns) to this hash set" />
                 </StackPanel>
             </Grid>
         </Border>

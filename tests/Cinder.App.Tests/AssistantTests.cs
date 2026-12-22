@@ -419,6 +419,13 @@ public sealed class AssistantTests : IDisposable
         shell.ShowAiInDock.Should().BeTrue("the shortcut always shows something");
     }
 
+    [Fact]
+    public void An_app_image_is_named_itself_because_its_inside_is_gone_when_the_window_closes()
+    {
+        McpHostService.FindCli("/home/a/Cinder.AppImage").Should().BeEquivalentTo(("/home/a/Cinder.AppImage", new[] { "cinder-cli", "mcp", "--attach" }));
+        McpHostService.FindCli(null).Args.Should().Equal("mcp", "--attach");
+    }
+
     /// <summary>A model that says what the test tells it to.</summary>
     private sealed class ScriptedModel : IAiProvider
     {

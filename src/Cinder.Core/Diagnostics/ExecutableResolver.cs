@@ -107,9 +107,10 @@ public static class ExecutableResolver
             {
                 continue;
             }
-            // "." and "" on PATH mean the working directory. Honouring them here would undo
-            // the point of this class, so they are skipped even when the user set them.
-            if (dir == "." || dir == "..")
+            // ".", "" and any other relative entry are looked up from the working directory.
+            // Honouring them here would undo the point of this class, so they are skipped even
+            // when the user set them.
+            if (!Path.IsPathFullyQualified(dir))
             {
                 continue;
             }

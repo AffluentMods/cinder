@@ -97,7 +97,7 @@ public class FilesystemToolRowsTests
             FilesystemTool.ToCells(Entry(@"\dir", dir: true), hashed: false),
         ], hashed: false);
 
-        Cells(rows[0]).Keys.Should().Equal("Path", "Name", "Kind", "Size", "Deleted", "Modified", "Created", "Accessed", "Note");
+        Cells(rows[0]).Keys.Should().Equal("Name", "Kind", "Size", "Deleted", "Modified", "Path", "Created", "Accessed", "Note");
         rows.Select(r => r.GetType()).Distinct().Should().ContainSingle("the grid and the export need one shape per result");
     }
 
@@ -160,10 +160,10 @@ public class FilesystemToolRowsTests
 
         var csv = TabularExporter.ToCsv(rows).ReplaceLineEndings("\n").Split('\n');
 
-        csv[0].Should().Be("Inode,Path,Name,Kind,Size,Deleted,Modified,Created,Accessed,Note");
-        csv[1].Should().StartWith(@",\readme.md,readme.md,File,1234,,", "no record number is an empty cell, and a live file is not marked");
-        csv[2].Should().StartWith(@",\Users,Users,Folder,,,", "a folder has neither a record number here nor a size");
-        csv[3].Should().StartWith("58,[deleted]/gone.docx,gone.docx,File,4096,deleted,");
+        csv[0].Should().Be("Inode,Name,Kind,Size,Deleted,Modified,Path,Created,Accessed,Note");
+        csv[1].Should().StartWith(",readme.md,File,1234,,", "no record number is an empty cell, and a live file is not marked");
+        csv[2].Should().StartWith(",Users,Folder,,,", "a folder has neither a record number here nor a size");
+        csv[3].Should().StartWith("58,gone.docx,File,4096,deleted,");
     }
 
     // ---------------------------------------------------------------- Notes
@@ -192,6 +192,15 @@ public class FilesystemToolRowsTests
         cells.Modified.Should().Be("2024-07-01 08:30:00 (local)");
         cells.Modified.Should().NotContain("Z");
         cells.Note.Should().Contain("time zone not recorded");
+    }
+
+    [Fact]
+    public void A_stream_says_so_and_an_unknown_size_is_blank()
+    {
+        FilesystemTool.ToCells(Entry(@"\a.pdf:evil.exe", size: 777, extras: new() { [DiscUtilsWalker.StreamKey] = "evil.exe" }), hashed: false)
+            .Kind.Should().Be("Stream");
+        FilesystemTool.ToCells(Entry(@"[deleted]\b.txt", deleted: true, extras: new() { [DiscUtilsWalker.SizeUnknownKey] = "true" }), hashed: false)
+            .Size.Should().BeNull("0 would read as an empty file");
     }
 
     // ---------------------------------------------------------------- The fixture image
@@ -231,7 +240,7 @@ public class FilesystemToolRowsTests
         }
         try
         {
-            var tool = new FilesystemTool();
+            var tool = new FilesystemTool { LoadSettings = () => new Cinder.App.Services.CinderSettings() };
             await tool.LoadEvidenceCommand.ExecuteAsync(image);
 
             tool.ErrorMessage.Should().BeNull();
@@ -246,10 +255,16 @@ public class FilesystemToolRowsTests
 
             var deleted = rows.Where(r => r["Deleted"] == "deleted").ToList();
             deleted.Should().ContainSingle().Which["Name"].Should().Be("secret-plans.docx");
-            deleted[0]["Inode"].Should().Be("58");
+            // Record 66: its offset in the $MFT and the number inside the record agree. The
+            // library's enumeration counted only the records it returned and called it 58.
+            deleted[0]["Inode"].Should().Be("66");
 
             rows.Should().Contain(r => r["Name"] == "notes.txt" && r["Kind"] == "File" && r["Size"] == "14");
             rows.Should().Contain(r => r["Name"] == "alice" && r["Kind"] == "Folder" && r["Size"] == null);
+
+            // NTFS keeps 100 ns ticks and a second set of times with the name; both are shown.
+            rows.Should().OnlyContain(r => r.ContainsKey("Changed") && r.ContainsKey("FnCreated") && r.ContainsKey("FnModified"));
+            rows.First(r => r["Name"] == "notes.txt")["Created"].Should().MatchRegex(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{7}Z$");
         }
         finally
         {

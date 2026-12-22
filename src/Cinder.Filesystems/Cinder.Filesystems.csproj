@@ -14,7 +14,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Cinder.Core\Cinder.Core.csproj" />
-    <ProjectReference Include="..\Cinder.Sidecar\Cinder.Sidecar.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Internal helpers are unit-tested directly. -->

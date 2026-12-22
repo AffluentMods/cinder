@@ -22,7 +22,7 @@ public sealed partial class CloudPullTool
     [ObservableProperty] private string? _instructions;
     public IReadOnlyList<string> Providers { get; } = ["google-drive", "onedrive", "dropbox"];
 
-    public CloudPullTool() : this(new SettingsStore())
+    public CloudPullTool() : this(SettingsStore.OpenDefault())
     {
     }
 
