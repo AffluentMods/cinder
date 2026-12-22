@@ -25,5 +25,6 @@
     <ProjectReference Include="..\..\src\Cinder.Mobile\Cinder.Mobile.csproj" />
     <ProjectReference Include="..\..\src\Cinder.Sidecar\Cinder.Sidecar.csproj" />
     <ProjectReference Include="..\..\src\Cinder.Cli\Cinder.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Cinder.Reader\Cinder.Reader.csproj" />
   </ItemGroup>
 </Project>

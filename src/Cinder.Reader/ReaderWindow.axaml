@@ -1,0 +1,100 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:r="using:Cinder.Reader"
+        xmlns:svc="using:Cinder.App.Services"
+        x:Class="Cinder.Reader.ReaderWindow"
+        x:DataType="r:ReaderViewModel"
+        Title="Cinder Reader" Icon="/cinder.ico"
+        Width="1100" Height="720" MinWidth="720" MinHeight="480"
+        DragDrop.AllowDrop="True"
+        Background="{DynamicResource CinderSurface1Brush}"
+        Foreground="{DynamicResource CinderForegroundBrush}"
+        FontFamily="{DynamicResource CinderFontFamily}" FontSize="13">
+    <Grid RowDefinitions="Auto,Auto,*">
+        <Border Padding="16,10" BorderBrush="{DynamicResource CinderBorderBrush}" BorderThickness="0,0,0,1"
+                Background="{DynamicResource CinderSurface0Brush}">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Case.Name, FallbackValue='Cinder Reader', TargetNullValue='Cinder Reader'}" FontSize="16" FontWeight="600" />
+                    <TextBlock Foreground="{DynamicResource CinderForegroundMutedBrush}" IsVisible="{Binding HasCase}">
+                        <Run Text="Examiner" /><Run Text=" " /><Run Text="{Binding Case.Examiner, Mode=OneWay}" /><Run Text=", created " /><Run Text="{Binding Case.Created, Mode=OneWay}" /><Run Text=" UTC, opened read-only" />
+                    </TextBlock>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Open a case…" Click="OnOpenClick" IsEnabled="{Binding !IsBusy}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <StackPanel Grid.Row="1">
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
+            <SelectableTextBlock Text="{Binding Error}" TextWrapping="Wrap" Margin="16,12" Foreground="{DynamicResource CinderDangerBrush}"
+                                 IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <StackPanel Margin="16,12" Spacing="6" IsVisible="{Binding HasCase}">
+                <Grid ColumnDefinitions="Auto,*">
+                    <Panel Width="10" Height="10" Margin="0,0,10,0">
+                        <Ellipse Fill="{DynamicResource CinderOkBrush}" IsVisible="{Binding Case.Verdict.Good, FallbackValue=False}" />
+                        <Ellipse Fill="{DynamicResource CinderDangerBrush}" IsVisible="{Binding !Case.Verdict.Good, FallbackValue=False}" />
+                    </Panel>
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding Case.Verdict.Headline}" FontSize="14" FontWeight="600" TextWrapping="Wrap" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding Case.Verdict.Details}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <SelectableTextBlock Text="{Binding}" TextWrapping="Wrap" Margin="20,2,0,2" Foreground="{DynamicResource CinderForegroundMutedBrush}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Nothing open yet, or a passphrase is needed. -->
+        <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="440"
+                    IsVisible="{Binding !HasCase}">
+            <StackPanel Spacing="10" IsVisible="{Binding !NeedsPassphrase}">
+                <TextBlock Text="Read a case someone sent you" FontSize="18" FontWeight="600" HorizontalAlignment="Center" />
+                <TextBlock TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource CinderForegroundMutedBrush}"
+                           Text="Open a .cinder case or an encrypted .cinderbundle, or drop one here. Cinder Reader checks the custody log and shows the findings. It never changes the file." />
+                <Button Classes="accent" Content="Open a case…" Click="OnOpenClick" HorizontalAlignment="Center" IsEnabled="{Binding !IsBusy}" />
+            </StackPanel>
+            <StackPanel Spacing="10" Width="360" IsVisible="{Binding NeedsPassphrase}">
+                <TextBlock Text="{Binding FileName, StringFormat='{}{0} is encrypted'}" FontSize="16" FontWeight="600" TextWrapping="Wrap" />
+                <TextBox Text="{Binding Passphrase}" PasswordChar="•" Watermark="Passphrase" AutomationProperties.Name="Passphrase" IsEnabled="{Binding !IsBusy}">
+                    <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding UnlockCommand}" /></TextBox.KeyBindings>
+                </TextBox>
+                <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource CinderForegroundMutedBrush}"
+                           Text="The case is unpacked to a temporary folder on this computer while it is open, and removed when you close it." />
+                <Button Classes="accent" Content="Open" Command="{Binding UnlockCommand}" IsEnabled="{Binding !IsBusy}" />
+            </StackPanel>
+        </StackPanel>
+
+        <TabControl Grid.Row="2" IsVisible="{Binding HasCase}" Padding="0">
+            <TabItem Header="Findings" FontSize="13">
+                <Panel>
+                    <DataGrid ItemsSource="{Binding Case.Findings}" IsReadOnly="True" AutoGenerateColumns="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="50" />
+                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="2*" />
+                            <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="2*" />
+                            <DataGridTextColumn Header="Evidence" Binding="{Binding Evidence}" Width="2*" />
+                            <DataGridTextColumn Header="Examiner" Binding="{Binding Examiner}" Width="110" />
+                            <DataGridTextColumn Header="Added (UTC)" Binding="{Binding Added}" Width="160" />
+                            <DataGridTextColumn Header="Custody log" Binding="{Binding Log}" Width="190" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Text="This case has no bookmarks." HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding !Case.Findings.Count, FallbackValue=False}" />
+                </Panel>
+            </TabItem>
+            <TabItem Header="Custody log" FontSize="13">
+                <DataGrid ItemsSource="{Binding Case.Log}" IsReadOnly="True" AutoGenerateColumns="False">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="56" />
+                        <DataGridTextColumn Header="Time (UTC)" Binding="{Binding ., Converter={x:Static svc:CustodyText.TimeConverter}}" Width="160" />
+                        <DataGridTextColumn Header="Examiner" Binding="{Binding Examiner}" Width="110" />
+                        <DataGridTextColumn Header="Action" Binding="{Binding Action, Converter={x:Static svc:CustodyText.ActionConverter}}" Width="140" />
+                        <DataGridTextColumn Header="Details" Binding="{Binding DetailsJson, Converter={x:Static svc:CustodyText.DetailsConverter}}" Width="*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>
