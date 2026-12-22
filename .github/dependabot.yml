@@ -33,9 +33,15 @@ updates:
           - "NSubstitute"
           - "Microsoft.NET.Test.Sdk"
           - "coverlet.*"
+    ignore:
+      # From version 8 on, FluentAssertions needs a paid licence for commercial use.
+      - dependency-name: "FluentAssertions"
+        versions: [">=8.0.0"]
     labels:
       - dependencies
 
+  # These pull requests change requirements.txt and pyproject.toml only. The .lock files, which CI
+  # installs, are made again by hand with the command at the top of each.
   - package-ecosystem: pip
     directory: "/parsers"
     schedule:
