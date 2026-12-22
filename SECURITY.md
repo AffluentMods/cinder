@@ -212,10 +212,15 @@ This deserves to be stated plainly, because the phrase "hash-chained custody log
 stronger reading than the implementation supports.
 
 `Cinder.Core.Custody.CustodyLog` chains each entry to its predecessor with
-`SHA-256(prev_hash ‖ sequence ‖ timestamp ‖ examiner ‖ action ‖ details)` and
-`VerifyAsync` recomputes the whole chain. That reliably detects **accidental** corruption and
-**naive** tampering: editing one row's text, deleting a row, reordering rows, or splicing a row
-in all break the chain and are reported.
+SHA-256 over the case id, the previous hash and every field of the entry, and `VerifyAsync`
+recomputes the whole chain. (Entries written before schema v5 leave the case id out. They still
+verify, and one of them after a newer entry is reported.) That reliably detects **accidental**
+corruption and **naive** tampering: editing one row's text, deleting a row from the middle,
+reordering rows, or splicing a row in all break the chain and are reported, and so is a log with
+no entries at all.
+
+It does **not** notice entries cut from the **end**: what is left is a shorter chain with nothing
+wrong in it.
 
 It does **not** resist a deliberate rewrite. The hash is unkeyed and every entry — including
 every stored hash — lives in the same SQLite file as the data it protects. Anyone who can write
@@ -232,15 +237,22 @@ media, under what access controls.
 `CustodySigner` signs the chain's tip — `(case_id, sequence, entry_hash, signed_utc)` — with an
 ECDSA P-256 key generated in the examiner's own profile
 (`<LocalAppData>/Cinder/examiner-signing-key.p8`, mode 0600 on Unix). The attestation, public
-key included, is stored in the case file (`custody_attestations`, schema v3) and can be
-exported as a self-contained JSON document. **Verification needs only the case file.**
+key included, is stored in the case file (`custody_attestations`) and can be exported as a
+self-contained JSON document. Signing is itself an entry in the log, and is noted on the signing
+computer (`signed-tips.jsonl`, beside the key).
 
 What that changes: a rewrite of the log after signing re-hashes the chain consistently, and
 `VerifyAsync` on the chain says "intact" — but the entry at the attested sequence no longer
 carries the attested hash, and re-signing needs the private key. So the guarantee becomes:
-**nobody who lacks the examiner's key can alter the log up to the attested point without it
-showing.** `CustodySignerTests` demonstrates exactly this: full rewrite, chain re-verifies,
-attestation fails.
+**nobody who lacks the examiner's key can alter the log up to the attested point and still show
+a valid attestation for it.** `CustodySignerTests` demonstrates exactly this: full rewrite, chain
+re-verifies, attestation fails.
+
+Someone with write access can still **remove** the attestation, along with every entry from the
+signed one on, and the file alone will not show it. Two places do: the computer that signed, from
+its own record, and any computer given the exported attestation (`--attestation` on the command
+line, "Compare with a signature…" in the app). Every check says how far the log is signed and that
+entries after that point are not covered.
 
 What it still does not do on its own: protect against the examiner themself, whose key it
 is. Two things close that, one in code and one in process:

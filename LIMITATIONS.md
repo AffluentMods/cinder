@@ -135,11 +135,18 @@ zero-filled in the stream and listed in the `.log.json` rather than as a separat
   produce a log that verifies clean. That makes it tamper-**evident** against modification of
   an existing log, not tamper-proof against a deliberate rewrite.
 - **Now:** the Custody tool signs the chain tip with an examiner key (`CustodySigner`,
-  ECDSA P-256) and stores the attestation in the case file; a rewrite after signing fails
-  attestation even though the chain re-verifies. With a Time-Stamp Authority configured the
-  attestation is also RFC 3161 countersigned, so the examiner cannot backdate it either. What
-  remains is a process step: export the attestation and publish it out of the examiner's
-  reach. Full reasoning in [SECURITY.md](SECURITY.md).
+  ECDSA P-256) and stores the attestation in the case file. A rewrite of the entries up to the
+  signed one no longer matches the attestation, even though the chain re-verifies. With a
+  Time-Stamp Authority configured the attestation is also RFC 3161 countersigned, so the
+  examiner cannot backdate it either.
+- **What the case file alone still cannot show:** entries cut from the end, or a signature
+  taken out together with everything after it. The computer that signed notices both, because it
+  keeps its own list of what it signed (`signed-tips.jsonl`, beside the key). Any other computer
+  notices only when given an attestation that was exported and kept elsewhere: "Compare with a
+  signature…" in the Custody tool, or `cinder custody verify --attestation <file>`. Entries made
+  after the last signature are vouched for by nothing.
+- **What remains is a process step:** sign at milestones, export the attestation and put it out of
+  the examiner's reach. Full reasoning in [SECURITY.md](SECURITY.md).
 
 ## <a id="review-gaps"></a> Known gaps left by the full review pass
 
