@@ -109,20 +109,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isInspectorOpen = true;
 
-    /// <summary>Active tab in the right dock when Hex is selected: "inspector" or "ai".</summary>
+    /// <summary>
+    /// "ai" shows the assistant beside every tool. "inspector" shows the Hex Inspector, which
+    /// only the Hex Viewer has, so the dock is closed everywhere else.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsHexInspectorTab))]
     [NotifyPropertyChangedFor(nameof(IsAiDockTab))]
     [NotifyPropertyChangedFor(nameof(ShowHexInspectorInDock))]
     [NotifyPropertyChangedFor(nameof(ShowAiInDock))]
-    private string _rightDockTab = "ai";
+    [NotifyPropertyChangedFor(nameof(ShowInspector))]
+    private string _rightDockTab = "inspector";
 
-    public bool ShowInspector => IsInspectorOpen;
+    public bool ShowInspector => IsInspectorOpen && (ShowHexInspectorInDock || ShowAiInDock);
 
     public bool IsHexInspectorTab => RightDockTab == "inspector";
     public bool IsAiDockTab => RightDockTab != "inspector";
     public bool ShowHexInspectorInDock => Workspace.IsHexSelected && IsHexInspectorTab;
-    public bool ShowAiInDock => !ShowHexInspectorInDock;
+    public bool ShowAiInDock => IsAiDockTab;
 
     partial void OnIsInspectorOpenChanged(bool value) => OnPropertyChanged(nameof(ShowInspector));
 
@@ -130,7 +134,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private void ToggleRail() => IsRailOpen = !IsRailOpen;
 
     [RelayCommand]
-    private void ToggleInspector() => IsInspectorOpen = !IsInspectorOpen;
+    private void ToggleInspector()
+    {
+        if (ShowInspector)
+        {
+            IsInspectorOpen = false;
+            return;
+        }
+        if (!Workspace.IsHexSelected)
+        {
+            RightDockTab = "ai";
+        }
+        IsInspectorOpen = true;
+    }
 
     [RelayCommand]
     private void ShowInspectorTab()
@@ -151,7 +167,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         if (IsInspectorOpen && ShowAiInDock)
         {
-            IsInspectorOpen = false;
+            // Back to the inspector in the Hex Viewer, closed anywhere else.
+            RightDockTab = "inspector";
             return;
         }
         RightDockTab = "ai";
@@ -197,7 +214,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         };
         Reports = new ReportsToolViewModel(() => ActiveCaseName ?? "Untitled case");
 
-        ToolRegistry = new Cinder.AI.CinderToolRegistry(TelemetryBus, (req, ct) => Ai.RequestApprovalAsync(req, ct));
+        ToolRegistry = new Cinder.AI.CinderToolRegistry(TelemetryBus, (req, ct) => Ai.RequestApprovalAsync(req, ct),
+            WorkspaceAiBridge.AuditAsync, () => ActiveCaseContext.Current);
         AiBridge = new WorkspaceAiBridge(this, TelemetryBus);
         AiBridge.RegisterAll(ToolRegistry);
         AiBridge.AttachShellTelemetry();
@@ -211,7 +229,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         SettingsStore.SettingsSaved += s => _ = McpHost.ApplySettingsAsync(s);
         try
         {
-            var initialSettings = new SettingsStore().Load();
+            var initialSettings = SettingsStore.OpenDefault().Load();
             if (initialSettings.McpEnabled)
             {
                 _ = McpHost.ApplySettingsAsync(initialSettings);

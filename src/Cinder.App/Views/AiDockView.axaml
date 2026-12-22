@@ -25,19 +25,20 @@
                     </Button>
 
                     <Border Grid.Column="1" Classes="badge" Margin="4,0"
-                            ToolTip.Tip="Local models keep data on this PC. Cloud models send prompts and tool outputs to the configured provider.">
+                            ToolTip.Tip="Local: the model runs on this computer and nothing leaves it. Remote: what you type goes to the address in Settings, and workspace data only if you allow it below.">
                         <TextBlock Text="{Binding PrivacyBadge}" />
                     </Border>
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
                         <Button Classes="ghost" Height="24" Padding="6,0" FontSize="11.5"
                                 Command="{Binding ToggleTraceCommand}"
-                                ToolTip.Tip="Show or hide the live debug trace sent to the AI">
+                                ToolTip.Tip="Show or hide the recent actions the assistant is told about">
                             <TextBlock Text="Trace" />
                         </Button>
                         <Button Classes="ghost icon" Width="24" Height="24"
                                 Command="{Binding ClearCommand}"
-                                ToolTip.Tip="Clear conversation">
+                                AutomationProperties.Name="Clear conversation"
+                                ToolTip.Tip="Clear this case's conversation">
                             <c:CinderIcon Data="{x:Static c:Icons.Trash}" Width="13" Height="13" />
                         </Button>
                     </StackPanel>
@@ -63,6 +64,20 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+
+                <TextBlock Text="{Binding McpError}" FontSize="11.5" TextWrapping="Wrap"
+                           Foreground="{DynamicResource CinderDangerBrush}"
+                           IsVisible="{Binding McpError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+                <!-- Standing permissions to read, each with its own way back -->
+                <WrapPanel IsVisible="{Binding HasReadGrants}">
+                    <Button Classes="ghost" Height="22" Padding="7,0" FontSize="11.5" Margin="0,0,6,0"
+                            Content="Assistant reads without asking: stop" IsVisible="{Binding AiMayRead}"
+                            Command="{Binding StopReadsCommand}" CommandParameter="AI" />
+                    <Button Classes="ghost" Height="22" Padding="7,0" FontSize="11.5"
+                            Content="Outside programs read without asking: stop" IsVisible="{Binding McpMayRead}"
+                            Command="{Binding StopReadsCommand}" CommandParameter="MCP" />
+                </WrapPanel>
             </StackPanel>
         </Border>
 
@@ -73,7 +88,7 @@
                 IsVisible="{Binding IsTraceVisible}">
             <DockPanel>
                 <Border DockPanel.Dock="Top" Padding="10,5" Background="{DynamicResource CinderSurface1Brush}">
-                    <TextBlock Text="LIVE DEBUG TRACE" Classes="section" />
+                    <TextBlock Text="RECENT ACTIONS" Classes="section" />
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,6">
                     <ItemsControl ItemsSource="{Binding TraceLines}">
@@ -107,16 +122,21 @@
                                         <TextBlock Grid.Column="1" Text="{Binding ToolName}" Classes="mono" FontSize="12" FontWeight="600"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </Grid>
-                                    <TextBlock Text="{Binding HumanSummary}" FontSize="12.5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding AskedBy}" Classes="muted" FontSize="11.5" TextWrapping="Wrap" />
+                                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                        <SelectableTextBlock Text="{Binding HumanSummary}" FontSize="12.5" TextWrapping="Wrap" />
+                                    </ScrollViewer>
                                     <Border Background="{DynamicResource CinderSurface0Brush}" CornerRadius="4" Padding="6,4">
-                                        <TextBlock Text="{Binding ArgumentsJson}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" MaxHeight="64" />
+                                        <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                                            <SelectableTextBlock Text="{Binding ArgumentsJson}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" />
+                                        </ScrollViewer>
                                     </Border>
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <Button Classes="accent" Height="26" Padding="10,0" Content="Approve" Command="{Binding ApproveCommand}" />
                                         <Button Classes="tb" Height="26" Padding="8,0" Content="Allow reads"
                                                 IsVisible="{Binding IsReadOnly}"
                                                 Command="{Binding ApproveReadOnlySessionCommand}"
-                                                ToolTip.Tip="Approve this and auto-allow read-only inspections for this session" />
+                                                ToolTip.Tip="Approve this, and let the same source read this case without asking until you stop it or close the case" />
                                         <Button Classes="ghost" Height="26" Padding="8,0" Content="Reject" Command="{Binding RejectCommand}" />
                                     </StackPanel>
                                 </StackPanel>
@@ -125,12 +145,18 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
+                <CheckBox IsVisible="{Binding IsRemote}" IsChecked="{Binding AllowRemoteWorkspace}" IsEnabled="{Binding !IsStreaming}"
+                          ToolTip.Tip="Off: only what you type is sent. On: the open tool, selected row, recent actions and anything it reads with your approval are sent too. Recorded in the custody log.">
+                    <TextBlock Text="{Binding RemoteShareLabel}" FontSize="12" TextWrapping="Wrap" />
+                </CheckBox>
+
                 <Grid ColumnDefinitions="*,Auto">
                     <Border Grid.Column="0" Classes="field" Height="34" Padding="9,0,6,0"
                             BorderBrush="{DynamicResource CinderBorderStrongBrush}" BorderThickness="1">
                         <TextBox Classes="bare" FontSize="12.5" Text="{Binding Input, Mode=TwoWay}"
                                  AcceptsReturn="False"
-                                 Watermark="Ask AI or request an action…">
+                                 Watermark="Ask, or request an action…"
+                                 AutomationProperties.Name="Question for the assistant">
                             <TextBox.KeyBindings>
                                 <KeyBinding Gesture="Return" Command="{Binding SendCommand}" />
                             </TextBox.KeyBindings>
@@ -146,7 +172,7 @@
 
                 <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding StatusLine, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <TextBlock Grid.Column="0" Text="{Binding StatusLine}" Classes="muted" FontSize="11.5"
-                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusLine}" />
+                               TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusLine}" />
                 </Grid>
             </StackPanel>
         </Border>
@@ -187,7 +213,9 @@
                                                             <TextBlock Text="ARGS" Classes="section" />
                                                             <SelectableTextBlock Text="{Binding ArgumentsJson}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" />
                                                             <TextBlock Text="OUTPUT" Classes="section" Margin="0,4,0,0" />
-                                                            <SelectableTextBlock Text="{Binding OutputPreview}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" MaxHeight="160" />
+                                                            <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                                                <SelectableTextBlock Text="{Binding OutputPreview}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" />
+                                                            </ScrollViewer>
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Border>
@@ -197,6 +225,17 @@
 
                                     <SelectableTextBlock Text="{Binding Content}" TextWrapping="Wrap" FontSize="12.5" LineHeight="18.5"
                                                          IsVisible="{Binding Content, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                                    <TextBlock Text="{Binding Notice}" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource CinderWarnBrush}" IsVisible="{Binding HasNotice}" />
+
+                                    <StackPanel Spacing="4" IsVisible="{Binding HasSentContext}">
+                                        <Button Classes="ghost" Height="22" Padding="4,0" FontSize="11.5" HorizontalAlignment="Left"
+                                                Content="Show what was sent with this" Command="{Binding ToggleContextCommand}" />
+                                        <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsContextShown}">
+                                            <SelectableTextBlock Text="{Binding SentContext}" Classes="mono muted" FontSize="11" TextWrapping="Wrap" />
+                                        </ScrollViewer>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
@@ -210,11 +249,11 @@
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <c:CinderIcon Data="{x:Static c:Icons.Spark}" Width="18" Height="18"
                                       Foreground="{DynamicResource CinderAccentBrush}" />
-                        <TextBlock Text="Cinder AI Assistant" FontSize="14" FontWeight="600" VerticalAlignment="Center" />
+                        <TextBlock Text="Assistant" FontSize="14" FontWeight="600" VerticalAlignment="Center" />
                     </StackPanel>
 
                     <TextBlock Classes="muted" FontSize="12.5" LineHeight="18" TextWrapping="Wrap"
-                               Text="Ask about the tool in front of you, filter rows, inspect hex offsets, or bookmark findings. Every action shows an approval card before running." />
+                               Text="Ask about the tool in front of you, filter rows, inspect hex offsets, or bookmark findings. It asks before it reads or changes anything, and every call goes in the custody log. A language model can be confidently wrong: check what it says against the evidence." />
 
                     <Border Padding="10,9" CornerRadius="6"
                             Background="{DynamicResource CinderSurface2Brush}"

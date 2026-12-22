@@ -12,7 +12,10 @@ public sealed class McpHostService : IAsyncDisposable
 {
     private readonly McpServer _mcp;
     private readonly WorkspaceTelemetryBus _telemetry;
-    private McpLocalHttpServer? _http;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly string? _sessionPath;
+    private volatile McpLocalHttpServer? _http;
+    private volatile bool _disposed;
 
     public bool IsRunning => _http?.IsRunning == true;
     public int Port => _http?.Port ?? 47821;
@@ -21,70 +24,96 @@ public sealed class McpHostService : IAsyncDisposable
 
     public event Action? StateChanged;
 
-    public McpHostService(CinderToolRegistry registry, WorkspaceTelemetryBus telemetry)
+    public McpHostService(CinderToolRegistry registry, WorkspaceTelemetryBus telemetry, string? sessionPath = null)
     {
+        _sessionPath = sessionPath;
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _mcp = new McpServer(registry, telemetry);
     }
 
+    /// <summary>
+    /// Brings the server in line with the settings. Calls are taken one at a time: two saves in
+    /// quick succession used to be able to start two servers and lose track of one.
+    /// </summary>
     public async Task ApplySettingsAsync(CinderSettings settings)
     {
-        if (!settings.McpEnabled)
-        {
-            await StopAsync().ConfigureAwait(false);
-            return;
-        }
-
-        var port = Math.Clamp(settings.McpPort, 1024, 65535);
-        if (_http is not null && _http.IsRunning && _http.Port == port)
-        {
-            return;
-        }
-
-        await StopAsync().ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(settings);
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var server = new McpLocalHttpServer(_mcp, port);
-            server.Start();
-            _http = server;
-            LastError = null;
+            var port = Math.Clamp(settings.McpPort, 1024, 65535);
+            if (_disposed || (settings.McpEnabled && _http is { IsRunning: true } running && running.Port == port))
+            {
+                return;
+            }
+            await StopCoreAsync().ConfigureAwait(false);
+            if (settings.McpEnabled)
+            {
+                Start(port);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+        StateChanged?.Invoke();
+    }
 
+    private void Start(int port)
+    {
+        var server = new McpLocalHttpServer(_mcp, port);
+        try
+        {
+            server.Start();
             McpSessionInfo.Write(new McpSessionInfo(
                 server.Port,
                 server.EndpointUrl,
                 server.BearerToken,
                 Environment.ProcessId,
-                DateTimeOffset.UtcNow));
-
+                DateTimeOffset.UtcNow), _sessionPath);
+            _http = server;
             _telemetry.Record("APP", "mcp.start", $"MCP server listening on {server.EndpointUrl}");
         }
         catch (Exception ex)
         {
+            // Without the session file nothing can connect, so a server that could not write it
+            // is not left running unseen.
+            _ = server.DisposeAsync().AsTask();
             LastError = $"MCP server could not start on 127.0.0.1:{port}: {ex.Message}";
             Serilog.Log.Warning(ex, "MCP local HTTP server failed to start on port {Port}", port);
             _telemetry.Record("APP", "mcp.error", LastError);
         }
-        finally
+    }
+
+    private async Task StopCoreAsync()
+    {
+        LastError = null;
+        if (_http is { } server)
         {
-            StateChanged?.Invoke();
+            _http = null;
+            McpSessionInfo.TryDelete(server.BearerToken, _sessionPath);
+            await server.DisposeAsync().ConfigureAwait(false);
+            _telemetry.Record("APP", "mcp.stop", "MCP server stopped");
         }
     }
 
     public async Task StopAsync()
     {
-        if (_http is not null)
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _http.DisposeAsync().ConfigureAwait(false);
-            _http = null;
-            McpSessionInfo.TryDelete();
-            _telemetry.Record("APP", "mcp.stop", "MCP server stopped");
+            await StopCoreAsync().ConfigureAwait(false);
         }
-        LastError = null;
+        finally
+        {
+            _gate.Release();
+        }
         StateChanged?.Invoke();
     }
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         await StopAsync().ConfigureAwait(false);
     }
 

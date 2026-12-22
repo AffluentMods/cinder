@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cinder.Core.IO;
 using Cinder.App.Services;
 using Cinder.App.ViewModels;
 using FluentAssertions;
@@ -40,7 +41,7 @@ public class SettingsStoreTests : IDisposable
         HashSetDatabase = "/evidence/nsrl.db",
         TimestampAuthorityUrl = "https://tsa.example/tsr",
         EnabledPlugins = ["plugin.one", "plugin.two"],
-        AiProvider = new Dictionary<string, string> { ["id"] = "openai", ["apiKey"] = "sk-secret-value", ["temperature"] = "0.2" },
+        AiProvider = new Dictionary<string, string> { ["id"] = "openai", ["apiKey:openai"] = "sk-secret-value", ["temperature"] = "0.2" },
         CloudClientIds = new Dictionary<string, string> { ["dropbox"] = "dbx", ["box"] = "someone-elses-key" },
     };
 
@@ -168,7 +169,7 @@ public class SettingsStoreTests : IDisposable
     [InlineData("api_key")]
     [InlineData("ApiKey")]
     [InlineData("apiKey")]
-    public void The_api_key_loads_under_one_name_whichever_spelling_the_file_used(string spelling)
+    public void A_key_from_an_earlier_build_goes_to_the_provider_it_was_saved_with(string spelling)
     {
         File.WriteAllText(_path, JsonSerializer.Serialize(new
         {
@@ -178,13 +179,64 @@ public class SettingsStoreTests : IDisposable
         var store = new SettingsStore(_path);
 
         var loaded = store.Load();
-        loaded.AiProvider.Should().Contain(SettingsStore.ApiKeyName, "plain-legacy-key");
-        loaded.AiProvider.Keys.Should().BeEquivalentTo("id", SettingsStore.ApiKeyName);
+        SettingsStore.GetApiKey(loaded, "openai").Should().Be("plain-legacy-key");
+        SettingsStore.GetApiKey(loaded, "anthropic").Should().BeNull();
+        loaded.AiProvider.Keys.Should().BeEquivalentTo("id", "apiKey:openai");
 
         store.Save(loaded);
-        var onDisk = File.ReadAllText(_path);
-        onDisk.Should().NotContain("plain-legacy-key").And.NotContain("api_key").And.NotContain("\"ApiKey\"");
-        store.Load().AiProvider[SettingsStore.ApiKeyName].Should().Be("plain-legacy-key");
+        File.ReadAllText(_path).Should().NotContain("plain-legacy-key").And.NotContain("api_key").And.NotContain("\"ApiKey\"");
+        SettingsStore.GetApiKey(store.Load(), "openai").Should().Be("plain-legacy-key");
+    }
+
+    [Fact]
+    public void A_key_this_account_cannot_read_is_not_used_and_not_lost()
+    {
+        const string Foreign = SettingsStore.EncryptedPrefix + "bm90IGVuY3J5cHRlZCBieSB0aGlzIGFjY291bnQ=";
+        File.WriteAllText(_path, JsonSerializer.Serialize(new
+        {
+            AiProvider = new Dictionary<string, string> { ["id"] = "openai", ["apiKey"] = Foreign },
+        }));
+        var store = new SettingsStore(_path);
+
+        SettingsStore.GetApiKey(store.Load(), "openai").Should().BeNull();
+        SettingsStore.HasUnreadableApiKey(store.Load(), "openai").Should().BeTrue();
+
+        var dialog = new SettingsFormViewModel(store) { Theme = "Light" };
+        dialog.AiKeyNotice.Should().Contain("cannot be read");
+        dialog.AiApiKey.Should().BeNull();
+        dialog.SaveCommand.Execute(null);
+        File.ReadAllText(_path).Should().Contain("bm90IGVuY3J5cHRlZCBieSB0aGlzIGFjY291bnQ=", "the right account may still open this file");
+
+        dialog.AiApiKey = "sk-new";
+        dialog.SaveCommand.Execute(null);
+        SettingsStore.GetApiKey(store.Load(), "openai").Should().Be("sk-new");
+    }
+
+    [Fact]
+    public void Null_where_a_list_belongs_reads_as_empty()
+    {
+        File.WriteAllText(_path, """{"Theme":null,"AiProvider":null,"CloudClientIds":{"dropbox":null},"EnabledPlugins":null}""");
+
+        new SettingsStore(_path).Load().Should().BeEquivalentTo(new CinderSettings());
+        var open = () => new SettingsFormViewModel(new SettingsStore(_path));
+        open.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Choosing_another_provider_never_carries_a_key_over()
+    {
+        var store = new SettingsStore(_path);
+        var dialog = new SettingsFormViewModel(store) { AiProviderId = "openai", AiApiKey = "sk-openai" };
+
+        dialog.AiProviderId = "anthropic";
+        dialog.AiApiKey.Should().BeNull();
+        dialog.AiApiKey = "sk-ant";
+        dialog.AiProviderId = "openai";
+        dialog.AiApiKey.Should().Be("sk-openai");
+        dialog.SaveCommand.Execute(null);
+
+        SettingsStore.GetApiKey(store.Load(), "openai").Should().Be("sk-openai");
+        SettingsStore.GetApiKey(store.Load(), "anthropic").Should().Be("sk-ant");
     }
 
     // ------------------------------------------------------------------ settings dialog
@@ -209,7 +261,7 @@ public class SettingsStoreTests : IDisposable
             AiProvider = new Dictionary<string, string>
             {
                 ["id"] = "openai",
-                ["apiKey"] = "sk-secret-value",
+                ["apiKey:openai"] = "sk-secret-value",
                 ["temperature"] = "0.2",
                 ["model"] = "gpt-4o-mini",
             },
@@ -227,7 +279,7 @@ public class SettingsStoreTests : IDisposable
         dialog.SaveCommand.Execute(null);
 
         dialog.SaveError.Should().BeNull();
-        store.Load().AiProvider.Should().Contain("apiKey", "sk-new").And.NotContainKey("api_key");
+        SettingsStore.GetApiKey(store.Load(), "openai").Should().Be("sk-new");
     }
 
     [Fact]

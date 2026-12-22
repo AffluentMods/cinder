@@ -58,13 +58,13 @@ public sealed class CustodyTextTests
 public sealed class SettingsPageTests : IDisposable
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), "cinder-settings-" + Guid.NewGuid().ToString("N") + ".json");
-    private readonly Func<SettingsStore> _previous = SettingsTool.StoreFactory;
+    private readonly Func<SettingsStore> _previous = SettingsStore.OpenDefault;
 
-    public SettingsPageTests() => SettingsTool.StoreFactory = () => new SettingsStore(_path);
+    public SettingsPageTests() => SettingsStore.OpenDefault = () => new SettingsStore(_path);
 
     public void Dispose()
     {
-        SettingsTool.StoreFactory = _previous;
+        SettingsStore.OpenDefault = _previous;
         File.Delete(_path);
     }
 

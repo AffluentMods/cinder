@@ -196,7 +196,7 @@ public static class CommandRegistration
                     // Remember the choice, or the next launch quietly undoes it.
                     try
                     {
-                        var store = new SettingsStore();
+                        var store = SettingsStore.OpenDefault();
                         if (!store.TryLoad(out var settings, out var error))
                         {
                             throw new SettingsUnreadableException(store.Path, error ?? "unknown error");
@@ -364,6 +364,8 @@ public static class CommandRegistration
         Action("view.rail", "Toggle sidebar", "View", "Ctrl B", () => mainVm.ToggleRailCommand.Execute(null));
         Action("view.inspector", "Toggle inspector", "View", "Ctrl Shift B", () => mainVm.ToggleInspectorCommand.Execute(null),
             "The byte inspector beside the hex viewer.");
+        Action("view.assistant", "Show or hide the assistant", "View", null, () => mainVm.ShowAiDockCommand.Execute(null),
+            "Ask a language model you provide about the tool in front of you.");
         Action("hex.findinline", "Find in hex viewer", "Hex", "Ctrl F", () => mainVm.FocusFindCommand.Execute(null));
         Action("hex.findnext", "Find next", "Hex", "F3", () => mainVm.Hex.FindNextCommand.Execute(null));
         Action("hex.findprev", "Find previous", "Hex", "Shift F3", () => mainVm.Hex.FindPreviousCommand.Execute(null));

@@ -19,9 +19,9 @@ public static class AiProviderPresets
         new("disabled", "Disabled", "", "", RequiresApiKey: false, IsLocalByDefault: true),
         new("ollama", "Ollama (Local)", "http://localhost:11434", "llama3.1", RequiresApiKey: false, IsLocalByDefault: true),
         new("lm-studio", "LM Studio (Local)", "http://localhost:1234/v1", "local-model", RequiresApiKey: false, IsLocalByDefault: true),
-        new("anthropic", "Anthropic (Claude)", "https://api.anthropic.com/v1", "claude-sonnet-4-20250514", RequiresApiKey: true, IsLocalByDefault: false),
-        new("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o", RequiresApiKey: true, IsLocalByDefault: false),
-        new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4", RequiresApiKey: true, IsLocalByDefault: false),
+        new("anthropic", "Anthropic (Claude)", "https://api.anthropic.com/v1", AnthropicProvider.DefaultModel, RequiresApiKey: true, IsLocalByDefault: false),
+        new("openai", "OpenAI", "https://api.openai.com/v1", "gpt-6.2-sol", RequiresApiKey: true, IsLocalByDefault: false),
+        new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "anthropic/claude-opus-5.5", RequiresApiKey: true, IsLocalByDefault: false),
         new("mistral", "Mistral", "https://api.mistral.ai/v1", "mistral-large-latest", RequiresApiKey: true, IsLocalByDefault: false),
         new("openai-compatible", "OpenAI-compatible", "http://localhost:8000/v1", "default", RequiresApiKey: false, IsLocalByDefault: true),
     ];
@@ -38,6 +38,15 @@ public static class AiProviderPresets
         return Uri.TryCreate(endpoint.Trim(), UriKind.Absolute, out var uri) && uri.IsLoopback;
     }
 
+    /// <summary>
+    /// What to warn about before sending evidence to this address, or null. Plain http to another
+    /// machine puts the prompt, the evidence in it and the API key on the network unencrypted.
+    /// </summary>
+    public static string? EndpointWarning(string? endpoint) =>
+        Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var uri) && !uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp
+            ? $"http:// to {uri.Host} is not encrypted. Prompts, evidence and the API key can be read on the way there. Use https:// if the server supports it."
+            : null;
+
     public static IAiProvider CreateProvider(
         HttpClient http,
         string providerId,
@@ -50,6 +59,6 @@ public static class AiProviderPresets
             "ollama" => new OllamaProvider(http, model, endpoint),
             "lm-studio" => new LmStudioProvider(http, model, endpoint),
             "anthropic" => new AnthropicProvider(http, model, apiKeyAccessor, endpoint),
-            _ => new OpenAiCompatibleProvider(http, providerId, $"{Find(providerId).Label} · {model}", endpoint, model, apiKeyAccessor),
+            _ => new OpenAiCompatibleProvider(http, providerId, $"{Find(providerId).Label}: {model}", endpoint, model, apiKeyAccessor),
         };
 }

@@ -32,6 +32,16 @@ namespace Cinder.App.Services;
 /// </summary>
 public static class DevScreenshot
 {
+    /// <summary>Points every reader of the settings at a file of the harness's own.</summary>
+    public static void UseThrowawaySettings(string[] args)
+    {
+        if (Arg(args, "--shot") is not null)
+        {
+            var path = Path.Combine(Path.GetTempPath(), "cinder-shot-settings.json");
+            SettingsStore.OpenDefault = () => new SettingsStore(path);
+        }
+    }
+
     public static bool TryAttach(string[] args, Window window, MainWindowViewModel vm)
     {
         var shot = Arg(args, "--shot");
@@ -43,11 +53,6 @@ public static class DevScreenshot
         {
             mw.PersistLayout = false;
         }
-        // The Settings page gets a throwaway file: a render must never read or write the
-        // examiner's real settings.
-        var shotSettings = Path.Combine(Path.GetTempPath(), "cinder-shot-settings.json");
-        Cinder.App.ViewModels.Tools.SettingsTool.StoreFactory = () => new SettingsStore(shotSettings);
-
         if (Arg(args, "--size") is { } size && size.Split('x') is [var w, var h]
             && double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var ww)
             && double.TryParse(h, NumberStyles.Float, CultureInfo.InvariantCulture, out var hh))

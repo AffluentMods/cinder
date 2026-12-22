@@ -14,4 +14,7 @@
     <ProjectReference Include="..\Cinder.Workflow\Cinder.Workflow.csproj" />
     <ProjectReference Include="..\Cinder.AI\Cinder.AI.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cinder.Libs.Tests" />
+  </ItemGroup>
 </Project>

@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private double _railWidth = DefaultRailWidth;
     private double _inspectorWidth = DefaultInspectorWidth;
     private MainWindowViewModel? _vm;
+    private bool _mcpStopped;
     private readonly Services.WindowLayoutStore _layoutStore = new();
 
     /// <summary>Set by the screenshot harness so a dev run never overwrites the examiner's layout.</summary>
@@ -38,13 +39,31 @@ public partial class MainWindow : Window
         };
 
         Opened += (_, _) => RestoreLayout();
-        Closing += (_, _) =>
+        Closing += async (_, e) =>
         {
-            SaveLayout();
-            if (_vm is not null)
+            if (_mcpStopped || _vm is null)
             {
-                _ = _vm.McpHost.DisposeAsync();
+                return;
             }
+            SaveLayout();
+            _mcpStopped = true;
+            if (!_vm.McpHost.IsRunning)
+            {
+                return;
+            }
+            // The process ends as soon as the window has closed, which used to leave the session
+            // file with its access token behind. Hold the window until the server has stopped.
+            e.Cancel = true;
+            Hide();
+            try
+            {
+                await _vm.McpHost.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "The MCP server did not stop cleanly");
+            }
+            Close();
         };
 
         // Leave room for the OS caption buttons drawn over the extended title area.

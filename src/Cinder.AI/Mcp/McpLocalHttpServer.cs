@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Cinder.Core.IO;
 
 namespace Cinder.AI.Mcp;
 
@@ -15,12 +16,22 @@ namespace Cinder.AI.Mcp;
 /// - Requires <c>Authorization: Bearer &lt;token&gt;</c> checked in constant time.
 /// - Rejects any non-loopback <c>Origin</c> header to block browser CSRF / DNS rebinding.
 /// - Enforces a 16 KiB header cap and 256 KiB request body limit.
+/// - Gives a connection 30 seconds to send its request, and serves a bounded number at once.
+/// A client that hangs up while its call is waiting or running has that call cancelled, so an
+/// approval card never outlives the program that asked.
 /// </summary>
 public sealed class McpLocalHttpServer : IAsyncDisposable
 {
     public const int MaxHeaderBytes = 16 * 1024;
     public const int MaxRequestBodyBytes = 256 * 1024;
 
+    private const int MaxConnections = 32;
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a connection has to send its whole request. A setting for tests.</summary>
+    internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    private readonly SemaphoreSlim _slots = new(MaxConnections, MaxConnections);
     private readonly McpServer _server;
     private readonly TcpListener _listener;
     private readonly byte[] _tokenBytes;
@@ -112,6 +123,10 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
             {
                 break;
             }
+            catch (SocketException) when (_running)
+            {
+                continue;   // one client gave up while being accepted; the others still count on us
+            }
             catch (SocketException)
             {
                 break;
@@ -121,7 +136,22 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
                 break;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+            if (!_slots.Wait(0, CancellationToken.None))
+            {
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await HandleClientAsync(client, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _slots.Release();
+                }
+            }, CancellationToken.None);
         }
     }
 
@@ -129,13 +159,26 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
     {
         using (client)
         {
-            client.ReceiveTimeout = 30_000;
-            client.SendTimeout = 30_000;
             await using var stream = client.GetStream();
 
             try
             {
-                var req = await ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
+                // The socket's own timeouts do not apply to asynchronous reads, so without this
+                // a connection that never sends anything is held open for good.
+                ParsedHttpRequest? req;
+                using (var reading = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    reading.CancelAfter(RequestTimeout);
+                    try
+                    {
+                        req = await ReadHttpRequestAsync(stream, reading.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        await WriteResponseAsync(stream, 408, "Request Timeout", "text/plain; charset=utf-8", "The request did not arrive in time.", ct).ConfigureAwait(false);
+                        return;
+                    }
+                }
                 if (req is null)
                 {
                     await WriteResponseAsync(stream, 400, "Bad Request", "text/plain; charset=utf-8", "Bad request.", ct).ConfigureAwait(false);
@@ -176,7 +219,18 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
                     return;
                 }
 
-                var reply = await _server.HandleMessageAsync(req.Body, ct).ConfigureAwait(false);
+                using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var hangUp = CancelWhenClosedAsync(stream, request);
+                string? reply;
+                try
+                {
+                    reply = await _server.HandleMessageAsync(req.Body, request.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await request.CancelAsync().ConfigureAwait(false);
+                    await hangUp.ConfigureAwait(false);
+                }
                 if (reply is null)
                 {
                     await WriteResponseAsync(stream, 202, "Accepted", "text/plain; charset=utf-8", "", ct).ConfigureAwait(false);
@@ -193,6 +247,30 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
                 }
                 catch { /* client disconnected */ }
             }
+        }
+    }
+
+    /// <summary>
+    /// Cancels <paramref name="request"/> when the client closes the connection. The request has
+    /// been read in full, so the only thing left to arrive is the end of the stream.
+    /// </summary>
+    private static async Task CancelWhenClosedAsync(NetworkStream stream, CancellationTokenSource request)
+    {
+        var one = new byte[1];
+        try
+        {
+            while (await stream.ReadAsync(one, request.Token).ConfigureAwait(false) > 0)
+            {
+            }
+            await request.CancelAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Answered first.
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            await request.CancelAsync().ConfigureAwait(false);
         }
     }
 
@@ -326,6 +404,9 @@ public sealed class McpLocalHttpServer : IAsyncDisposable
                    extraHeaders +
                    "\r\n";
         var headBytes = Encoding.ASCII.GetBytes(head);
+        using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        sending.CancelAfter(SendTimeout);
+        ct = sending.Token;
         await stream.WriteAsync(headBytes, ct).ConfigureAwait(false);
         if (bodyBytes.Length > 0)
         {
@@ -363,17 +444,9 @@ public sealed record McpSessionInfo(int Port, string EndpointUrl, string Token, 
     public static void Write(McpSessionInfo info, string? path = null)
     {
         var target = path ?? DefaultSessionPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var text = JsonSerializer.Serialize(info, Json);
-        File.WriteAllText(target, text, Encoding.UTF8);
-        if (!OperatingSystem.IsWindows())
-        {
-            try
-            {
-                File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-            catch { /* best effort on non-POSIX filesystems */ }
-        }
+        // It holds the bearer token, so it must never exist with wider permissions, not even
+        // for the moment between creating the file and narrowing them.
+        AtomicFile.WriteAllText(target, JsonSerializer.Serialize(info, Json), ownerOnly: true);
     }
 
     public static McpSessionInfo? TryRead(string? path = null)
@@ -393,12 +466,16 @@ public sealed record McpSessionInfo(int Port, string EndpointUrl, string Token, 
         }
     }
 
-    public static void TryDelete(string? path = null)
+    /// <summary>
+    /// Removes the session file if it is still the one with <paramref name="token"/>. A second
+    /// Cinder window may have written its own since, and that one is still running.
+    /// </summary>
+    public static void TryDelete(string token, string? path = null)
     {
         var target = path ?? DefaultSessionPath();
         try
         {
-            if (File.Exists(target))
+            if (TryRead(target)?.Token == token)
             {
                 File.Delete(target);
             }

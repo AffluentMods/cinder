@@ -386,16 +386,6 @@ public sealed partial class VirusTotalTool : ToolViewModel
     public override string Kind => "virustotal";
 }
 
-public sealed partial class AiCopilotTool : ToolViewModel
-{
-    public override string Id => "ai";
-    public override string Title => "AI Copilot";
-    public override string Icon => "✨";
-    public override string Subtitle => "Chat with a language model you provide: Ollama, LM Studio or any OpenAI-compatible server.";
-    public override string Phase => "9";
-    public override string Kind => "ai";
-}
-
 // =================================================================================
 // ACQUIRE
 // =================================================================================

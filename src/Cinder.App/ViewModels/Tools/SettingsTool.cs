@@ -10,18 +10,12 @@ namespace Cinder.App.ViewModels.Tools;
 
 public sealed partial class SettingsTool
 {
-    /// <summary>
-    /// Where the settings page reads and writes. The screenshot harness points this at a
-    /// throwaway file so a render never touches the examiner's own settings.
-    /// </summary>
-    public static Func<SettingsStore> StoreFactory { get; set; } = () => new SettingsStore();
-
     private SettingsFormViewModel? _form;
 
     /// <summary>Created on first use, so the file is not read until the page is opened.</summary>
     public SettingsFormViewModel Form
     {
-        get => _form ??= new SettingsFormViewModel(StoreFactory());
+        get => _form ??= new SettingsFormViewModel(SettingsStore.OpenDefault());
         private set => SetProperty(ref _form, value);
     }
     [ObservableProperty] private string? _statusLine;
@@ -38,7 +32,7 @@ public sealed partial class SettingsTool
     [RelayCommand]
     private void Reload()
     {
-        Form = new SettingsFormViewModel(StoreFactory());
+        Form = new SettingsFormViewModel(SettingsStore.OpenDefault());
         StatusLine = Form.HasSaveError ? null : "Changes discarded. The fields show what is saved.";
     }
 }

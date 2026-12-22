@@ -3,9 +3,8 @@ using Cinder.Artifacts;
 namespace Cinder.AI;
 
 /// <summary>
-/// Local statistical anomaly detection — runs without any LLM. Flags timeline events that fall
+/// Local statistical anomaly detection: no model involved. Flags timeline events that fall
 /// far outside the per-user activity profile (off-hours sessions, sudden bursts, rare sources).
-/// Phase 9.1 will add a small ONNX model trained on real DFIR cases for shape-based anomaly.
 /// </summary>
 public sealed class AnomalyDetector
 {
@@ -28,15 +27,15 @@ public sealed class AnomalyDetector
                 yield return new Anomaly(
                     grp.Key,
                     "off-hours-skew",
-                    $"User {grp.Key} has {offHours}/{hours.Length} events outside 08:00–19:00 UTC.",
+                    $"User {grp.Key} has {offHours}/{hours.Length} events outside 08:00 to 19:00 UTC.",
                     grp.Min(e => e.Timestamp!.Value),
                     grp.Max(e => e.Timestamp!.Value));
             }
 
-            // Burst detection: more than 3× the median per-day count is suspicious.
+            // Burst detection: more than three times the median per-day count is suspicious.
             // Days are UTC days, like the hours above. DateTimeOffset.Date is the calendar date
             // in the event's own offset and comes back with Kind=Unspecified, which the implicit
-            // conversion to DateTimeOffset then reads as the workstation's local time — the
+            // conversion to DateTimeOffset then reads as the workstation's local time, and the
             // reported window moved by the examiner's UTC offset.
             var perDay = grp.GroupBy(e => e.Timestamp!.Value.UtcDateTime.Date).Select(g => (Date: g.Key, Count: g.Count())).ToList();
             if (perDay.Count >= 5)

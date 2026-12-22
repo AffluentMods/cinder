@@ -78,7 +78,6 @@ public sealed partial class WorkspaceViewModel : ViewModelBase
                     new YaraTool(),
                     new IocMatchTool(),
                     new VirusTotalTool(),
-                    new AiCopilotTool(),
                 ],
             },
             new()

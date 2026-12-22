@@ -42,70 +42,84 @@ public static class McpCommand
         var registry = new CinderToolRegistry(telemetry);
         RegisterHeadlessTools(registry, casePath);
 
-        var server = new McpServer(registry, telemetry, serverName: "cinder-cli-mcp", serverVersion: "0.2.0");
+        var server = new McpServer(registry, telemetry, serverName: "cinder-cli-mcp");
         await server.RunStdioAsync(input, output, ct).ConfigureAwait(false);
         return 0;
     }
 
-    private static async Task<int> RunAttachProxyAsync(TextReader input, TextWriter output, TextWriter error, CancellationToken ct)
+    /// <summary>
+    /// Passes messages between an MCP client on stdio and a running Cinder window. Every request
+    /// gets an answer: a client whose request vanishes waits for it until it times out. The
+    /// session file is read again when the window does not accept the token or is not there, so
+    /// restarting Cinder does not mean restarting the client.
+    /// </summary>
+    internal static async Task<int> RunAttachProxyAsync(
+        TextReader input, TextWriter output, TextWriter error, CancellationToken ct, string? sessionPath = null)
     {
-        var session = McpSessionInfo.TryRead();
-        if (session is null || string.IsNullOrWhiteSpace(session.EndpointUrl) || string.IsNullOrWhiteSpace(session.Token))
+        const string NoSession = "No running Cinder window with the MCP server on was found. Open Cinder and turn on the MCP server in Settings.";
+        if (ReadSession(sessionPath) is null)
         {
-            await error.WriteLineAsync("cinder-cli mcp --attach: no active Cinder desktop MCP session found. Open Cinder and enable MCP Server in Settings.").ConfigureAwait(false);
+            await error.WriteLineAsync("cinder-cli mcp --attach: " + NoSession).ConfigureAwait(false);
             return 2;
         }
 
-        if (!Uri.TryCreate(session.EndpointUrl, UriKind.Absolute, out var endpoint) || !endpoint.IsLoopback)
-        {
-            await error.WriteLineAsync("cinder-cli mcp --attach: refusing non-loopback MCP session endpoint.").ConfigureAwait(false);
-            return 2;
-        }
-
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
-
-        while (!ct.IsCancellationRequested)
-        {
-            var line = await input.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
-            {
-                break;
-            }
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            try
-            {
-                using var content = new StringContent(line, Encoding.UTF8, "application/json");
-                using var resp = await http.PostAsync(endpoint, content, ct).ConfigureAwait(false);
-                if (resp.StatusCode == System.Net.HttpStatusCode.Accepted)
-                {
-                    continue; // notification
-                }
-                var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
-                {
-                    await error.WriteLineAsync($"cinder-cli mcp --attach: HTTP {(int)resp.StatusCode}: {body}").ConfigureAwait(false);
-                    continue;
-                }
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    await output.WriteLineAsync(body.AsMemory(), ct).ConfigureAwait(false);
-                    await output.FlushAsync(ct).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-                await error.WriteLineAsync($"cinder-cli mcp --attach: connection failed ({ex.Message}).").ConfigureAwait(false);
-                return 2;
-            }
-        }
-
+        // No overall limit: a call may be waiting for the examiner to approve it.
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        await JsonRpcStdioLoop.RunAsync(input, output, ForwardAsync, ct).ConfigureAwait(false);
         return 0;
+
+        async Task<string?> ForwardAsync(string line, CancellationToken requestCt)
+        {
+            var problem = NoSession;
+            string? rejectedToken = null;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                if (ReadSession(sessionPath) is not { } session || session.Token == rejectedToken)
+                {
+                    break;
+                }
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Post, session.EndpointUrl);
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
+                    req.Content = new StringContent(line, Encoding.UTF8, "application/json");
+                    using var resp = await http.SendAsync(req, requestCt).ConfigureAwait(false);
+                    if (resp.StatusCode == System.Net.HttpStatusCode.Accepted)
+                    {
+                        return null;   // a notification
+                    }
+                    var body = await resp.Content.ReadAsStringAsync(requestCt).ConfigureAwait(false);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        return body.ReplaceLineEndings(" ");
+                    }
+                    problem = $"Cinder answered HTTP {(int)resp.StatusCode}: {body}";
+                    if (resp.StatusCode != System.Net.HttpStatusCode.Unauthorized)
+                    {
+                        break;
+                    }
+                }
+                catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConnectionError)
+                {
+                    // Nothing was delivered, so trying a newer session cannot run a call twice.
+                    problem = $"Could not reach Cinder at {session.EndpointUrl}. {NoSession}";
+                }
+                catch (HttpRequestException ex)
+                {
+                    problem = $"The connection to Cinder broke before it answered: {ex.Message}";
+                    break;
+                }
+                rejectedToken = session.Token;
+            }
+            await error.WriteLineAsync("cinder-cli mcp --attach: " + problem).ConfigureAwait(false);
+            return McpServer.ErrorFor(line, -32000, problem);
+        }
     }
+
+    /// <summary>The session of a running window, or null. An address that is not this machine is never used.</summary>
+    private static McpSessionInfo? ReadSession(string? path) =>
+        McpSessionInfo.TryRead(path) is { Token.Length: > 0 } s
+        && Uri.TryCreate(s.EndpointUrl, UriKind.Absolute, out var uri) && uri.IsLoopback ? s : null;
 
     private static void RegisterHeadlessTools(CinderToolRegistry registry, string? defaultCasePath)
     {

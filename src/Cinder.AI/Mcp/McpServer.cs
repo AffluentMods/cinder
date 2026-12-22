@@ -1,4 +1,4 @@
-using System.Text;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Cinder.AI.Mcp;
@@ -10,7 +10,10 @@ namespace Cinder.AI.Mcp;
 /// </summary>
 public sealed class McpServer
 {
-    public const string ProtocolVersion = "2024-11-05";
+    /// <summary>The newest revision this server speaks, offered when the client asks for one it does not know.</summary>
+    public const string ProtocolVersion = "2025-06-18";
+
+    private static readonly string[] SupportedVersions = [ProtocolVersion, "2025-03-26", "2024-11-05"];
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -23,21 +26,30 @@ public sealed class McpServer
     private readonly string _serverName;
     private readonly string _serverVersion;
 
+    /// <summary>What the last client to connect called itself. Shown and logged, never trusted.</summary>
+    private volatile string? _clientName;
+
     public McpServer(
         CinderToolRegistry registry,
         WorkspaceTelemetryBus telemetry,
         string serverName = "cinder-forensics",
-        string serverVersion = "0.2.0")
+        string? serverVersion = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _serverName = serverName;
-        _serverVersion = serverVersion;
+        _serverVersion = serverVersion ?? DefaultVersion;
     }
 
+    /// <summary>The version this build was given, without the commit suffix.</summary>
+    public static string DefaultVersion { get; } =
+        (typeof(McpServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0")
+        .Split('+')[0];
+
     /// <summary>
-    /// Handles a single JSON-RPC 2.0 request string. Returns null for notifications (which
-    /// expect no response per JSON-RPC 2.0).
+    /// Handles a single JSON-RPC 2.0 message. Returns null for a notification, which by the
+    /// protocol gets no answer. A message without an id is a notification whatever its method,
+    /// so a tool call without one is not run: nobody would learn what it did.
     /// </summary>
     public async Task<string?> HandleMessageAsync(string rawJson, CancellationToken ct)
     {
@@ -73,20 +85,22 @@ public sealed class McpServer
             {
                 return id is null ? null : SerializeError(id, -32600, "Invalid Request: missing method.");
             }
-
-            var hasParams = root.TryGetProperty("params", out var paramsProp);
-
-            // Notifications have no id and expect no response.
-            if (method.StartsWith("notifications/", StringComparison.Ordinal))
+            if (id is null)
             {
                 return null;
             }
+            if (id.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+            {
+                return SerializeError(null, -32600, "Invalid Request: the id must be a string or a number.");
+            }
+
+            var hasParams = root.TryGetProperty("params", out var paramsProp);
 
             try
             {
                 return method switch
                 {
-                    "initialize" => HandleInitialize(id),
+                    "initialize" => HandleInitialize(id, hasParams ? paramsProp : default),
                     "ping" => SerializeResult(id, new { }),
                     "tools/list" => HandleToolsList(id),
                     "tools/call" => await HandleToolsCallAsync(id, hasParams ? paramsProp : default, ct).ConfigureAwait(false),
@@ -95,7 +109,7 @@ public sealed class McpServer
                     _ => SerializeError(id, -32601, $"Method not found: {method}"),
                 };
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return SerializeError(id, -32000, "Request cancelled.");
             }
@@ -107,33 +121,25 @@ public sealed class McpServer
     }
 
     /// <summary>Runs the server over newline-delimited JSON-RPC on stdio until EOF or cancellation.</summary>
-    public async Task RunStdioAsync(TextReader input, TextWriter output, CancellationToken ct)
+    public Task RunStdioAsync(TextReader input, TextWriter output, CancellationToken ct) =>
+        JsonRpcStdioLoop.RunAsync(input, output, HandleMessageAsync, ct);
+
+    private string HandleInitialize(JsonElement? id, JsonElement paramsElem)
     {
-        while (!ct.IsCancellationRequested)
+        string? asked = null;
+        if (paramsElem.ValueKind == JsonValueKind.Object)
         {
-            var line = await input.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
+            asked = paramsElem.TryGetProperty("protocolVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            if (paramsElem.TryGetProperty("clientInfo", out var info) && info.ValueKind == JsonValueKind.Object
+                && info.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
             {
-                break;
-            }
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-            var response = await HandleMessageAsync(line, ct).ConfigureAwait(false);
-            if (response is not null)
-            {
-                await output.WriteLineAsync(response.AsMemory(), ct).ConfigureAwait(false);
-                await output.FlushAsync(ct).ConfigureAwait(false);
+                var clean = new string([.. (name.GetString() ?? "").Where(c => !char.IsControl(c)).Take(60)]).Trim();
+                _clientName = clean.Length > 0 ? clean : null;
             }
         }
-    }
-
-    private string HandleInitialize(JsonElement? id)
-    {
         return SerializeResult(id, new
         {
-            protocolVersion = ProtocolVersion,
+            protocolVersion = SupportedVersions.Contains(asked, StringComparer.Ordinal) ? asked : ProtocolVersion,
             capabilities = new
             {
                 tools = new { listChanged = false },
@@ -174,7 +180,7 @@ public sealed class McpServer
             ? argsProp.GetRawText()
             : "{}";
 
-        var exec = await _registry.ExecuteAsync(toolName, argsJson, "MCP", ct).ConfigureAwait(false);
+        var exec = await _registry.ExecuteAsync(toolName, argsJson, new CinderToolCaller("MCP", _clientName), ct).ConfigureAwait(false);
         return SerializeResult(id, new
         {
             content = new object[]
@@ -199,7 +205,7 @@ public sealed class McpServer
                 {
                     uri = "cinder://workspace/trace",
                     name = "Workspace debug trace",
-                    description = "Recent user and AI actions in Cinder, formatted as concise debug lines.",
+                    description = "Recent examiner and AI actions in Cinder, one per line. Shown only while the examiner allows reads.",
                     mimeType = "text/plain",
                 },
             },
@@ -216,10 +222,12 @@ public sealed class McpServer
 
         if (uri == "cinder://workspace/trace")
         {
-            var sb = new StringBuilder();
-            foreach (var ev in _telemetry.GetRecent(60))
+            // A resource has no approval card of its own, so it is only there once the examiner
+            // has allowed outside programs to read.
+            if (_registry.AsksExaminer && !_registry.MayReadWithoutAsking("MCP"))
             {
-                sb.AppendLine(ev.FormatLine());
+                return SerializeError(id, -32000,
+                    "The examiner has not allowed reads in this case. Call get_workspace_state instead, which asks them.");
             }
             return SerializeResult(id, new
             {
@@ -229,7 +237,7 @@ public sealed class McpServer
                     {
                         uri,
                         mimeType = "text/plain",
-                        text = sb.Length == 0 ? "(no events recorded yet)" : sb.ToString(),
+                        text = _telemetry.FormatForAi(60),
                     },
                 },
             });
@@ -253,6 +261,25 @@ public sealed class McpServer
             ["result"] = result,
         };
         return JsonSerializer.Serialize(payload, Json);
+    }
+
+    /// <summary>
+    /// An error answer to <paramref name="request"/> for a caller that could not deliver it, or
+    /// null when the request has no id and so expects no answer.
+    /// </summary>
+    public static string? ErrorFor(string request, int code, string message)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(request);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("id", out var id)
+                ? SerializeError(id, code, message)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return SerializeError(null, -32700, "Parse error.");
+        }
     }
 
     private static string SerializeError(JsonElement? id, int code, string message)

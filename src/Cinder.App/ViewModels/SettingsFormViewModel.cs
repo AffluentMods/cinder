@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using Cinder.AI;
 using Cinder.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -32,32 +34,94 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
     [ObservableProperty]
     private string? _parsersDirectory;
 
-    // BYOM AI & MCP
-    [ObservableProperty] private string _aiProviderId = "disabled";
-    [ObservableProperty] private string? _aiEndpoint;
+    // AI assistant and MCP server
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AiProvider))]
+    [NotifyPropertyChangedFor(nameof(IsOllama))]
+    private string _aiProviderId = "disabled";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AiEndpointWarning))]
+    private string? _aiEndpoint;
+
     [ObservableProperty] private string? _aiModel;
     [ObservableProperty] private string? _aiApiKey;
+    [ObservableProperty] private string? _aiKeyNotice;
+    [ObservableProperty] private string? _aiInstructions;
+    [ObservableProperty] private int _aiIdleMinutes = 5;
+    [ObservableProperty] private int _aiContextTokens = 16_384;
     [ObservableProperty] private bool _aiLocalOnly;
     [ObservableProperty] private string? _aiTestStatus;
     [ObservableProperty] private bool _mcpEnabled;
     [ObservableProperty] private int _mcpPort = 47821;
 
+    /// <summary>Every provider's key as typed so far, so choosing another provider never carries one over.</summary>
+    private readonly Dictionary<string, string?> _keys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _unreadableKeys = new(StringComparer.OrdinalIgnoreCase);
     private bool _hydrating;
 
+    /// <summary>What the server said it offers, after a successful test.</summary>
+    public ObservableCollection<string> AiModels { get; } = new();
+
+    public IReadOnlyList<AiProviderPreset> AiProviderOptions => AiProviderPresets.All;
+
+    /// <summary>The chosen provider, for a list that shows names rather than ids.</summary>
+    public AiProviderPreset? AiProvider
+    {
+        get => AiProviderPresets.Find(AiProviderId);
+        set
+        {
+            if (value is not null)
+            {
+                AiProviderId = value.Id;
+            }
+        }
+    }
+
+    public bool IsOllama => AiProviderId == "ollama";
+    public string? AiEndpointWarning => AiProviderPresets.EndpointWarning(AiEndpoint);
     public string McpClientConfigJson => McpHostService.BuildClientConfigSnippet();
 
-    partial void OnAiProviderIdChanged(string value)
+    /// <summary>Picking from <see cref="AiModels"/> fills in the model name.</summary>
+    public string? PickedAiModel
+    {
+        get => AiModels.Contains(AiModel ?? "") ? AiModel : null;
+        set
+        {
+            if (value is not null)
+            {
+                AiModel = value;
+            }
+        }
+    }
+
+    partial void OnAiProviderIdChanged(string? oldValue, string newValue)
     {
         if (_hydrating)
         {
             return;
         }
-        var preset = Cinder.AI.AiProviderPresets.Find(value);
+        if (oldValue is not null)
+        {
+            _keys[oldValue] = AiApiKey;
+        }
+        var preset = AiProviderPresets.Find(newValue);
         AiEndpoint = preset.DefaultEndpoint;
         AiModel = preset.DefaultModel;
+        ShowKeyFor(newValue);
+        AiModels.Clear();
         AiTestStatus = null;
     }
 
+    private void ShowKeyFor(string providerId)
+    {
+        AiApiKey = _keys.GetValueOrDefault(providerId);
+        AiKeyNotice = _unreadableKeys.Contains(providerId)
+            ? "A key is saved for this provider, but it was encrypted by another account or computer and cannot be read here. Type it again to replace it."
+            : null;
+    }
+
+    /// <summary>Asks the server for its models: proves the address and the key without sending anything else.</summary>
     [RelayCommand]
     private async Task TestAiConnectionAsync(CancellationToken ct)
     {
@@ -73,22 +137,36 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
         }
         if (AiLocalOnly && !uri.IsLoopback)
         {
-            AiTestStatus = "Blocked by Local-only AI lock (endpoint is not localhost).";
+            AiTestStatus = "Blocked: \"Local models only\" is on and this address is not on this computer.";
             return;
         }
+        var (id, key) = (AiProviderId, AiApiKey);
         AiTestStatus = "Testing...";
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            var provider = Cinder.AI.AiProviderPresets.CreateProvider(http, AiProviderId, uri, AiModel ?? "", () => AiApiKey);
-            var ok = await provider.HealthCheckAsync(ct);
-            AiTestStatus = ok
-                ? $"Connected to {provider.DisplayName}."
-                : $"No valid response from {AiEndpoint}. Check server status and API key.";
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var models = await AiProviderPresets.CreateProvider(http, id, uri, AiModel ?? "", () => key).ListModelsAsync(ct);
+            if (id != AiProviderId)
+            {
+                return;   // another provider was chosen meanwhile; this answer is not about it
+            }
+            AiModels.Clear();
+            foreach (var m in models.Order(StringComparer.OrdinalIgnoreCase))
+            {
+                AiModels.Add(m);
+            }
+            OnPropertyChanged(nameof(PickedAiModel));
+            AiTestStatus = models.Count == 0 ? "Connected. The server lists no models."
+                : models.Contains(AiModel ?? "", StringComparer.OrdinalIgnoreCase) ? $"Connected. {AiModel} is available."
+                : $"Connected, but \"{AiModel}\" is not among the {models.Count} models it lists. Pick one below.";
+        }
+        catch (OperationCanceledException)
+        {
+            AiTestStatus = "Stopped.";
         }
         catch (Exception ex)
         {
-            AiTestStatus = $"Connection failed: {ex.Message}";
+            AiTestStatus = ex.Message;
         }
     }
 
@@ -119,8 +197,6 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
 
     public IReadOnlyList<string> ThemeOptions { get; } = ["Dark", "Light", "System"];
     public IReadOnlyList<string> DensityOptions { get; } = ["Comfortable", "Compact"];
-    public IReadOnlyList<string> AiProviderOptions { get; } =
-        Cinder.AI.AiProviderPresets.All.Select(p => p.Id).ToArray();
 
     public SettingsFormViewModel(SettingsStore store)
     {
@@ -141,8 +217,18 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
         AiProviderId = s.AiProvider.GetValueOrDefault("id", "disabled");
         AiEndpoint = s.AiProvider.GetValueOrDefault("endpoint");
         AiModel = s.AiProvider.GetValueOrDefault("model");
-        // The store presents the key under one spelling whichever one the file used.
-        AiApiKey = s.AiProvider.GetValueOrDefault(SettingsStore.ApiKeyName);
+        foreach (var preset in AiProviderPresets.All)
+        {
+            _keys[preset.Id] = SettingsStore.GetApiKey(s, preset.Id);
+            if (SettingsStore.HasUnreadableApiKey(s, preset.Id))
+            {
+                _unreadableKeys.Add(preset.Id);
+            }
+        }
+        ShowKeyFor(AiProviderId);
+        AiInstructions = s.AiInstructions;
+        AiIdleMinutes = Math.Clamp(s.AiIdleMinutes, 1, 120);
+        AiContextTokens = Math.Clamp(s.AiContextTokens, 2_048, 1_048_576);
         AiLocalOnly = s.AiLocalOnly;
         McpEnabled = s.McpEnabled;
         McpPort = Math.Clamp(s.McpPort, 1024, 65535);
@@ -178,7 +264,15 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
             SetOrRemove(ai, "id", AiProviderId ?? "disabled");
             SetOrRemove(ai, "endpoint", AiEndpoint);
             SetOrRemove(ai, "model", AiModel);
-            SetOrRemove(ai, SettingsStore.ApiKeyName, AiApiKey);
+            _keys[AiProviderId ?? "disabled"] = AiApiKey;
+            foreach (var (provider, key) in _keys)
+            {
+                // An empty box over a key this account cannot read is not a request to delete it.
+                if (!string.IsNullOrEmpty(key) || !SettingsStore.HasUnreadableApiKey(current, provider))
+                {
+                    SetOrRemove(ai, SettingsStore.ApiKeyFor(provider), key?.Trim());
+                }
+            }
 
             var cloud = new Dictionary<string, string>(current.CloudClientIds, StringComparer.Ordinal);
             SetOrRemove(cloud, "google-drive", GoogleDriveClientId);
@@ -196,6 +290,9 @@ public sealed partial class SettingsFormViewModel : ViewModelBase
                 ParsersDirectory = ParsersDirectory,
                 AiProvider = ai,
                 AiLocalOnly = AiLocalOnly,
+                AiInstructions = string.IsNullOrWhiteSpace(AiInstructions) ? null : AiInstructions.Trim(),
+                AiIdleMinutes = Math.Clamp(AiIdleMinutes, 1, 120),
+                AiContextTokens = Math.Clamp(AiContextTokens, 2_048, 1_048_576),
                 McpEnabled = McpEnabled,
                 McpPort = Math.Clamp(McpPort, 1024, 65535),
                 CloudClientIds = cloud,

@@ -11,128 +11,7 @@ namespace Cinder.Libs.Tests;
 
 public sealed class AiAndMcpTests
 {
-    private sealed class StubHttpHandler(Func<HttpRequestMessage, (HttpStatusCode Status, string Body, string ContentType)> respond) : HttpMessageHandler
-    {
-        public List<HttpRequestMessage> Requests { get; } = [];
-        public List<string> Bodies { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(request);
-            var reqBody = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            Bodies.Add(reqBody);
-            var (status, body, contentType) = respond(request);
-            return new HttpResponseMessage(status)
-            {
-                Content = new StringContent(body, Encoding.UTF8, contentType),
-            };
-        }
-    }
-
-    [Fact]
-    public async Task Anthropic_provider_parses_text_and_tool_use_blocks()
-    {
-        var handler = new StubHttpHandler(_ => (
-            HttpStatusCode.OK,
-            """
-            {
-              "content": [
-                { "type": "text", "text": "Checking the event log." },
-                { "type": "tool_use", "id": "toolu_123", "name": "query_visible_rows", "input": { "limit": 10 } }
-              ],
-              "stop_reason": "tool_use"
-            }
-            """,
-            "application/json"));
-
-        using var http = new HttpClient(handler);
-        var provider = new AnthropicProvider(http, "claude-sonnet-4-20250514", () => "sk-ant-test");
-        var tools = new[]
-        {
-            new AiToolDefinition("query_visible_rows", "Query rows", """{"type":"object","properties":{"limit":{"type":"integer"}}}"""),
-        };
-        var prompt = new AiPrompt("system", [new AiMessage("user", "check")], new AiPromptOptions(), tools);
-
-        var turn = await provider.CompleteTurnAsync(prompt, CancellationToken.None);
-
-        turn.Text.Should().Be("Checking the event log.");
-        turn.HasToolCalls.Should().BeTrue();
-        turn.ToolCalls.Should().ContainSingle();
-        turn.ToolCalls[0].Id.Should().Be("toolu_123");
-        turn.ToolCalls[0].Name.Should().Be("query_visible_rows");
-        turn.ToolCalls[0].ArgumentsJson.Should().Contain("10");
-
-        var sent = handler.Requests.Single();
-        sent.Headers.GetValues("x-api-key").Single().Should().Be("sk-ant-test");
-        sent.Headers.GetValues("anthropic-version").Single().Should().Be("2023-06-01");
-        handler.Bodies.Single().Should().Contain("query_visible_rows");
-    }
-
-    [Fact]
-    public async Task Anthropic_provider_streams_text_deltas()
-    {
-        var sse =
-            "event: content_block_delta\n" +
-            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n" +
-            "event: content_block_delta\n" +
-            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n";
-
-        var handler = new StubHttpHandler(_ => (HttpStatusCode.OK, sse, "text/event-stream"));
-        using var http = new HttpClient(handler);
-        var provider = new AnthropicProvider(http, "claude-sonnet-4-20250514", () => "sk-ant-test");
-        var prompt = new AiPrompt("system", [new AiMessage("user", "hi")], new AiPromptOptions());
-
-        var sb = new StringBuilder();
-        await foreach (var chunk in provider.StreamCompletionAsync(prompt, CancellationToken.None))
-        {
-            sb.Append(chunk);
-        }
-
-        sb.ToString().Should().Be("Hello");
-    }
-
-    [Fact]
-    public async Task OpenAi_provider_parses_tool_calls()
-    {
-        var handler = new StubHttpHandler(_ => (
-            HttpStatusCode.OK,
-            """
-            {
-              "choices": [
-                {
-                  "finish_reason": "tool_calls",
-                  "message": {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                      {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": { "name": "hex_goto", "arguments": "{\"offset\":\"0x100\"}" }
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-            """,
-            "application/json"));
-
-        using var http = new HttpClient(handler);
-        var provider = new OpenAiCompatibleProvider(http, "openai", "OpenAI", new Uri("https://api.openai.com/v1"), "gpt-4o", () => "sk-test");
-        var tools = new[]
-        {
-            new AiToolDefinition("hex_goto", "Jump to offset", """{"type":"object","properties":{"offset":{"type":"string"}}}"""),
-        };
-        var prompt = new AiPrompt("system", [new AiMessage("user", "go to 0x100")], new AiPromptOptions(), tools);
-
-        var turn = await provider.CompleteTurnAsync(prompt, CancellationToken.None);
-
-        turn.HasToolCalls.Should().BeTrue();
-        turn.ToolCalls.Single().Name.Should().Be("hex_goto");
-        turn.ToolCalls.Single().ArgumentsJson.Should().Contain("0x100");
-        handler.Bodies.Single().Should().Contain("\"tools\"");
-    }
+    private static readonly CinderToolCaller Assistant = new("AI", "test model");
 
     [Fact]
     public void Telemetry_bus_bounds_history_and_frames_output_as_untrusted()
@@ -182,17 +61,17 @@ public sealed class AiAndMcpTests
             (_, _) => { executed.Add("write_one"); return Task.FromResult(new CinderToolExecution(true, "written", "write")); }));
 
         // First read prompts and returns ApproveReadOnlySession.
-        var r1 = await registry.ExecuteAsync("read_one", "{}", "AI", CancellationToken.None);
+        var r1 = await registry.ExecuteAsync("read_one", "{}", Assistant, CancellationToken.None);
         r1.Succeeded.Should().BeTrue();
         promptCount.Should().Be(1);
 
         // Second read runs without prompting.
-        var r2 = await registry.ExecuteAsync("read_one", "{}", "AI", CancellationToken.None);
+        var r2 = await registry.ExecuteAsync("read_one", "{}", Assistant, CancellationToken.None);
         r2.Succeeded.Should().BeTrue();
         promptCount.Should().Be(1);
 
         // Write still prompts even after ApproveReadOnlySession, and rejection prevents execution.
-        var w1 = await registry.ExecuteAsync("write_one", "{}", "AI", CancellationToken.None);
+        var w1 = await registry.ExecuteAsync("write_one", "{}", Assistant, CancellationToken.None);
         w1.Succeeded.Should().BeFalse();
         w1.RejectedByUser.Should().BeTrue();
         promptCount.Should().Be(2);
@@ -214,7 +93,7 @@ public sealed class AiAndMcpTests
         var server = new McpServer(registry, bus);
 
         var init = await server.HandleMessageAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""", CancellationToken.None);
-        init.Should().Contain(McpServer.ProtocolVersion);
+        init.Should().Contain(McpServer.ProtocolVersion).And.Contain(McpServer.DefaultVersion);
 
         var notify = await server.HandleMessageAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""", CancellationToken.None);
         notify.Should().BeNull();

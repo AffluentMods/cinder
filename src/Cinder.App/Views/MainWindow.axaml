@@ -121,7 +121,7 @@
                 <!-- AI Assistant dock toggle -->
                 <Button Grid.Column="8" Classes="tb" Height="28" Padding="9,0" Margin="0,0,8,0"
                         Command="{Binding ShowAiDockCommand}"
-                        ToolTip.Tip="Toggle AI Assistant dock (Ctrl+Shift+B)">
+                        ToolTip.Tip="Show or hide the assistant beside the current tool">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <c:CinderIcon Data="{x:Static c:Icons.Spark}" Width="14" Height="14"
                                       Foreground="{DynamicResource CinderAccentBrush}" />
@@ -345,7 +345,7 @@
                                         Content="Inspector" Command="{Binding ShowInspectorTabCommand}" />
                                 <Button Grid.Column="1" Classes="seg" Classes.on="{Binding IsAiDockTab}"
                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        Content="AI Assistant" Command="{Binding SelectAiTabCommand}" />
+                                        Content="Assistant" Command="{Binding SelectAiTabCommand}" />
                             </Grid>
                         </Border>
                     </Border>

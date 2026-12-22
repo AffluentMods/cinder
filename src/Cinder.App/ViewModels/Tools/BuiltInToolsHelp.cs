@@ -987,38 +987,6 @@ particular file, which matters when the file is unique to your case.
 """;
 }
 
-public sealed partial class AiCopilotTool
-{
-    public override string HelpMarkdown => """
-## What this is
-A chat window connected to a language model that you provide: one running on your
-own computer through Ollama or LM Studio, or a hosted service that offers an
-OpenAI-compatible interface.
-
-## When you'd use it
-As a research aid for unfamiliar material: "what does event 4769 mean?", "what does
-this PowerShell command do?". Paste the text you are asking about into the question.
-
-## How to use it in Cinder
-1. Choose where the model runs, enter its address in full (for example
-   `http://localhost:11434`) and the model name. A hosted service also needs your
-   API key.
-2. "Test connection" checks that the address answers.
-3. Type a question and choose "Send". The conversation so far is sent with each
-   question, so follow-up questions work.
-
-## Limits
-- Cinder does not send evidence to the model by itself. The model sees only what you
-  type or paste.
-- A language model can be confidently wrong. Check anything it tells you against the
-  evidence before relying on it.
-
-## Privacy
-With a model on your own computer nothing leaves it. With a hosted service,
-everything you type or paste is sent to that service under its terms.
-""";
-}
-
 // ----- ACQUIRE -----------------------------------------------------------------------
 
 public sealed partial class ImagerTool
@@ -1428,7 +1396,7 @@ public sealed partial class SettingsTool
 ## What this is
 Where Cinder's preferences are kept: the theme, the hash-set database and the
 file-hashing options used by the Filesystem tool, the time-stamp service used when
-signing the custody log, and which language model the AI Copilot uses.
+signing the custody log, and which language model the assistant uses.
 
 ## When you'd use it
 Once on first use, and whenever you add something Cinder needs to know about.

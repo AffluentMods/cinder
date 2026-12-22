@@ -15,6 +15,11 @@ public partial class App : Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var args = desktop.Args ?? [];
+            // The dev screenshot harness must never read or write the examiner's own settings,
+            // so this comes before anything that opens them.
+            DevScreenshot.UseThrowawaySettings(args);
+
             var registry = new CommandRegistry();
             var vm = new MainWindowViewModel(registry);
             CommandRegistration.RegisterBuiltIns(registry, vm);
@@ -28,7 +33,6 @@ public partial class App : Avalonia.Application
             // Hydrate persisted "recent cases" + "recent evidence" so the Home dashboard
             // shows the user's last few sessions across app restarts.
             // The dev screenshot harness must never touch the examiner's real recents.
-            var args = desktop.Args ?? [];
             vm.Workspace.Dashboard.AttachStore(args.Contains("--shot")
                 ? new RecentsStore(Path.Combine(Path.GetTempPath(), "cinder-shot-recents.json"))
                 : new RecentsStore());
@@ -37,7 +41,7 @@ public partial class App : Avalonia.Application
             // same on every machine, and its own --light flag (applied in TryAttach) decides.
             if (!args.Contains("--shot"))
             {
-                ThemeService.Apply(new SettingsStore().Load().Theme);
+                ThemeService.Apply(SettingsStore.OpenDefault().Load().Theme);
             }
 
             var window = new MainWindow { DataContext = vm };

@@ -86,12 +86,6 @@
                     <DataTemplate DataType="vm:SearchToolViewModel"><tv:SearchView /></DataTemplate>
                 </ContentControl.ContentTemplate>
             </ContentControl>
-            <ContentControl IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='ai'}"
-                            Content="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Ai}">
-                <ContentControl.ContentTemplate>
-                    <DataTemplate DataType="vm:AiCopilotToolViewModel"><tv:AiCopilotView /></DataTemplate>
-                </ContentControl.ContentTemplate>
-            </ContentControl>
 
             <!-- Home / Dashboard. Bound to the typed Workspace.Dashboard so it always gets the
                  same instance (recent-cases live there). -->

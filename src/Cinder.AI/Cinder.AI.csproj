@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="Polly" />
+    <InternalsVisibleTo Include="Cinder.Libs.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Cinder.Core\Cinder.Core.csproj" />

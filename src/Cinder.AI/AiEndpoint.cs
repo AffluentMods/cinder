@@ -11,7 +11,7 @@ namespace Cinder.AI;
 /// </summary>
 public static class AiEndpoint
 {
-    private static readonly string[] RequestPathSuffixes = ["/chat/completions", "/api/chat"];
+    private static readonly string[] RequestPathSuffixes = ["/chat/completions", "/api/chat", "/messages"];
 
     public static Uri Normalize(Uri endpoint)
     {
