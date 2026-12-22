@@ -14,7 +14,7 @@ namespace Cinder.Core.Cases;
 public sealed class CaseStore
 {
     /// <summary>Latest schema version known to this build. Bumped when a new migration ships.</summary>
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     private const string MigrationResourcePrefix = "Cinder.Core.Sql.Migrations.";
 

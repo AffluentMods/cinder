@@ -48,6 +48,10 @@ public sealed class BookmarkStore
 
         var created = DateTimeOffset.UtcNow;
         await using var conn = _store.Open();
+        // A transaction of its own: without one, a RETURNING statement commits as its reader
+        // closes, where a case being read at that moment is an instant "database is locked"
+        // instead of a short wait.
+        await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(
             """
             INSERT INTO bookmarks (case_id, created_utc, examiner, tool, evidence_path, title, note, row_json)
@@ -65,7 +69,9 @@ public sealed class BookmarkStore
                 Note = note,
                 RowJson = rowJson,
             },
+            transaction: tx,
             cancellationToken: ct)).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
 
         return new Bookmark(id, caseId, created, examiner, tool, evidencePath, title, note, rowJson);
     }
