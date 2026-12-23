@@ -62,7 +62,7 @@
 
     <!-- Database -->
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.0" />
-    <PackageVersion Include="Dapper" Version="2.1.89" />
+    <PackageVersion Include="Dapper" Version="2.1.100" />
 
     <!-- Hashing / Crypto -->
     <PackageVersion Include="Blake3" Version="3.0.2" />
